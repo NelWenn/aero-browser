@@ -1,0 +1,265 @@
+//! Image de la fenêtre principale (ADR-020) : dessinée par la carte graphique dans une chaîne
+//! d'images que Windows compose derrière la page, avec son opacité.
+//!
+//! Aucun appel n'attend l'écran ni Chromium : une image qui ne peut pas partir est refaite au
+//! battement suivant.
+
+use windows::Win32::Foundation::{HMODULE, HWND, RECT};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
+};
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Direct3D::{
+    D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP,
+};
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::DirectComposition::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::*;
+use windows::core::{Interface, Result};
+
+use crate::ui::layout::Rect;
+use crate::ui::render::{Canvas, Gfx, Kit};
+
+pub struct Screen {
+    swap: IDXGISwapChain1,
+    context: ID2D1DeviceContext,
+    kit: Kit,
+    /// Taille de la fenêtre à l'image précédente, nulle avant la première.
+    size: (u32, u32),
+    /// Taille des tampons ; Windows cache ce qui dépasse de la fenêtre.
+    room: (u32, u32),
+    /// Zone de l'image précédente, absente du tampon qui revient.
+    last: RECT,
+    /// La composition cesse avec eux.
+    _composition: (
+        IDCompositionDevice,
+        IDCompositionTarget,
+        IDCompositionVisual,
+    ),
+}
+
+fn device(kind: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
+    let mut device = None;
+    // SAFETY: structure de sortie valide ; aucune bibliothèque logicielle externe.
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            kind,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )?;
+    }
+    device.ok_or_else(windows::core::Error::empty)
+}
+
+/// Réserve un peu plus large que la fenêtre : refaire les tampons à chaque pixel gagné pendant un
+/// redimensionnement le rendrait saccadé.
+fn fit(need: u32, have: u32) -> u32 {
+    if need <= have && have - need < 768 {
+        have
+    } else {
+        need.next_multiple_of(256)
+    }
+}
+
+fn union(a: RECT, b: RECT) -> RECT {
+    if a.right <= a.left {
+        return b;
+    }
+    if b.right <= b.left {
+        return a;
+    }
+    RECT {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    }
+}
+
+impl Screen {
+    pub fn new(gfx: &Gfx, hwnd: HWND, size: (u32, u32)) -> Result<Self> {
+        let room = (fit(size.0, 0), fit(size.1, 0));
+        let kinds = match std::env::var("AERO_GPU").as_deref() {
+            Ok("warp") => [D3D_DRIVER_TYPE_WARP; 2],
+            _ => [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP],
+        };
+        let d3d = device(kinds[0]).or_else(|_| device(kinds[1]))?;
+        let dxgi: IDXGIDevice1 = d3d.cast()?;
+        // SAFETY: appels COM sur le thread UI, structures valides pendant chaque appel.
+        unsafe {
+            let context = gfx
+                .factory
+                .cast::<ID2D1Factory1>()?
+                .CreateDevice(&dxgi)?
+                .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
+            let swap = factory.CreateSwapChainForComposition(
+                &d3d,
+                &DXGI_SWAP_CHAIN_DESC1 {
+                    Width: room.0,
+                    Height: room.1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                    BufferCount: 2,
+                    Scaling: DXGI_SCALING_STRETCH,
+                    SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+                    AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+                    ..Default::default()
+                },
+                None,
+            )?;
+            let composition: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
+            // Derrière les fenêtres enfants : la page et le champ d'adresse.
+            let target = composition.CreateTargetForHwnd(hwnd, false)?;
+            let visual = composition.CreateVisual()?;
+            visual.SetContent(&swap)?;
+            target.SetRoot(&visual)?;
+            composition.Commit()?;
+            let screen = Self {
+                kit: Kit::new(&context)?,
+                swap,
+                context,
+                size: (0, 0),
+                room,
+                last: RECT::default(),
+                _composition: (composition, target, visual),
+            };
+            screen.bind()?;
+            Ok(screen)
+        }
+    }
+
+    /// Le contexte dessine dans le tampon libre de la chaîne.
+    fn bind(&self) -> Result<()> {
+        // SAFETY: tampon 0 toujours disponible en écriture, propriétés valides.
+        unsafe {
+            let surface: IDXGISurface = self.swap.GetBuffer(0)?;
+            let bitmap = self.context.CreateBitmapFromDxgiSurface(
+                &surface,
+                Some(&D2D1_BITMAP_PROPERTIES1 {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                    ..Default::default()
+                }),
+            )?;
+            self.context.SetTarget(&bitmap);
+        }
+        Ok(())
+    }
+
+    /// Refait `dirty` (pixels). `draw` reçoit la zone à couvrir, en DIP. Faux si l'image n'a pas
+    /// pu partir : la zone reste à dessiner.
+    pub fn paint(
+        &mut self,
+        gfx: &Gfx,
+        size: (u32, u32),
+        dirty: RECT,
+        scale: f32,
+        draw: impl FnOnce(&Canvas, Rect),
+    ) -> Result<bool> {
+        let whole = RECT {
+            left: 0,
+            top: 0,
+            right: size.0 as i32,
+            bottom: size.1 as i32,
+        };
+        let mut dirty = dirty;
+        let resized = size != self.size;
+        if resized {
+            let room = (fit(size.0, self.room.0), fit(size.1, self.room.1));
+            if room != self.room {
+                // SAFETY: le contexte rend le tampon avant qu'il change de taille.
+                unsafe {
+                    self.context.SetTarget(None);
+                    self.swap.ResizeBuffers(
+                        0,
+                        room.0,
+                        room.1,
+                        DXGI_FORMAT_UNKNOWN,
+                        DXGI_SWAP_CHAIN_FLAG(0),
+                    )?;
+                }
+                self.bind()?;
+                self.room = room;
+            }
+            (self.size, self.last, dirty) = (size, whole, whole);
+        }
+        let mut area = union(dirty, self.last);
+        area.right = area.right.min(whole.right);
+        area.bottom = area.bottom.min(whole.bottom);
+        let dip = |v: i32| v as f32 / scale;
+        let clip = D2D_RECT_F {
+            left: dip(area.left),
+            top: dip(area.top),
+            right: dip(area.right),
+            bottom: dip(area.bottom),
+        };
+        // SAFETY: BeginDraw et EndDraw, Push et Pop sont appariés ; structures valides pendant
+        // chaque appel.
+        let sent = unsafe {
+            self.context.BeginDraw();
+            gfx.draw(&self.context, &self.kit, scale, (0.0, 0.0), |c| {
+                self.context
+                    .PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+                c.clear();
+                draw(
+                    c,
+                    Rect::new(
+                        clip.left,
+                        clip.top,
+                        clip.right - clip.left,
+                        clip.bottom - clip.top,
+                    ),
+                );
+                self.context.PopAxisAlignedClip();
+            });
+            self.context.EndDraw(None, None)?;
+            self.swap.Present1(
+                0,
+                DXGI_PRESENT_DO_NOT_WAIT,
+                &DXGI_PRESENT_PARAMETERS {
+                    // Aucun rectangle : tout le tampon, exigé pour le premier envoi.
+                    DirtyRectsCount: u32::from(!resized),
+                    pDirtyRects: &mut area,
+                    ..Default::default()
+                },
+            )
+        };
+        if sent == DXGI_ERROR_WAS_STILL_DRAWING {
+            self.last = area;
+            return Ok(false);
+        }
+        sent.ok()?;
+        self.last = dirty;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit;
+
+    #[test]
+    fn buffers_cover_the_window_and_rarely_change() {
+        assert_eq!(fit(2400, 0), 2560);
+        assert_eq!(fit(2561, 2560), 2816);
+        assert_eq!(fit(1900, 2560), 2560);
+        assert_eq!(fit(1200, 2560), 1280);
+    }
+}

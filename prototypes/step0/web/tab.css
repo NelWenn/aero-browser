@@ -1,0 +1,10 @@
+html, body { margin: 0; padding: 0; background: #f8f7f3; color: #1a1e24; font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; }
+.tab-page { padding: 14px 18px; }
+.tab-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-weight: 600; }
+.tab-badge { padding: 2px 8px; border-radius: 999px; background: #e3ebfc; color: #2e63e7; font-size: 11px; }
+.tab-badge.heavy { background: #f6dedc; color: #b5302b; }
+.tab-badge.medium { background: #f5ecd8; color: #8f5305; }
+.row-item { padding: 4px 6px; border-bottom: 1px solid #e7e4dd; display: flex; gap: 8px; }
+.row-item .idx { color: #5b6370; width: 42px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: #2e63e7; margin-right: 6px; }
+.ballast { color: #5b6370; font-size: 12px; margin-top: 10px; }

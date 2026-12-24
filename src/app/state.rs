@@ -1,0 +1,2569 @@
+//! Modèle de la coque : espaces de travail, onglets, favoris, historique de session, thème.
+//!
+//! Aucun appel Win32 ni CEF : `State::update` applique un événement et renvoie les effets à
+//! exécuter. Le cycle de vie des onglets (ACTIVE / WARM / PARKED) est donc testable seul.
+
+use std::rc::Rc;
+
+use super::dates::unix_now;
+use crate::navigation::{
+    CRASHED, Engine, Page, display_parts, error_page_url, host_of, is_web, parse_internal,
+    query_param, set_engine, without_credentials,
+};
+use crate::pages::Link;
+use crate::ui::theme::{ThemeMode, WorkspaceColor};
+use crate::ui::tiles::{Tile, tile_for};
+
+mod session;
+
+pub type TabId = u32;
+
+/// Onglets masqués gardés vivants (WARM) sur une petite machine, en plus de l'onglet actif.
+pub const WARM_TABS: usize = 2;
+/// Au-delà, un onglet de plus en mémoire ne se remarque plus.
+const MAX_WARM_TABS: usize = 10;
+
+/// Plafond d'onglets masqués vivants, selon la mémoire vive en Go : revenir sur l'un d'eux est
+/// immédiat, alors qu'un onglet parqué se recharge.
+// ponytail: fixé au démarrage ; à baisser en cours de route si Windows signale un manque de mémoire.
+pub fn warm_tabs(memory_gb: usize) -> usize {
+    memory_gb.saturating_sub(1).clamp(WARM_TABS, MAX_WARM_TABS)
+}
+pub const SIDEBAR_DEFAULT: f32 = 264.0;
+pub const SIDEBAR_RANGE: (f32, f32) = (240.0, 320.0);
+/// Favoris visibles dans la sidebar et la page Nouvel onglet.
+pub const VISIBLE_FAVORITES: usize = 8;
+const MAX_CLOSED: usize = 25;
+/// Longueur d'un nom de groupe ou d'espace, en caractères.
+const MAX_NAME: usize = 40;
+const MAX_HISTORY: usize = 2000;
+const MAX_DOWNLOADS: usize = 100;
+/// Une page choisit la longueur de son adresse : au-delà, la visite n'est pas retenue.
+const MAX_HISTORY_URL: usize = 8 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Life {
+    /// Jamais chargé (onglet d'arrière-plan différé ou de démonstration).
+    Cold,
+    /// Un `Browser` CEF existe : ACTIVE s'il est affiché, WARM sinon.
+    Live,
+    /// `Browser` fermé pour libérer la mémoire ; l'URL est rechargée à l'activation.
+    Parked,
+}
+
+/// Favicon décodé, BGRA prémultiplié.
+#[derive(Debug, PartialEq)]
+pub struct Favicon {
+    pub id: u64,
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Tab {
+    pub id: TabId,
+    pub url: String,
+    /// Adresse demandée mais pas encore validée par le moteur.
+    pub pending: Option<String>,
+    /// `pending` vient de la page qui a ouvert l'onglet. Tant que le site n'a pas répondu, cette
+    /// page peut écrire dans l'onglet : afficher l'adresse la ferait passer pour ce site.
+    claimed: bool,
+    pub title: String,
+    pub favicon: Option<Rc<Favicon>>,
+    pub pinned: bool,
+    pub group: Option<u32>,
+    pub life: Life,
+    pub loading: bool,
+    /// La page d'erreur AERO est affichée à la place de `url`.
+    pub failed: bool,
+    pub can_back: bool,
+    pub can_forward: bool,
+    /// Le certificat du site a été refusé.
+    pub insecure: bool,
+    /// Le formulaire dont la page est le résultat devrait être renvoyé pour la réafficher.
+    expired: bool,
+    /// Un site a répondu depuis la création du navigateur.
+    answered: bool,
+    /// Onglet dont la page a ouvert celui-ci.
+    opener: Option<TabId>,
+    /// Fermeture demandée au moteur, réponse attendue.
+    closing: bool,
+    used: u64,
+}
+
+/// Où en est la page interrogée avant de fermer la fenêtre.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Asked {
+    /// Pas encore de réponse.
+    Waiting,
+    /// L'utilisateur se sert encore d'AERO : sa réponse ne ferme plus la fenêtre.
+    Dropped,
+}
+
+impl Tab {
+    pub fn shown_url(&self) -> &str {
+        let pending = self.pending.as_deref().filter(|_| !self.claimed);
+        pending.unwrap_or(&self.url)
+    }
+
+    pub fn trust(&self) -> Trust {
+        match self.shown_url().split_once(':').map(|(scheme, _)| scheme) {
+            Some("aero") => Trust::Internal,
+            // Rien n'est prouvé avant la réponse du site.
+            _ if self.pending.is_some() || !self.answered => Trust::Unknown,
+            _ if self.insecure => Trust::Refused,
+            _ if self.failed => Trust::Unknown,
+            Some("https") => Trust::Secure,
+            Some("http") => Trust::Plain,
+            Some("file") => Trust::File,
+            _ => Trust::Unknown,
+        }
+    }
+
+    pub fn tile(&self) -> Tile {
+        tile_for(&self.url)
+    }
+
+    pub fn page(&self) -> Option<Page> {
+        parse_internal(&self.url).map(|(page, _)| page)
+    }
+
+    /// Titre affiché : « Chargement… » tant que la page n'a pas annoncé le sien.
+    pub fn label(&self) -> &str {
+        let unnamed = || self.page().is_none() && self.title == fallback_title(&self.url);
+        if self.loading && unnamed() {
+            "Chargement…"
+        } else {
+            &self.title
+        }
+    }
+
+    /// Nouvel onglet où rien n'est encore demandé.
+    pub fn is_blank(&self) -> bool {
+        matches!(parse_internal(self.shown_url()), Some((Page::NewTab, _)))
+    }
+
+    /// Change d'adresse. L'icône d'un autre site ne suit pas.
+    fn set_url(&mut self, url: String) {
+        if host_of(&self.url) != host_of(&url) {
+            self.favicon = None;
+        }
+        self.url = url;
+        (self.claimed, self.answered) = (false, true);
+    }
+
+    /// La page d'erreur AERO prend la place de `url`.
+    fn fail(&mut self, url: String, code: i32) {
+        self.set_url(url);
+        (self.failed, self.pending) = (true, None);
+        // Famille ERR_CERT_* de Chromium, puis ERR_CACHE_MISS.
+        self.insecure = (-299..=-200).contains(&code);
+        self.expired = code == -400;
+    }
+
+    /// L'onglet perd son navigateur : l'adresse demandée devient la sienne, même si le site n'a
+    /// pas encore répondu.
+    fn unload(&mut self, life: Life) {
+        (self.life, self.loading, self.closing) = (life, false, false);
+        if let Some(url) = self.pending.take().filter(|url| *url != self.url) {
+            self.title = fallback_title(&url);
+            self.set_url(url);
+        }
+    }
+}
+
+/// Ce que la coque peut affirmer de la page affichée.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trust {
+    Internal,
+    Secure,
+    /// HTTP, sans chiffrement.
+    Plain,
+    /// Certificat refusé.
+    Refused,
+    File,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    pub id: u32,
+    pub name: String,
+    pub color: WorkspaceColor,
+    pub collapsed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Favorite {
+    pub title: String,
+    pub url: String,
+    pub favicon: Option<Rc<Favicon>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Space {
+    pub name: String,
+    pub color: WorkspaceColor,
+    pub tabs: Vec<Tab>,
+    pub groups: Vec<Group>,
+    pub favorites: Vec<Favorite>,
+    pub active: Option<TabId>,
+}
+
+/// Ce que la barre de commande peut renommer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Named {
+    Group(u32),
+    Space(usize),
+}
+
+/// Place d'un onglet dans la liste : derrière un autre dans l'ordre affiché, ou en tête.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    pub after: Option<TabId>,
+    pub pinned: bool,
+    pub group: Option<u32>,
+}
+
+/// Réglages de la page Paramètres.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Options {
+    /// Rouvrir au démarrage les onglets de la dernière session.
+    pub restore: bool,
+    /// Garder l'historique sur le disque.
+    pub history: bool,
+    /// Demander où enregistrer chaque téléchargement.
+    pub ask: bool,
+    pub engine: Engine,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            restore: true,
+            history: true,
+            ask: false,
+            engine: Engine::DuckDuckGo,
+        }
+    }
+}
+
+/// Avancement d'un téléchargement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fetch {
+    Running,
+    Paused,
+    Done,
+    Stopped,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Download {
+    pub id: u32,
+    pub url: String,
+    pub path: String,
+    pub received: u64,
+    /// Nul si le site n'annonce pas de taille.
+    pub total: u64,
+    /// Octets par seconde.
+    pub speed: u64,
+    pub state: Fetch,
+}
+
+impl Download {
+    pub fn name(&self) -> &str {
+        self.path.rsplit(['\\', '/']).next().unwrap_or_default()
+    }
+
+    pub fn active(&self) -> bool {
+        matches!(self.state, Fetch::Running | Fetch::Paused)
+    }
+}
+
+/// Ce qu'on peut faire d'un téléchargement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handling {
+    Open,
+    Show,
+    Pause,
+    Resume,
+    Cancel,
+}
+
+/// Actions sur la page affichée, choisies dans son menu.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PageAct {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    PastePlain,
+    SelectAll,
+    Print,
+    Save(String),
+    /// Remplace le mot mal écrit.
+    Correct(String),
+    Learn(String),
+}
+
+/// Ce qui se trouve sous le clic droit dans une page.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Target {
+    /// Position dans la page, en DIP.
+    pub at: (i32, i32),
+    pub link: String,
+    pub image: String,
+    pub selection: String,
+    pub editable: bool,
+    /// Annuler, rétablir, couper, copier, coller, tout sélectionner.
+    pub can: [bool; 6],
+    pub misspelled: String,
+    pub corrections: Vec<String>,
+}
+
+impl Space {
+    fn new(name: &str, color: WorkspaceColor) -> Self {
+        Self {
+            name: name.to_string(),
+            color,
+            tabs: Vec::new(),
+            groups: Vec::new(),
+            favorites: Vec::new(),
+            active: None,
+        }
+    }
+
+    fn index(&self, id: TabId) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.id == id)
+    }
+
+    /// Lignes de la liste, dans l'ordre affiché : épinglés, puis onglets et groupes.
+    pub fn rows(&self) -> Vec<ListRow> {
+        let mut rows: Vec<ListRow> = self
+            .tabs
+            .iter()
+            .filter(|t| t.pinned)
+            .map(|t| ListRow::Tab(t.id))
+            .collect();
+        let mut seen: Vec<u32> = Vec::new();
+        for tab in self.tabs.iter().filter(|t| !t.pinned) {
+            match tab
+                .group
+                .and_then(|id| self.groups.iter().find(|g| g.id == id))
+            {
+                None => rows.push(ListRow::Tab(tab.id)),
+                Some(group) if !seen.contains(&group.id) => {
+                    seen.push(group.id);
+                    rows.push(ListRow::Group(group.id));
+                    let members = self
+                        .tabs
+                        .iter()
+                        .filter(|t| !t.pinned && t.group == Some(group.id));
+                    // L'onglet actif reste visible même si son groupe est replié.
+                    rows.extend(
+                        members
+                            .filter(|t| !group.collapsed || Some(t.id) == self.active)
+                            .map(|t| ListRow::Tab(t.id)),
+                    );
+                }
+                Some(_) => {}
+            }
+        }
+        rows
+    }
+
+    /// Groupes qui ont au moins un onglet. Un groupe vidé attend le retour d'un onglet fermé.
+    pub fn shown_groups(&self) -> impl Iterator<Item = &Group> {
+        let used = |id: u32| self.tabs.iter().any(|t| !t.pinned && t.group == Some(id));
+        self.groups.iter().filter(move |g| used(g.id))
+    }
+
+    /// Onglets d'un groupe, dans l'ordre affiché.
+    pub fn members(&self, group: u32) -> Vec<TabId> {
+        let tabs = self.tabs.iter();
+        tabs.filter(|t| !t.pinned && t.group == Some(group))
+            .map(|t| t.id)
+            .collect()
+    }
+
+    /// Place actuelle d'un onglet.
+    pub fn place(&self, id: TabId) -> Option<Place> {
+        let (tab, order) = (&self.tabs[self.index(id)?], self.order());
+        let at = order.iter().position(|&t| t == id)?;
+        Some(Place {
+            after: at.checked_sub(1).map(|i| order[i]),
+            pinned: tab.pinned,
+            group: tab.group.filter(|_| !tab.pinned),
+        })
+    }
+
+    /// Range un onglet à cette place. Les onglets suivent ensuite l'ordre affiché.
+    fn put(&mut self, id: TabId, place: Place) {
+        let order = self.order();
+        let rank = |t: &Tab| order.iter().position(|&id| id == t.id);
+        self.tabs.sort_by_key(rank);
+        let Some(at) = self.index(id) else { return };
+        let mut tab = self.tabs.remove(at);
+        (tab.pinned, tab.group) = (place.pinned, place.group);
+        let after = place.after.and_then(|after| self.index(after));
+        self.tabs.insert(after.map_or(0, |i| i + 1), tab);
+    }
+
+    /// Onglets dans l'ordre affiché, groupes repliés compris.
+    pub fn order(&self) -> Vec<TabId> {
+        let mut expanded = self.clone();
+        expanded.groups.iter_mut().for_each(|g| g.collapsed = false);
+        expanded
+            .rows()
+            .into_iter()
+            .filter_map(|row| match row {
+                ListRow::Tab(id) => Some(id),
+                ListRow::Group(_) => None,
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListRow {
+    Tab(TabId),
+    Group(u32),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SidebarMode {
+    #[default]
+    Expanded,
+    Rail,
+    Hidden,
+}
+
+impl SidebarMode {
+    pub const ALL: [SidebarMode; 3] = [
+        SidebarMode::Expanded,
+        SidebarMode::Rail,
+        SidebarMode::Hidden,
+    ];
+
+    pub fn next(self) -> Self {
+        match self {
+            SidebarMode::Expanded => SidebarMode::Rail,
+            SidebarMode::Rail => SidebarMode::Hidden,
+            SidebarMode::Hidden => SidebarMode::Expanded,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            SidebarMode::Expanded => "expanded",
+            SidebarMode::Rail => "rail",
+            SidebarMode::Hidden => "hidden",
+        }
+    }
+}
+
+/// Intentions de l'utilisateur, communes aux clics, aux menus et aux raccourcis.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    NewTab,
+    CloseTab(TabId),
+    CloseActive,
+    ReopenClosed,
+    Activate(TabId),
+    ActivateIndex(usize),
+    ActivateLast,
+    Cycle {
+        back: bool,
+    },
+    Navigate(String),
+    OpenInNewTab(String),
+    Back,
+    Forward,
+    Reload {
+        hard: bool,
+    },
+    ReloadOrStop,
+    Stop,
+    OpenFavorite(usize),
+    ToggleFavorite,
+    FavoriteTab(TabId),
+    TogglePin(TabId),
+    Duplicate(TabId),
+    MoveToSpace(TabId, usize),
+    CloseOthers(TabId),
+    CloseRight(TabId),
+    /// Range un onglet à une autre place, à la souris.
+    PlaceTab(TabId, Place),
+    /// Avance ou recule l'onglet affiché d'une place, au clavier.
+    ShiftTab {
+        back: bool,
+    },
+    ToggleGroup(u32),
+    /// Crée un groupe autour d'un onglet, puis demande son nom.
+    NewGroup(TabId),
+    /// Range un onglet dans un groupe, ou l'en sort.
+    SetGroup(TabId, Option<u32>),
+    OpenInGroup(u32),
+    /// Dissout un groupe : ses onglets restent.
+    Ungroup(u32),
+    CloseGroup(u32),
+    Rename(Named, String),
+    Recolor(Named, WorkspaceColor),
+    NewSpace,
+    /// Supprime un espace : ses onglets et ses favoris rejoignent son voisin.
+    RemoveSpace(usize),
+    SelectSpace(usize),
+    CycleSidebar,
+    SetSidebar(SidebarMode),
+    SetOptions(Options),
+    RemoveFavorite(String),
+    ForgetVisit(String),
+    ClearHistory,
+    ForgetDownload(u32),
+    /// Vide la liste des téléchargements terminés. Les fichiers restent.
+    ClearDownloads,
+    /// Ouvre un lien à côté de sa page, sans quitter celle-ci.
+    OpenLink(String),
+    SetSidebarWidth(f32),
+    SetTheme(ThemeMode),
+    OpenPage(Page),
+    Quit,
+    // Traités par la fenêtre, sans effet sur le modèle.
+    FocusAddress,
+    CycleFocus {
+        back: bool,
+    },
+    OpenMainMenu,
+    OpenSpaceMenu,
+    OpenTabMenu(TabId),
+    /// Menu de la partie vide de la sidebar.
+    OpenListMenu,
+    OpenMoveMenu(TabId),
+    OpenGroupMenu(u32),
+    /// Choix du groupe d'un onglet.
+    OpenGroupingMenu(TabId),
+    /// Sécurité et adresse de la page affichée.
+    OpenSiteMenu,
+    /// Menu du clic droit dans une page.
+    OpenPageMenu(Box<Target>),
+    AskName(Named),
+    /// Copie l'adresse de la page affichée.
+    CopyAddress,
+    CopyText(String),
+    PasteAndGo,
+    Page(PageAct),
+    Download(u32, Handling),
+    /// Réponse à la question affichée : quitter la page, ou non.
+    Answer(bool),
+    ToggleFullscreen,
+    Minimize,
+    ToggleMaximize,
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    Command(Command),
+    /// Notifications du moteur pour un onglet.
+    Address {
+        tab: TabId,
+        url: String,
+    },
+    Title {
+        tab: TabId,
+        title: String,
+    },
+    Loading {
+        tab: TabId,
+        loading: bool,
+        can_back: bool,
+        can_forward: bool,
+    },
+    LoadFailed {
+        tab: TabId,
+        code: i32,
+        url: String,
+    },
+    Icon {
+        tab: TabId,
+        icon: Rc<Favicon>,
+    },
+    /// Lien ouvert dans un nouvel onglet par une page. `browser` désigne le navigateur
+    /// que CEF a déjà créé pour `window.open` ; le modèle ne s'en sert pas.
+    OpenedByPage {
+        tab: TabId,
+        url: String,
+        background: bool,
+        browser: Option<u32>,
+    },
+    /// Un téléchargement commence, avance ou finit. `tab` : onglet qui l'a demandé.
+    Download {
+        tab: Option<TabId>,
+        item: Download,
+    },
+    /// Action choisie dans une page interne, qui se met ensuite à jour.
+    PageAction {
+        tab: TabId,
+        command: Command,
+    },
+    /// Une page demande confirmation avant d'être quittée ; son onglet, sauf si elle est dans une
+    /// fenêtre indépendante.
+    UnloadPrompt(Option<TabId>),
+    /// L'utilisateur a choisi de rester sur cette page.
+    Stays(TabId),
+    /// La page a accepté sa fermeture.
+    Closed(TabId),
+    /// À refermer : navigateur arrivé après la fermeture ou le parcage de son onglet, ou
+    /// fenêtre indépendante plantée sous sa question.
+    Unclaimed(u32),
+    SystemTheme {
+        dark: bool,
+    },
+    /// Seconde instance lancée, avec ou sans URL.
+    Relaunched(Option<String>),
+    /// Message du moteur à montrer brièvement.
+    Notice(&'static str),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    /// Crée le `Browser` d'un onglet.
+    Create {
+        tab: TabId,
+        url: String,
+    },
+    /// Affiche cet onglet dans la zone web et masque l'autre.
+    Show(TabId),
+    /// Demande au `Browser` de se fermer. `force` : second essai, qui ne compte que si la page
+    /// ne répond plus.
+    Close {
+        tab: TabId,
+        force: bool,
+    },
+    /// Ferme le `Browser` sans fermer l'onglet (parcage).
+    Park(TabId),
+    Load {
+        tab: TabId,
+        url: String,
+    },
+    Back(TabId),
+    Forward(TabId),
+    Reload {
+        tab: TabId,
+        hard: bool,
+    },
+    Stop(TabId),
+    FocusPage,
+    /// Affiche la question de la page qui attend.
+    Ask,
+    AskName(Named),
+    /// Met à jour le contenu d'une page interne sans la recharger.
+    Refresh(TabId),
+    ThemeChanged,
+    SavePrefs,
+    Toast(&'static str),
+    /// Ferme tous les `Browser` restants puis la fenêtre.
+    CloseAll,
+    Raise,
+}
+
+struct ClosedTab {
+    space: usize,
+    index: usize,
+    tab: Tab,
+}
+
+pub struct State {
+    pub spaces: Vec<Space>,
+    pub current: usize,
+    /// Pages visitées, la plus récente d'abord.
+    pub history: Vec<Link>,
+    /// Le plus récent d'abord.
+    pub downloads: Vec<Download>,
+    pub options: Options,
+    pub theme: ThemeMode,
+    pub system_dark: bool,
+    pub sidebar: SidebarMode,
+    pub sidebar_width: f32,
+    /// Onglet interrogé avant de fermer la fenêtre. Sa fermeture vaut accord, `Stays` refus.
+    asked: Option<(TabId, Asked)>,
+    /// Fermer AERO interromprait un téléchargement : l'utilisateur en est averti.
+    warned: bool,
+    warm_limit: usize,
+    closed: Vec<ClosedTab>,
+    /// Dernier onglet affiché, tous espaces confondus.
+    shown: Option<TabId>,
+    next_id: u32,
+    clock: u64,
+}
+
+impl State {
+    pub fn new(warm_limit: usize) -> Self {
+        let mut personal = Space::new("Personnel", WorkspaceColor::Blue);
+        // Raccourcis de départ des maquettes, jusqu'à la première session enregistrée.
+        personal.favorites = [
+            ("GitHub", "https://github.com/"),
+            ("Rust", "https://www.rust-lang.org/"),
+            ("Figma", "https://www.figma.com/"),
+            ("Notion", "https://www.notion.com/"),
+            ("MDN", "https://developer.mozilla.org/fr/"),
+            ("Linear", "https://linear.app/"),
+            ("Vercel", "https://vercel.com/"),
+            ("Are.na", "https://www.are.na/"),
+        ]
+        .map(|(title, url)| Favorite {
+            title: title.into(),
+            url: url.into(),
+            favicon: None,
+        })
+        .into();
+        Self {
+            spaces: vec![personal],
+            current: 0,
+            history: Vec::new(),
+            downloads: Vec::new(),
+            options: Options::default(),
+            theme: ThemeMode::System,
+            system_dark: false,
+            sidebar: SidebarMode::Expanded,
+            sidebar_width: SIDEBAR_DEFAULT,
+            asked: None,
+            warned: false,
+            warm_limit,
+            closed: Vec::new(),
+            shown: None,
+            next_id: 1,
+            clock: 0,
+        }
+    }
+
+    /// Reproduit les onglets des maquettes (option `--demo`). Ce sont de vrais onglets,
+    /// chargés seulement quand on les active.
+    pub fn seed_demo(&mut self) {
+        let group = self.new_id();
+        let space = &mut self.spaces[self.current];
+        space.groups.push(Group {
+            id: group,
+            name: "Recherche".into(),
+            color: WorkspaceColor::Sage,
+            collapsed: false,
+        });
+        for (title, url, grouped) in [
+            ("AERO", "aero://about/", false),
+            (
+                "Logiciels calmes",
+                "https://en.wikipedia.org/wiki/Calm_technology",
+                true,
+            ),
+            (
+                "Rust 2026 · Nouveautés",
+                "https://blog.rust-lang.org/",
+                true,
+            ),
+            (
+                "MDN — Fetch API",
+                "https://developer.mozilla.org/fr/docs/Web/API/Fetch_API",
+                true,
+            ),
+            (
+                "Linear — Feuille de route",
+                "https://linear.app/roadmap",
+                false,
+            ),
+            ("Figma — AERO UI", "https://www.figma.com/", false),
+            ("GitHub — aero-browser", "https://github.com/", false),
+            ("Are.na — Références", "https://www.are.na/", false),
+        ] {
+            let mut tab = self.make_tab(url.to_string());
+            tab.title = title.to_string();
+            tab.pinned = title == "AERO";
+            tab.group = grouped.then_some(group);
+            self.spaces[self.current].tabs.push(tab);
+        }
+    }
+
+    pub fn space(&self) -> &Space {
+        &self.spaces[self.current]
+    }
+
+    pub fn active(&self) -> Option<&Tab> {
+        let space = self.space();
+        space
+            .active
+            .and_then(|id| space.tabs.iter().find(|tab| tab.id == id))
+    }
+
+    pub fn active_id(&self) -> Option<TabId> {
+        self.space().active
+    }
+
+    pub fn tab(&self, id: TabId) -> Option<&Tab> {
+        self.spaces
+            .iter()
+            .flat_map(|s| &s.tabs)
+            .find(|tab| tab.id == id)
+    }
+
+    fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
+        self.spaces
+            .iter_mut()
+            .flat_map(|s| &mut s.tabs)
+            .find(|tab| tab.id == id)
+    }
+
+    pub fn dark(&self) -> bool {
+        match self.theme {
+            ThemeMode::System => self.system_dark,
+            ThemeMode::Light => false,
+            ThemeMode::Dark => true,
+        }
+    }
+
+    pub fn is_favorite(&self, url: &str) -> bool {
+        let url = without_credentials(url);
+        self.space().favorites.iter().any(|f| f.url == url)
+    }
+
+    /// L'adresse peut devenir un favori (pas une page interne ni une page d'erreur).
+    pub fn can_favorite(&self) -> bool {
+        self.active()
+            .is_some_and(|tab| !tab.failed && is_web(&tab.url))
+    }
+
+    #[cfg(test)]
+    fn live_count(&self) -> usize {
+        self.spaces
+            .iter()
+            .flat_map(|s| &s.tabs)
+            .filter(|t| t.life == Life::Live)
+            .count()
+    }
+
+    /// Vrai si `event` vient d'un `Browser` déjà parqué ou fermé.
+    fn is_stale(&self, event: &Event) -> bool {
+        let tab = match event {
+            Event::Address { tab, .. }
+            | Event::Title { tab, .. }
+            | Event::Loading { tab, .. }
+            | Event::LoadFailed { tab, .. }
+            | Event::Icon { tab, .. } => *tab,
+            _ => return false,
+        };
+        self.tab(tab).is_none_or(|t| t.life != Life::Live)
+    }
+
+    pub fn update(&mut self, event: Event) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        if self.is_stale(&event) {
+            return fx;
+        }
+        match event {
+            Event::Command(command) => {
+                if command != Command::Quit {
+                    self.stay_open(&mut fx);
+                }
+                self.command(command, &mut fx);
+            }
+            Event::Address { tab, url } => self.on_address(tab, url),
+            Event::Title { tab, title } => self.on_title(tab, title),
+            Event::Loading {
+                tab,
+                loading,
+                can_back,
+                can_forward,
+            } => {
+                if let Some(t) = self.tab_mut(tab) {
+                    (t.loading, t.can_back, t.can_forward) = (loading, can_back, can_forward);
+                    if !loading {
+                        t.pending = None;
+                        // Un onglet protégé pendant son chargement redevient parcable.
+                        self.enforce_limit(&mut fx);
+                    }
+                }
+            }
+            Event::LoadFailed { tab, code, url } => {
+                // Une page d'erreur qui plante à son tour n'est pas rechargée en boucle.
+                let again = |t: &&mut Tab| t.failed && code == CRASHED;
+                if let Some(t) = self.tab_mut(tab).filter(|t| !again(t)) {
+                    // Une page plantée n'a plus d'adresse : celle de l'onglet reste valable.
+                    let url = if url.is_empty() { t.url.clone() } else { url };
+                    let page = error_page_url(code, &url);
+                    t.fail(url, code);
+                    fx.push(Effect::Load { tab, url: page });
+                }
+            }
+            Event::Icon { tab, icon } => {
+                if let Some(t) = self.tab_mut(tab) {
+                    t.favicon = Some(Rc::clone(&icon));
+                    let url = t.url.clone();
+                    for space in &mut self.spaces {
+                        for favorite in space.favorites.iter_mut().filter(|f| f.url == url) {
+                            favorite.favicon = Some(Rc::clone(&icon));
+                        }
+                    }
+                }
+            }
+            Event::OpenedByPage {
+                tab,
+                url,
+                background,
+                browser,
+            } => {
+                if let Some(space) = self.spaces.iter().position(|s| s.index(tab).is_some()) {
+                    let tabs = &self.spaces[space].tabs;
+                    let from = self.spaces[space].index(tab).unwrap_or(0);
+                    let group = if tabs[from].pinned {
+                        None
+                    } else {
+                        tabs[from].group
+                    };
+                    // Des liens ouverts à la suite restent dans l'ordre des clics.
+                    let siblings = tabs[from + 1..]
+                        .iter()
+                        .take_while(|t| t.opener == Some(tab))
+                        .count();
+                    let (url, claimed) = match browser {
+                        Some(_) => ("about:blank".to_string(), Some(url)),
+                        None => (url, None),
+                    };
+                    let id = self.insert(space, from + 1 + siblings, url, group);
+                    if let Some(t) = self.tab_mut(id) {
+                        t.opener = Some(tab);
+                        t.claimed = claimed.is_some();
+                        t.pending = claimed.filter(|url| is_web(url));
+                    }
+                    if background || space != self.current {
+                        self.load_in_background(id, &mut fx);
+                    } else {
+                        self.activate(id, &mut fx);
+                    }
+                    if let Some(t) = self.tab_mut(id) {
+                        if t.life != Life::Live {
+                            t.unload(Life::Cold);
+                        } else if t.claimed && t.pending.is_none() {
+                            // `window.open("")` : rien ne se charge.
+                            t.loading = false;
+                        }
+                    }
+                }
+            }
+            Event::Download { tab, item } => self.on_download(tab, item, &mut fx),
+            Event::PageAction { tab, command } => {
+                self.command(command, &mut fx);
+                fx.push(Effect::Refresh(tab));
+            }
+            Event::UnloadPrompt(tab) => {
+                if let Some(tab) = tab {
+                    // Si la page est quittée, sa remplaçante annoncera son adresse.
+                    if let Some(t) = self.tab_mut(tab) {
+                        (t.closing, t.pending) = (false, None);
+                    }
+                    // La question porte sur cette page : elle passe à l'écran.
+                    let space = self.spaces.iter().position(|s| s.index(tab).is_some());
+                    if let Some(space) = space.filter(|_| self.active_id() != Some(tab)) {
+                        self.current = space;
+                        self.activate(tab, &mut fx);
+                    }
+                }
+                fx.push(Effect::Ask);
+            }
+            Event::Stays(tab) => {
+                self.asked = self.asked.filter(|(id, _)| *id != tab);
+                // Sa question a pu disparaître avant d'être affichée.
+                if let Some(t) = self.tab_mut(tab) {
+                    t.closing = false;
+                }
+            }
+            Event::Closed(tab) => {
+                let asked = self.asked.filter(|(id, _)| *id == tab).map(|a| a.1);
+                let dropped = asked == Some(Asked::Dropped);
+                match self.tab_mut(tab) {
+                    // La page suivante peut encore refuser : celle-ci garde son onglet.
+                    Some(t) if asked.is_some() && !(dropped && t.closing) => {
+                        t.unload(Life::Parked);
+                        if dropped {
+                            self.stay_open(&mut fx);
+                            self.asked = None;
+                        } else {
+                            self.close_window(&mut fx);
+                        }
+                    }
+                    _ => self.remove(tab, &mut fx),
+                }
+            }
+            Event::SystemTheme { dark } => {
+                if self.system_dark != dark {
+                    self.system_dark = dark;
+                    if self.theme == ThemeMode::System {
+                        fx.push(Effect::ThemeChanged);
+                    }
+                }
+            }
+            Event::Relaunched(url) => {
+                self.stay_open(&mut fx);
+                fx.push(Effect::Raise);
+                if let Some(url) = url {
+                    self.open(url, &mut fx);
+                }
+            }
+            Event::Notice(text) => fx.push(Effect::Toast(text)),
+            Event::Unclaimed(_) => {}
+        }
+        fx
+    }
+
+    fn command(&mut self, command: Command, fx: &mut Vec<Effect>) {
+        let active = self.active_id();
+        match command {
+            Command::NewTab => self.open(Page::NewTab.url(), fx),
+            Command::OpenInNewTab(url) => self.open(url, fx),
+            Command::CloseActive => {
+                if let Some(id) = active {
+                    self.close(id, fx);
+                }
+            }
+            Command::CloseTab(id) => self.close(id, fx),
+            Command::ReopenClosed => {
+                if let Some(closed) = self.closed.pop() {
+                    let space = closed.space.min(self.spaces.len() - 1);
+                    let mut tab = closed.tab;
+                    tab.id = self.new_id();
+                    if !self.spaces[space]
+                        .groups
+                        .iter()
+                        .any(|g| Some(g.id) == tab.group)
+                    {
+                        tab.group = None;
+                    }
+                    let id = tab.id;
+                    let at = closed.index.min(self.spaces[space].tabs.len());
+                    self.spaces[space].tabs.insert(at, tab);
+                    self.current = space;
+                    self.activate(id, fx);
+                }
+            }
+            Command::Activate(id) => self.activate(id, fx),
+            Command::ActivateIndex(index) => {
+                if let Some(&id) = self.space().order().get(index) {
+                    self.activate(id, fx);
+                }
+            }
+            Command::ActivateLast => {
+                if let Some(&id) = self.space().order().last() {
+                    self.activate(id, fx);
+                }
+            }
+            Command::Cycle { back } => {
+                let order = self.space().order();
+                if let Some(at) = order.iter().position(|&id| Some(id) == active) {
+                    let step = if back { order.len() - 1 } else { 1 };
+                    self.activate(order[(at + step) % order.len()], fx);
+                }
+            }
+            Command::Navigate(url) => match active {
+                Some(tab) => {
+                    if let Some(t) = self.tab_mut(tab) {
+                        t.pending = Some(url.clone());
+                        (t.claimed, t.loading) = (false, true);
+                    }
+                    fx.push(Effect::Load { tab, url });
+                    fx.push(Effect::FocusPage);
+                }
+                None => self.open(url, fx),
+            },
+            Command::Back => {
+                if let Some(tab) = self.active().filter(|t| t.can_back) {
+                    fx.push(Effect::Back(tab.id));
+                }
+            }
+            Command::Forward => {
+                if let Some(tab) = self.active().filter(|t| t.can_forward) {
+                    fx.push(Effect::Forward(tab.id));
+                }
+            }
+            Command::Reload { hard } => {
+                let Some(tab) = active.and_then(|id| self.tab_mut(id)) else {
+                    return;
+                };
+                let (id, url) = (tab.id, tab.url.clone());
+                if tab.failed {
+                    // Un essai déjà en cours n'est pas interrompu par un second appui.
+                    if tab.pending.is_some() {
+                        return;
+                    }
+                    tab.pending = Some(url.clone());
+                    tab.loading = true;
+                }
+                fx.push(if tab.expired {
+                    Effect::Load { tab: id, url }
+                } else {
+                    Effect::Reload { tab: id, hard }
+                });
+            }
+            Command::ReloadOrStop => {
+                let loading = self.active().is_some_and(|t| t.loading);
+                let command = match loading {
+                    true => Command::Stop,
+                    false => Command::Reload { hard: false },
+                };
+                self.command(command, fx);
+            }
+            Command::Stop => {
+                let loading = self.active().filter(|t| t.loading);
+                fx.extend(loading.map(|t| Effect::Stop(t.id)));
+            }
+            Command::OpenFavorite(index) => {
+                if let Some(favorite) = self.space().favorites.get(index) {
+                    self.command(Command::Navigate(favorite.url.clone()), fx);
+                }
+            }
+            Command::ToggleFavorite => {
+                if let Some(id) = active {
+                    self.command(Command::FavoriteTab(id), fx);
+                }
+            }
+            Command::FavoriteTab(id) => {
+                let Some(tab) = self
+                    .tab(id)
+                    .filter(|t| !t.failed && is_web(&t.url))
+                    .cloned()
+                else {
+                    fx.push(Effect::Toast("Cette page ne peut pas devenir un favori"));
+                    return;
+                };
+                // Un favori ne garde jamais le mot de passe contenu dans une adresse.
+                let url = without_credentials(&tab.url);
+                let favorites = &mut self.spaces[self.current].favorites;
+                if let Some(at) = favorites.iter().position(|f| f.url == url) {
+                    favorites.remove(at);
+                    fx.push(Effect::Toast("Retiré des favoris"));
+                } else {
+                    favorites.push(Favorite {
+                        title: tab.title,
+                        url,
+                        favicon: tab.favicon,
+                    });
+                    fx.push(Effect::Toast("Ajouté aux favoris"));
+                }
+            }
+            Command::TogglePin(id) => {
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.pinned = !tab.pinned;
+                }
+            }
+            Command::Duplicate(id) => {
+                let space = &self.spaces[self.current];
+                if let Some(at) = space.index(id) {
+                    let (url, group) = (space.tabs[at].url.clone(), space.tabs[at].group);
+                    let id = self.insert(self.current, at + 1, url, group);
+                    self.activate(id, fx);
+                }
+            }
+            Command::MoveToSpace(id, target) => {
+                if target < self.spaces.len() && target != self.current {
+                    let was_active = active == Some(id);
+                    let next = self.neighbour(id);
+                    if let Some(at) = self.space().index(id) {
+                        let mut tab = self.spaces[self.current].tabs.remove(at);
+                        tab.group = None;
+                        let space = &mut self.spaces[target];
+                        space.tabs.push(tab);
+                        space.active.get_or_insert(id);
+                        if was_active {
+                            self.spaces[self.current].active = None;
+                            self.activate_or_open(next, fx);
+                        }
+                    }
+                }
+            }
+            Command::CloseOthers(id) => {
+                for other in self.space().order() {
+                    if other != id && self.tab(other).is_some_and(|t| !t.pinned) {
+                        self.close(other, fx);
+                    }
+                }
+                self.activate(id, fx);
+            }
+            Command::CloseRight(id) => {
+                let order = self.space().order();
+                let after = order
+                    .iter()
+                    .position(|&t| t == id)
+                    .map_or(order.len(), |at| at + 1);
+                for &other in &order[after..] {
+                    if self.tab(other).is_some_and(|t| !t.pinned) {
+                        self.close(other, fx);
+                    }
+                }
+            }
+            Command::ToggleGroup(id) => {
+                let groups = &mut self.spaces[self.current].groups;
+                if let Some(group) = groups.iter_mut().find(|g| g.id == id) {
+                    group.collapsed = !group.collapsed;
+                }
+            }
+            Command::PlaceTab(id, place) => self.spaces[self.current].put(id, place),
+            Command::ShiftTab { back } => {
+                let space = &mut self.spaces[self.current];
+                let order = space.order();
+                let at = order.iter().position(|&id| Some(id) == active);
+                let next = at.and_then(|at| {
+                    if back {
+                        at.checked_sub(1)
+                    } else {
+                        Some(at + 1)
+                    }
+                });
+                let (Some(id), Some(next)) = (active, next.filter(|&i| i < order.len())) else {
+                    return;
+                };
+                let (Some(own), Some(near)) = (space.place(id), space.place(order[next])) else {
+                    return;
+                };
+                if own.pinned == near.pinned {
+                    let after = if back { near.after } else { Some(order[next]) };
+                    space.put(id, Place { after, ..near });
+                }
+            }
+            Command::NewGroup(id) => {
+                let group = self.new_id();
+                let space = &mut self.spaces[self.current];
+                let color = WorkspaceColor::ALL[(space.groups.len() + 1) % 6];
+                if space.index(id).is_some() {
+                    space.groups.push(Group {
+                        id: group,
+                        name: "Nouveau groupe".into(),
+                        color,
+                        collapsed: false,
+                    });
+                    self.command(Command::SetGroup(id, Some(group)), fx);
+                    fx.push(Effect::AskName(Named::Group(group)));
+                }
+            }
+            Command::SetGroup(id, group) => {
+                let space = &mut self.spaces[self.current];
+                let Some(place) = space.place(id) else { return };
+                // À la fin du groupe rejoint, ou juste après celui qu'il quitte.
+                let near = group.or(place.group).map(|g| space.members(g));
+                let near = near.unwrap_or_default().into_iter().rfind(|&t| t != id);
+                let after = near.or(place.after);
+                let place = Place {
+                    after,
+                    pinned: false,
+                    group,
+                };
+                space.put(id, place);
+            }
+            Command::OpenInGroup(group) => {
+                let space = &mut self.spaces[self.current];
+                if let Some(group) = space.groups.iter_mut().find(|g| g.id == group) {
+                    group.collapsed = false;
+                }
+                let last = space.members(group).pop().and_then(|id| space.index(id));
+                let at = last.map_or(space.tabs.len(), |at| at + 1);
+                let id = self.insert(self.current, at, Page::NewTab.url(), Some(group));
+                self.activate(id, fx);
+            }
+            Command::Ungroup(group) => {
+                let space = &mut self.spaces[self.current];
+                space.groups.retain(|g| g.id != group);
+                let members = space.tabs.iter_mut().filter(|t| t.group == Some(group));
+                members.for_each(|t| t.group = None);
+            }
+            Command::CloseGroup(group) => {
+                for id in self.space().members(group) {
+                    self.close(id, fx);
+                }
+            }
+            Command::Rename(named, name) => {
+                let name = name.trim();
+                if let Some((slot, _)) = self.named(named).filter(|_| !name.is_empty()) {
+                    *slot = name.chars().take(MAX_NAME).collect();
+                }
+            }
+            Command::Recolor(named, color) => {
+                if let Some((_, slot)) = self.named(named) {
+                    *slot = color;
+                }
+            }
+            Command::RemoveSpace(index) => {
+                if index >= self.spaces.len() || self.spaces.len() < 2 {
+                    return;
+                }
+                let shown = index == self.current;
+                let mut gone = self.spaces.remove(index);
+                let heir = index.saturating_sub(1);
+                let space = &mut self.spaces[heir];
+                space.tabs.append(&mut gone.tabs);
+                space.groups.append(&mut gone.groups);
+                for favorite in gone.favorites {
+                    if space.favorites.iter().all(|f| f.url != favorite.url) {
+                        space.favorites.push(favorite);
+                    }
+                }
+                space.active = gone.active.filter(|_| shown).or(space.active);
+                for closed in &mut self.closed {
+                    if closed.space == index {
+                        closed.space = heir;
+                    } else if closed.space > index {
+                        closed.space -= 1;
+                    }
+                }
+                if shown {
+                    self.current = heir;
+                    let next = self.active_id();
+                    self.activate_or_open(next, fx);
+                } else if self.current > index {
+                    self.current -= 1;
+                }
+                fx.push(Effect::Toast("Ses onglets ont rejoint l’espace voisin"));
+            }
+            Command::NewSpace => {
+                let count = self.spaces.len();
+                let color = WorkspaceColor::ALL[count % WorkspaceColor::ALL.len()];
+                self.spaces
+                    .push(Space::new(&format!("Espace {}", count + 1), color));
+                self.command(Command::SelectSpace(count), fx);
+                fx.push(Effect::AskName(Named::Space(count)));
+            }
+            Command::SelectSpace(index) => {
+                if index < self.spaces.len() && (index != self.current || active.is_none()) {
+                    self.current = index;
+                    let next = self
+                        .active_id()
+                        .or_else(|| self.space().order().first().copied());
+                    self.activate_or_open(next, fx);
+                }
+            }
+            Command::CycleSidebar => {
+                self.sidebar = self.sidebar.next();
+                fx.push(Effect::SavePrefs);
+            }
+            Command::SetSidebar(mode) => {
+                self.sidebar = mode;
+                fx.push(Effect::SavePrefs);
+            }
+            Command::SetOptions(options) => {
+                self.options = options;
+                set_engine(options.engine);
+                fx.push(Effect::SavePrefs);
+            }
+            Command::RemoveFavorite(url) => {
+                self.spaces[self.current].favorites.retain(|f| f.url != url);
+            }
+            Command::ForgetVisit(url) => self.history.retain(|v| v.url != url),
+            Command::ClearHistory => self.history.clear(),
+            Command::ForgetDownload(id) => {
+                self.downloads.retain(|d| d.id != id || d.active());
+            }
+            Command::ClearDownloads => self.downloads.retain(Download::active),
+            Command::OpenLink(url) => {
+                if let Some(tab) = active {
+                    let more = self.update(Event::OpenedByPage {
+                        tab,
+                        url,
+                        background: true,
+                        browser: None,
+                    });
+                    fx.extend(more);
+                }
+            }
+            Command::SetSidebarWidth(width) => {
+                self.sidebar_width = width.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1);
+            }
+            Command::SetTheme(mode) => {
+                self.theme = mode;
+                fx.extend([Effect::ThemeChanged, Effect::SavePrefs]);
+            }
+            Command::OpenPage(page) => {
+                // Une page interne déjà ouverte est réutilisée ; un nouvel onglet vierge aussi.
+                let same = |t: &&Tab| t.page() == Some(page);
+                let open = self.space().tabs.iter().find(same);
+                if let Some((id, life)) = open.map(|t| (t.id, t.life)) {
+                    self.activate(id, fx);
+                    // Ses données datent de son dernier chargement.
+                    if life == Life::Live {
+                        fx.push(Effect::Reload {
+                            tab: id,
+                            hard: false,
+                        });
+                    }
+                } else if self
+                    .active()
+                    .is_some_and(|t| t.page() == Some(Page::NewTab))
+                {
+                    self.command(Command::Navigate(page.url()), fx);
+                } else {
+                    self.open(page.url(), fx);
+                }
+            }
+            Command::Quit => {
+                let busy = self.downloads.iter().any(Download::active);
+                if busy && !std::mem::replace(&mut self.warned, true) {
+                    fx.push(Effect::Toast(
+                        "Un téléchargement est en cours : fermez encore pour l’interrompre",
+                    ));
+                } else {
+                    self.close_window(fx);
+                }
+            }
+            Command::FocusAddress
+            | Command::CycleFocus { .. }
+            | Command::OpenMainMenu
+            | Command::OpenSpaceMenu
+            | Command::OpenTabMenu(_)
+            | Command::OpenListMenu
+            | Command::OpenMoveMenu(_)
+            | Command::OpenGroupMenu(_)
+            | Command::OpenGroupingMenu(_)
+            | Command::OpenSiteMenu
+            | Command::OpenPageMenu(_)
+            | Command::AskName(_)
+            | Command::CopyAddress
+            | Command::CopyText(_)
+            | Command::PasteAndGo
+            | Command::Page(_)
+            | Command::Download(..)
+            | Command::Answer(_)
+            | Command::ToggleFullscreen
+            | Command::Minimize
+            | Command::ToggleMaximize => {}
+        }
+    }
+
+    /// Nom et couleur d'un espace, ou d'un groupe de l'espace affiché.
+    fn named(&mut self, named: Named) -> Option<(&mut String, &mut WorkspaceColor)> {
+        match named {
+            Named::Space(index) => {
+                let space = self.spaces.get_mut(index)?;
+                Some((&mut space.name, &mut space.color))
+            }
+            Named::Group(id) => {
+                let groups = &mut self.spaces[self.current].groups;
+                let group = groups.iter_mut().find(|g| g.id == id)?;
+                Some((&mut group.name, &mut group.color))
+            }
+        }
+    }
+
+    pub fn name_of(&self, named: Named) -> Option<&str> {
+        match named {
+            Named::Space(index) => self.spaces.get(index).map(|s| s.name.as_str()),
+            Named::Group(id) => {
+                let group = self.space().groups.iter().find(|g| g.id == id)?;
+                Some(&group.name)
+            }
+        }
+    }
+
+    fn on_download(&mut self, tab: Option<TabId>, item: Download, fx: &mut Vec<Effect>) {
+        let before = self.downloads.iter().position(|d| d.id == item.id);
+        let (state, known) = (item.state, before.map(|at| self.downloads[at].state));
+        match before {
+            Some(at) => self.downloads[at] = item,
+            // Abandonné au choix de l'emplacement.
+            None if state == Fetch::Stopped => return,
+            None => {
+                self.downloads.insert(0, item);
+                self.downloads.truncate(MAX_DOWNLOADS);
+                // Un lien qui s'ouvre dans un nouvel onglet n'y laisse qu'une page vide.
+                let empty = |t: &&Tab| t.opener.is_some() && !t.answered;
+                if let Some(id) = tab.filter(|&id| self.tab(id).filter(empty).is_some()) {
+                    self.close(id, fx);
+                }
+            }
+        }
+        if known != Some(state) {
+            fx.extend(match (state, known) {
+                (Fetch::Running, None) => Some(Effect::Toast("Téléchargement commencé")),
+                (Fetch::Done, _) => Some(Effect::Toast("Téléchargement terminé")),
+                (Fetch::Failed, _) => Some(Effect::Toast("Téléchargement interrompu")),
+                _ => None,
+            });
+        }
+    }
+
+    fn on_address(&mut self, id: TabId, url: String) {
+        let internal = parse_internal(&url).map(|(page, query)| (page, query.map(str::to_string)));
+        let Some(tab) = self.tab_mut(id) else { return };
+        if let Some((Page::Error, query)) = internal {
+            // La barre continue d'afficher l'adresse demandée, pas `aero://error`.
+            let query = query.unwrap_or_default();
+            if let Some(failed) = query_param(&query, "url") {
+                let code = query_param(&query, "code").and_then(|code| code.parse().ok());
+                tab.fail(failed, code.unwrap_or_default());
+            }
+            return;
+        }
+        // Une ancre de la même page garde son titre : Chromium ne l'annonce pas de nouveau.
+        let page = |url: &str| url.split('#').next().map(str::to_string);
+        let known = (!tab.failed && page(&tab.url) == page(&url)).then(|| tab.title.clone());
+        tab.set_url(url.clone());
+        (tab.failed, tab.pending, tab.insecure, tab.expired) = (false, None, false, false);
+        if is_web(&url) && url.len() <= MAX_HISTORY_URL {
+            let title = known.unwrap_or_else(|| display_parts(&url).0);
+            self.history.retain(|visit| visit.url != url);
+            let at = unix_now();
+            self.history.insert(0, Link { title, url, at });
+            self.history.truncate(MAX_HISTORY);
+        }
+    }
+
+    fn on_title(&mut self, id: TabId, title: String) {
+        let title = title.trim().to_string();
+        let Some(tab) = self.tab_mut(id) else { return };
+        tab.title = if title.is_empty() {
+            fallback_title(&tab.url)
+        } else {
+            title.clone()
+        };
+        let url = tab.url.clone();
+        if !title.is_empty() && !tab.failed {
+            if let Some(visit) = self.history.iter_mut().find(|visit| visit.url == url) {
+                visit.title = title;
+            }
+        }
+    }
+
+    fn new_id(&mut self) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    fn make_tab(&mut self, url: String) -> Tab {
+        Tab {
+            id: self.new_id(),
+            title: fallback_title(&url),
+            url,
+            pending: None,
+            claimed: false,
+            favicon: None,
+            pinned: false,
+            group: None,
+            life: Life::Cold,
+            loading: false,
+            failed: false,
+            can_back: false,
+            can_forward: false,
+            insecure: false,
+            expired: false,
+            answered: false,
+            opener: None,
+            closing: false,
+            used: 0,
+        }
+    }
+
+    fn insert(&mut self, space: usize, at: usize, url: String, group: Option<u32>) -> TabId {
+        let mut tab = self.make_tab(url);
+        tab.group = group;
+        let id = tab.id;
+        self.spaces[space].tabs.insert(at, tab);
+        id
+    }
+
+    fn open(&mut self, url: String, fx: &mut Vec<Effect>) {
+        let id = self.insert(self.current, self.space().tabs.len(), url, None);
+        self.activate(id, fx);
+    }
+
+    fn activate(&mut self, id: TabId, fx: &mut Vec<Effect>) {
+        if self.space().index(id).is_none() {
+            return;
+        }
+        self.spaces[self.current].active = Some(id);
+        // L'onglet quitté vient d'être utilisé : il doit être parqué en dernier.
+        if let Some(left) = self.shown.replace(id) {
+            self.touch(left);
+        }
+        self.wake(id, fx);
+        fx.push(Effect::Show(id));
+        self.enforce_limit(fx);
+        fx.push(Effect::FocusPage);
+    }
+
+    fn activate_or_open(&mut self, id: Option<TabId>, fx: &mut Vec<Effect>) {
+        match id {
+            Some(id) => self.activate(id, fx),
+            None => self.open(Page::NewTab.url(), fx),
+        }
+    }
+
+    fn touch(&mut self, id: TabId) {
+        self.clock += 1;
+        let clock = self.clock;
+        if let Some(tab) = self.tab_mut(id) {
+            tab.used = clock;
+        }
+    }
+
+    /// Donne un `Browser` à l'onglet s'il n'en a pas et le marque comme récent.
+    fn wake(&mut self, id: TabId, fx: &mut Vec<Effect>) {
+        self.touch(id);
+        let Some(tab) = self.tab_mut(id) else { return };
+        if tab.life != Life::Live {
+            (tab.life, tab.loading, tab.failed) = (Life::Live, true, false);
+            (tab.can_back, tab.can_forward, tab.answered) = (false, false, false);
+            if !tab.claimed {
+                tab.pending.get_or_insert_with(|| tab.url.clone());
+            }
+            fx.push(Effect::Create {
+                tab: id,
+                url: tab.pending.as_ref().unwrap_or(&tab.url).clone(),
+            });
+        }
+    }
+
+    /// Charge un onglet d'arrière-plan s'il reste une place sans interrompre un autre
+    /// chargement ; sinon il attend (COLD) d'être activé.
+    fn load_in_background(&mut self, id: TabId, fx: &mut Vec<Effect>) {
+        let busy = self.warm().iter().filter(|(loading, ..)| *loading).count();
+        if busy < self.warm_limit {
+            self.wake(id, fx);
+            self.enforce_limit(fx);
+        }
+    }
+
+    /// Onglets WARM : `(en chargement, dernière utilisation, id)`.
+    fn warm(&self) -> Vec<(bool, u64, TabId)> {
+        let active = self.active_id();
+        self.spaces
+            .iter()
+            .flat_map(|s| &s.tabs)
+            .filter(|t| t.life == Life::Live && !t.closing && Some(t.id) != active)
+            .map(|t| (t.loading, t.used, t.id))
+            .collect()
+    }
+
+    /// Parque les WARM en trop, les moins récents d'abord et ceux qui se chargent ensuite. La
+    /// page qu'on vient de quitter part en dernier, l'onglet actif n'est jamais candidat.
+    fn enforce_limit(&mut self, fx: &mut Vec<Effect>) {
+        let mut warm = self.warm();
+        let latest = warm.iter().map(|&(_, used, _)| used).max();
+        warm.sort_unstable_by_key(|&(loading, used, id)| (Some(used) == latest, loading, used, id));
+        let excess = warm.len().saturating_sub(self.warm_limit);
+        for (_, _, id) in warm.into_iter().take(excess) {
+            if let Some(tab) = self.tab_mut(id) {
+                tab.unload(Life::Parked);
+                fx.push(Effect::Park(id));
+            }
+        }
+    }
+
+    /// Interroge les pages vivantes l'une après l'autre, celle à l'écran d'abord : chacune peut
+    /// retenir un brouillon. Tout se ferme quand il n'en reste plus.
+    fn close_window(&mut self, fx: &mut Vec<Effect>) {
+        let shown = self.active_id();
+        let tabs = self.spaces.iter().flat_map(|s| &s.tabs);
+        // Un onglet qui se ferme déjà passe d'abord : sa réponse est en route.
+        let next = tabs
+            .filter(|t| t.life == Life::Live)
+            .max_by_key(|t| (t.closing, Some(t.id) == shown, t.used));
+        fx.push(match next.map(|t| (t.id, Asked::Waiting)) {
+            // Un second essai n'a d'effet que sur une page qui ne répond plus. Les autres restent
+            // à interroger.
+            Some(asked) => Effect::Close {
+                tab: asked.0,
+                force: self.asked.replace(asked) == Some(asked),
+            },
+            None => Effect::CloseAll,
+        });
+    }
+
+    /// L'utilisateur se sert encore d'AERO : une fermeture en cours est abandonnée.
+    fn stay_open(&mut self, fx: &mut Vec<Effect>) {
+        self.warned = false;
+        let Some((_, asked)) = &mut self.asked else {
+            return;
+        };
+        *asked = Asked::Dropped;
+        // La page affichée s'est peut-être déjà fermée.
+        if let Some(tab) = self.active().filter(|t| t.life != Life::Live) {
+            self.activate(tab.id, fx);
+        }
+    }
+
+    fn close(&mut self, id: TabId, fx: &mut Vec<Effect>) {
+        // Fermé pour lui-même : il ne reviendra pas quand AERO reste ouvert.
+        self.asked = self.asked.filter(|(tab, _)| *tab != id);
+        let Some(tab) = self.tab_mut(id) else { return };
+        if tab.life == Life::Live {
+            // Un second clic force la fermeture d'une page qui ne répond pas.
+            fx.push(Effect::Close {
+                tab: id,
+                force: std::mem::replace(&mut tab.closing, true),
+            });
+        } else {
+            self.remove(id, fx);
+        }
+    }
+
+    /// Voisin à activer si `id` disparaît : celui de droite, sinon celui de gauche.
+    fn neighbour(&self, id: TabId) -> Option<TabId> {
+        let order = self.space().order();
+        let at = order.iter().position(|&t| t == id)?;
+        order
+            .get(at + 1)
+            .or_else(|| at.checked_sub(1).and_then(|i| order.get(i)))
+            .copied()
+    }
+
+    fn remove(&mut self, id: TabId, fx: &mut Vec<Effect>) {
+        let Some(space) = self.spaces.iter().position(|s| s.index(id).is_some()) else {
+            return;
+        };
+        let next = if space == self.current {
+            self.neighbour(id)
+        } else {
+            None
+        };
+        let index = self.spaces[space].index(id).unwrap_or_default();
+        let mut tab = self.spaces[space].tabs.remove(index);
+        tab.unload(Life::Cold);
+        if tab.page() != Some(Page::NewTab) {
+            self.closed.push(ClosedTab { space, index, tab });
+            if self.closed.len() > MAX_CLOSED {
+                self.closed.remove(0);
+            }
+        }
+        if self.spaces[space].active == Some(id) {
+            self.spaces[space].active = None;
+            if space == self.current {
+                self.activate_or_open(next, fx);
+            }
+        }
+    }
+}
+
+fn fallback_title(url: &str) -> String {
+    match parse_internal(url) {
+        Some((page, _)) => page.title().to_string(),
+        None => display_parts(url).0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_notifications_of_a_parked_tab_are_ignored() {
+        let mut state = State::new(0);
+        run(&mut state, Command::OpenInNewTab("https://a.fr/".into()));
+        let first = state.active_id().unwrap();
+        run(&mut state, Command::OpenInNewTab("https://b.fr/".into()));
+        assert_eq!(state.tab(first).unwrap().life, Life::Parked);
+        state.update(Event::Loading {
+            tab: first,
+            loading: true,
+            can_back: true,
+            can_forward: false,
+        });
+        state.update(Event::Address {
+            tab: first,
+            url: "about:blank".into(),
+        });
+        let tab = state.tab(first).unwrap();
+        assert!(!tab.loading && !tab.can_back);
+        assert_eq!(tab.url, "https://a.fr/");
+    }
+
+    #[test]
+    fn warm_limit_follows_the_memory_within_bounds() {
+        assert_eq!([0, 2, 6, 8, 64].map(warm_tabs), [2, 2, 5, 7, 10]);
+    }
+
+    #[test]
+    fn escape_stops_a_load_and_nothing_else() {
+        let (mut state, ids) = with_tabs(1);
+        assert_eq!(run(&mut state, Command::Stop), []);
+        state.update(Event::Loading {
+            tab: ids[0],
+            loading: true,
+            can_back: false,
+            can_forward: false,
+        });
+        assert_eq!(run(&mut state, Command::Stop), [Effect::Stop(ids[0])]);
+    }
+
+    #[test]
+    fn links_opened_in_a_row_keep_their_order() {
+        let (mut state, ids) = with_tabs(2);
+        for url in ["https://un.fr/", "https://deux.fr/", "https://trois.fr/"] {
+            state.update(Event::OpenedByPage {
+                tab: ids[0],
+                url: url.into(),
+                background: true,
+                browser: None,
+            });
+        }
+        let urls: Vec<_> = state.space().tabs[1..4]
+            .iter()
+            .map(|t| t.url.as_str())
+            .collect();
+        assert_eq!(
+            urls,
+            ["https://un.fr/", "https://deux.fr/", "https://trois.fr/"]
+        );
+        assert_eq!(state.space().index(ids[1]), Some(4));
+    }
+
+    fn run(state: &mut State, command: Command) -> Vec<Effect> {
+        state.update(Event::Command(command))
+    }
+
+    fn loaded(state: &mut State, tab: TabId) -> Vec<Effect> {
+        state.update(Event::Loading {
+            tab,
+            loading: false,
+            can_back: false,
+            can_forward: false,
+        })
+    }
+
+    /// Ouvre `n` onglets chargés et renvoie leurs identifiants.
+    fn with_tabs(n: usize) -> (State, Vec<TabId>) {
+        let mut state = State::new(WARM_TABS);
+        let ids = (0..n)
+            .map(|i| {
+                run(
+                    &mut state,
+                    Command::OpenInNewTab(format!("https://site{i}.fr/")),
+                );
+                let id = state.active_id().unwrap();
+                state.update(Event::Address {
+                    tab: id,
+                    url: format!("https://site{i}.fr/"),
+                });
+                loaded(&mut state, id);
+                id
+            })
+            .collect();
+        (state, ids)
+    }
+
+    #[test]
+    fn never_exceeds_three_browsers_and_never_parks_the_active_tab() {
+        for count in [10, 30, 50] {
+            let (mut state, ids) = with_tabs(count);
+            assert_eq!(state.live_count(), 3);
+            for &id in ids.iter().chain(ids.iter().rev()) {
+                let fx = run(&mut state, Command::Activate(id));
+                assert!(!fx.contains(&Effect::Park(id)));
+                assert_eq!(state.tab(id).unwrap().life, Life::Live);
+                assert!(state.live_count() <= 3);
+                loaded(&mut state, id);
+            }
+        }
+    }
+
+    #[test]
+    fn parks_the_least_recently_used_tab_and_reloads_it_on_return() {
+        let (mut state, ids) = with_tabs(3);
+        run(&mut state, Command::Activate(ids[0]));
+        let fx = run(&mut state, Command::OpenInNewTab("https://neuf.fr/".into()));
+        assert!(fx.contains(&Effect::Park(ids[1])), "{fx:?}");
+        assert_eq!(state.tab(ids[1]).unwrap().life, Life::Parked);
+        let fx = run(&mut state, Command::Activate(ids[1]));
+        assert!(fx.contains(&Effect::Create {
+            tab: ids[1],
+            url: "https://site1.fr/".into()
+        }));
+    }
+
+    #[test]
+    fn a_burst_of_background_links_stays_within_the_limit() {
+        let (mut state, ids) = with_tabs(1);
+        let open = |state: &mut State| {
+            state.update(Event::OpenedByPage {
+                tab: ids[0],
+                url: "https://lien.fr/".into(),
+                background: true,
+                browser: None,
+            })
+        };
+        for _ in 0..8 {
+            open(&mut state);
+            assert!(state.live_count() <= 3);
+        }
+        assert_eq!(state.active_id(), Some(ids[0]));
+        assert_eq!(state.space().tabs.len(), 9);
+        // Un onglet en chargement est protégé tant qu'un autre candidat existe.
+        let waiting = state
+            .space()
+            .tabs
+            .iter()
+            .find(|t| t.life == Life::Cold)
+            .unwrap()
+            .id;
+        let busy: Vec<TabId> = state.warm().iter().map(|t| t.2).collect();
+        loaded(&mut state, busy[1]);
+        let fx = run(&mut state, Command::Activate(waiting));
+        assert!(
+            fx.contains(&Effect::Park(busy[1])) && !fx.contains(&Effect::Park(busy[0])),
+            "{fx:?}"
+        );
+    }
+
+    #[test]
+    fn closing_selects_right_then_left_then_opens_a_new_tab() {
+        let (mut state, ids) = with_tabs(3);
+        run(&mut state, Command::Activate(ids[1]));
+        assert!(
+            run(&mut state, Command::CloseActive).contains(&Effect::Close {
+                tab: ids[1],
+                force: false
+            })
+        );
+        assert!(
+            state.tab(ids[1]).is_some(),
+            "l'onglet attend l'accord de la page"
+        );
+        state.update(Event::Closed(ids[1]));
+        assert_eq!(state.active_id(), Some(ids[2]));
+        state.update(Event::Closed(ids[2]));
+        assert_eq!(state.active_id(), Some(ids[0]));
+        state.update(Event::Closed(ids[0]));
+        assert_eq!(state.space().tabs.len(), 1);
+        assert_eq!(state.active().unwrap().page(), Some(Page::NewTab));
+
+        run(&mut state, Command::ReopenClosed);
+        assert_eq!(state.active().unwrap().url, "https://site0.fr/");
+    }
+
+    #[test]
+    fn a_second_close_forces_unless_the_page_is_asking() {
+        let (mut state, ids) = with_tabs(1);
+        let close = |force| vec![Effect::Close { tab: ids[0], force }];
+        assert_eq!(run(&mut state, Command::CloseActive), close(false));
+        assert_eq!(run(&mut state, Command::CloseActive), close(true));
+        state.update(Event::UnloadPrompt(Some(ids[0])));
+        assert_eq!(run(&mut state, Command::CloseActive), close(false));
+        // Question retirée avant d'avoir été affichée.
+        state.update(Event::Stays(ids[0]));
+        assert_eq!(run(&mut state, Command::CloseActive), close(false));
+    }
+
+    #[test]
+    fn window_close_asks_the_page_then_closes_everything() {
+        let (mut state, ids) = with_tabs(2);
+        assert_eq!(
+            run(&mut state, Command::Quit),
+            vec![Effect::Close {
+                tab: ids[1],
+                force: false
+            }]
+        );
+        // Refus de la page : l'utilisateur continue, puis ferme un seul onglet.
+        run(&mut state, Command::Activate(ids[0]));
+        assert!(
+            !state
+                .update(Event::Closed(ids[0]))
+                .contains(&Effect::CloseAll)
+        );
+
+        run(&mut state, Command::Quit);
+        assert_eq!(state.update(Event::Closed(ids[1])), vec![Effect::CloseAll]);
+        assert_eq!(run(&mut state, Command::Quit), vec![Effect::CloseAll]);
+    }
+
+    #[test]
+    fn window_close_asks_every_live_page_and_loses_nothing_if_one_refuses() {
+        let (mut state, ids) = with_tabs(3);
+        let ask = |tab| vec![Effect::Close { tab, force: false }];
+        assert_eq!(run(&mut state, Command::Quit), ask(ids[2]));
+        assert_eq!(state.update(Event::Closed(ids[2])), ask(ids[1]));
+        // Un brouillon attend dans un onglet masqué : sa page passe devant, sous la question.
+        let fx = state.update(Event::UnloadPrompt(Some(ids[1])));
+        assert!(fx.contains(&Effect::Show(ids[1])));
+        // « Annuler » : l'onglet déjà fermé garde sa place et se rechargera.
+        state.update(Event::Stays(ids[1]));
+        assert_eq!(state.space().tabs.len(), 3);
+        assert_eq!(state.tab(ids[2]).unwrap().life, Life::Parked);
+        assert_eq!(run(&mut state, Command::Quit), ask(ids[1]));
+        assert_eq!(state.update(Event::Closed(ids[1])), ask(ids[0]));
+        assert_eq!(state.update(Event::Closed(ids[0])), vec![Effect::CloseAll]);
+    }
+
+    #[test]
+    fn a_page_that_stayed_no_longer_closes_aero() {
+        let (mut state, ids) = with_tabs(2);
+        run(&mut state, Command::Quit);
+        state.update(Event::UnloadPrompt(Some(ids[1])));
+        state.update(Event::Stays(ids[1]));
+        // Bien plus tard, la page se ferme d'elle-même : l'autre onglet n'est pas concerné.
+        let fx = state.update(Event::Closed(ids[1]));
+        assert!(!fx.iter().any(|e| matches!(e, Effect::Close { .. })));
+        assert!(state.tab(ids[1]).is_none() && state.tab(ids[0]).is_some());
+    }
+
+    #[test]
+    fn a_page_that_stayed_then_left_the_screen_may_close_itself() {
+        let (mut state, ids) = with_tabs(2);
+        run(&mut state, Command::Quit);
+        state.update(Event::UnloadPrompt(Some(ids[1])));
+        run(&mut state, Command::Activate(ids[0]));
+        state.update(Event::Stays(ids[1]));
+        state.update(Event::Closed(ids[1]));
+        assert!(state.tab(ids[1]).is_none());
+    }
+
+    #[test]
+    fn a_tab_closed_by_hand_after_staying_does_not_come_back() {
+        let (mut state, ids) = with_tabs(2);
+        run(&mut state, Command::Quit);
+        state.update(Event::UnloadPrompt(Some(ids[1])));
+        run(&mut state, Command::CloseActive);
+        state.update(Event::UnloadPrompt(Some(ids[1])));
+        state.update(Event::Closed(ids[1]));
+        assert!(state.tab(ids[1]).is_none());
+    }
+
+    #[test]
+    fn the_question_of_a_hidden_tab_shows_its_page() {
+        let (mut state, ids) = with_tabs(3);
+        run(&mut state, Command::CloseTab(ids[1]));
+        let fx = state.update(Event::UnloadPrompt(Some(ids[1])));
+        assert!(fx.contains(&Effect::Show(ids[1])));
+    }
+
+    #[test]
+    fn a_hurried_second_click_on_close_still_asks_the_other_pages() {
+        let (mut state, ids) = with_tabs(3);
+        let ask = |tab, force| vec![Effect::Close { tab, force }];
+        assert_eq!(run(&mut state, Command::Quit), ask(ids[2], false));
+        assert_eq!(run(&mut state, Command::Quit), ask(ids[2], true));
+        assert_eq!(state.update(Event::Closed(ids[2])), ask(ids[1], false));
+        assert_eq!(run(&mut state, Command::Quit), ask(ids[1], true));
+        assert_eq!(state.update(Event::Closed(ids[1])), ask(ids[0], false));
+    }
+
+    #[test]
+    fn using_aero_again_cancels_its_closing_without_losing_a_tab() {
+        for resume in [
+            Event::Relaunched(None),
+            Event::Command(Command::CycleSidebar),
+        ] {
+            let (mut state, ids) = with_tabs(3);
+            run(&mut state, Command::Quit);
+            state.update(Event::Closed(ids[2]));
+            // La page affichée est fermée, la suivante n'a pas encore répondu.
+            state.update(resume);
+            assert_eq!(state.active().unwrap().life, Life::Live);
+            let fx = state.update(Event::Closed(ids[1]));
+            assert!(!fx.contains(&Effect::CloseAll));
+            assert_eq!(state.space().tabs.len(), 3);
+        }
+    }
+
+    #[test]
+    fn a_tab_parked_by_the_window_close_is_asked_again_later() {
+        let (mut state, ids) = with_tabs(2);
+        run(&mut state, Command::CloseActive);
+        run(&mut state, Command::Quit);
+        state.update(Event::Closed(ids[1]));
+        state.update(Event::UnloadPrompt(Some(ids[0])));
+        run(&mut state, Command::Activate(ids[1]));
+        let ask = Effect::Close {
+            tab: ids[1],
+            force: false,
+        };
+        assert_eq!(run(&mut state, Command::CloseActive), vec![ask]);
+    }
+
+    #[test]
+    fn staying_on_a_page_brings_its_address_back() {
+        let (mut state, ids) = with_tabs(1);
+        run(&mut state, Command::Navigate("https://ailleurs.fr/".into()));
+        assert_eq!(state.active().unwrap().shown_url(), "https://ailleurs.fr/");
+        state.update(Event::UnloadPrompt(Some(ids[0])));
+        assert_eq!(state.active().unwrap().shown_url(), "https://site0.fr/");
+    }
+
+    #[test]
+    fn reloading_a_failed_page_keeps_the_address_typed_since() {
+        let (mut state, ids) = with_tabs(1);
+        state.update(Event::LoadFailed {
+            tab: ids[0],
+            code: -105,
+            url: "https://faute.fr/".into(),
+        });
+        run(&mut state, Command::Navigate("https://juste.fr/".into()));
+        assert!(run(&mut state, Command::Reload { hard: false }).is_empty());
+        assert_eq!(state.active().unwrap().shown_url(), "https://juste.fr/");
+    }
+
+    #[test]
+    fn no_padlock_before_the_site_answers() {
+        let mut state = State::new(WARM_TABS);
+        run(
+            &mut state,
+            Command::OpenInNewTab("https://site.fr/fichier.zip".into()),
+        );
+        let id = state.active_id().unwrap();
+        // Téléchargement refusé ou arrêt demandé : le chargement finit sans réponse du site.
+        loaded(&mut state, id);
+        assert_eq!(state.active().unwrap().trust(), Trust::Unknown);
+        state.update(Event::Address {
+            tab: id,
+            url: "https://site.fr/".into(),
+        });
+        assert_eq!(state.active().unwrap().trust(), Trust::Secure);
+    }
+
+    #[test]
+    fn the_page_just_left_is_parked_last() {
+        let (mut state, ids) = with_tabs(1);
+        for url in ["https://un.fr/", "https://deux.fr/"] {
+            state.update(Event::OpenedByPage {
+                tab: ids[0],
+                url: url.into(),
+                background: true,
+                browser: None,
+            });
+        }
+        let fx = run(&mut state, Command::NewTab);
+        assert!(!fx.contains(&Effect::Park(ids[0])), "{fx:?}");
+        assert_eq!(state.live_count(), 3);
+    }
+
+    #[test]
+    fn going_back_to_a_refused_certificate_still_says_so() {
+        let (mut state, ids) = with_tabs(1);
+        for url in [
+            "https://ailleurs.fr/".to_string(),
+            error_page_url(-201, "https://expire.fr/"),
+        ] {
+            state.update(Event::Address { tab: ids[0], url });
+        }
+        assert_eq!(state.active().unwrap().trust(), Trust::Refused);
+    }
+
+    #[test]
+    fn choosing_to_stay_cancels_the_window_close() {
+        let (mut state, ids) = with_tabs(2);
+        let ask = vec![Effect::Close {
+            tab: ids[1],
+            force: false,
+        }];
+        assert_eq!(run(&mut state, Command::Quit), ask);
+        state.update(Event::UnloadPrompt(Some(ids[1])));
+        // « Annuler » : ni un autre onglet qui se ferme seul, ni un second essai ne force.
+        state.update(Event::Stays(ids[1]));
+        assert!(
+            !state
+                .update(Event::Closed(ids[0]))
+                .contains(&Effect::CloseAll)
+        );
+        assert_eq!(run(&mut state, Command::Quit), ask);
+        // Une page qui n'a rien demandé ne répond plus : le second essai la force.
+        let force = Effect::Close {
+            tab: ids[1],
+            force: true,
+        };
+        assert_eq!(run(&mut state, Command::Quit), vec![force]);
+    }
+
+    #[test]
+    fn a_tab_already_closing_is_still_asked_before_aero_closes() {
+        let (mut state, ids) = with_tabs(2);
+        let ask = |tab| vec![Effect::Close { tab, force: false }];
+        // Croix d'un onglet masqué, puis celle d'AERO avant que sa page réponde.
+        run(&mut state, Command::CloseTab(ids[0]));
+        assert_eq!(run(&mut state, Command::Quit), ask(ids[0]));
+        assert_eq!(state.update(Event::Closed(ids[0])), ask(ids[1]));
+        assert_eq!(state.update(Event::Closed(ids[1])), vec![Effect::CloseAll]);
+    }
+
+    #[test]
+    fn cancelling_keeps_aero_open_even_after_a_second_close() {
+        let (mut state, ids) = with_tabs(2);
+        run(&mut state, Command::Quit);
+        state.update(Event::UnloadPrompt(Some(ids[1])));
+        // Fermeture redemandée depuis la barre des tâches, sous la question.
+        run(&mut state, Command::Quit);
+        state.update(Event::Stays(ids[1]));
+        // Bien plus tard, la page se ferme d'elle-même.
+        let fx = state.update(Event::Closed(ids[1]));
+        assert!(
+            !fx.iter().any(|e| matches!(e, Effect::Close { .. })),
+            "{fx:?}"
+        );
+        assert!(state.tab(ids[1]).is_none() && state.tab(ids[0]).is_some());
+    }
+
+    #[test]
+    fn a_page_cannot_display_an_address_that_did_not_answer() {
+        let (mut state, ids) = with_tabs(1);
+        let open = |state: &mut State, url: &str, background| {
+            state.update(Event::OpenedByPage {
+                tab: ids[0],
+                url: url.into(),
+                background,
+                browser: Some(7),
+            })
+        };
+        open(&mut state, "https://banque.fr/", false);
+        let tab = state.active().unwrap();
+        assert_eq!(
+            (tab.shown_url(), tab.trust()),
+            ("about:blank", Trust::Unknown)
+        );
+        let id = tab.id;
+        // Navigation annulée par la page d'origine : l'adresse n'apparaît toujours pas.
+        loaded(&mut state, id);
+        assert_eq!(state.active().unwrap().shown_url(), "about:blank");
+        state.update(Event::Address {
+            tab: id,
+            url: "https://banque.fr/".into(),
+        });
+        let tab = state.active().unwrap();
+        assert_eq!(
+            (tab.shown_url(), tab.trust()),
+            ("https://banque.fr/", Trust::Secure)
+        );
+
+        // Sans navigateur, l'onglet n'est plus accessible à la page : il garde l'adresse demandée,
+        // sauf si Chromium l'aurait refusée.
+        for url in ["https://a.fr/", "https://b.fr/", "https://c.fr/", "data:,x"] {
+            open(&mut state, url, true);
+        }
+        let cold = |state: &State| -> Vec<String> {
+            let tabs = &state.space().tabs;
+            let cold = tabs.iter().filter(|t| t.life == Life::Cold);
+            cold.map(|t| t.url.clone()).collect()
+        };
+        assert_eq!(cold(&state), ["https://c.fr/", "about:blank"]);
+    }
+
+    #[test]
+    fn the_padlock_waits_for_the_answer_of_the_site() {
+        let (mut state, ids) = with_tabs(1);
+        let trust = |state: &State| state.active().unwrap().trust();
+        assert_eq!(trust(&state), Trust::Secure);
+        run(&mut state, Command::Navigate("https://autre.fr/".into()));
+        assert_eq!(trust(&state), Trust::Unknown);
+        for (code, expected) in [(-102, Trust::Unknown), (-202, Trust::Refused)] {
+            let url = "https://autre.fr/".to_string();
+            let tab = ids[0];
+            state.update(Event::LoadFailed { tab, code, url });
+            assert_eq!(trust(&state), expected);
+        }
+        let url = "http://autre.fr/".to_string();
+        state.update(Event::Address { tab: ids[0], url });
+        assert_eq!(trust(&state), Trust::Plain);
+    }
+
+    #[test]
+    fn closing_to_the_right_spares_pinned_tabs() {
+        let (mut state, ids) = with_tabs(3);
+        run(&mut state, Command::TogglePin(ids[0]));
+        run(&mut state, Command::TogglePin(ids[1]));
+        assert_eq!(
+            run(&mut state, Command::CloseRight(ids[0])),
+            vec![Effect::Close {
+                tab: ids[2],
+                force: false
+            }]
+        );
+    }
+
+    #[test]
+    fn a_requested_address_survives_parking_and_closing() {
+        let (mut state, ids) = with_tabs(1);
+        run(&mut state, Command::Navigate("https://lent.fr/".into()));
+        for i in 0..3 {
+            run(
+                &mut state,
+                Command::OpenInNewTab(format!("https://{i}.fr/")),
+            );
+        }
+        let tab = state.tab(ids[0]).unwrap();
+        assert_eq!(
+            (tab.life, tab.url.as_str()),
+            (Life::Parked, "https://lent.fr/")
+        );
+        run(&mut state, Command::NewTab);
+        let id = state.active_id().unwrap();
+        assert!(state.active().unwrap().is_blank());
+        run(&mut state, Command::Navigate("https://aussi.fr/".into()));
+        assert!(
+            !state.active().unwrap().is_blank(),
+            "la page prend le clavier"
+        );
+        state.update(Event::Closed(id));
+        run(&mut state, Command::ReopenClosed);
+        assert_eq!(state.active().unwrap().url, "https://aussi.fr/");
+    }
+
+    #[test]
+    fn an_internal_page_already_open_is_refreshed() {
+        let (mut state, ids) = with_tabs(1);
+        run(&mut state, Command::OpenPage(Page::History));
+        let page = state.active_id().unwrap();
+        run(&mut state, Command::Activate(ids[0]));
+        assert!(
+            run(&mut state, Command::OpenPage(Page::History)).contains(&Effect::Reload {
+                tab: page,
+                hard: false
+            })
+        );
+        assert_eq!(state.active_id(), Some(page));
+    }
+
+    #[test]
+    fn history_keeps_titles_but_not_endless_addresses() {
+        let (mut state, ids) = with_tabs(1);
+        let tab = ids[0];
+        let go = |state: &mut State, url: String| state.update(Event::Address { tab, url });
+        go(&mut state, "https://a.fr/guide".into());
+        let title = "Guide".to_string();
+        state.update(Event::Title { tab, title });
+        go(&mut state, "https://a.fr/guide#suite".into());
+        assert_eq!(state.history[0].title, "Guide");
+        let known = state.history.len();
+        go(
+            &mut state,
+            format!("https://a.fr/{}", "a".repeat(MAX_HISTORY_URL)),
+        );
+        assert_eq!(state.history.len(), known);
+    }
+
+    #[test]
+    fn a_crashed_page_offers_to_retry_once() {
+        let (mut state, ids) = with_tabs(1);
+        let before = state.active().unwrap().url.clone();
+        let crash = || Event::LoadFailed {
+            tab: ids[0],
+            code: CRASHED,
+            url: String::new(),
+        };
+        assert_eq!(
+            state.update(crash()),
+            vec![Effect::Load {
+                tab: ids[0],
+                url: error_page_url(CRASHED, &before)
+            }]
+        );
+        assert_eq!(state.active().unwrap().url, before);
+        assert!(state.update(crash()).is_empty(), "pas de boucle");
+    }
+
+    #[test]
+    fn a_failed_page_keeps_its_address_and_retries_it() {
+        let (mut state, ids) = with_tabs(1);
+        let failed = "https://introuvable.example/";
+        let fx = state.update(Event::LoadFailed {
+            tab: ids[0],
+            code: -105,
+            url: failed.into(),
+        });
+        let Effect::Load { url, .. } = &fx[0] else {
+            panic!("{fx:?}")
+        };
+        state.update(Event::Address {
+            tab: ids[0],
+            url: url.clone(),
+        });
+        let tab = state.active().unwrap();
+        assert!(tab.failed && tab.url == failed && tab.favicon.is_none());
+        assert_eq!(
+            run(&mut state, Command::Reload { hard: false }),
+            vec![Effect::Reload {
+                tab: ids[0],
+                hard: false
+            }]
+        );
+        assert!(
+            run(&mut state, Command::Reload { hard: false }).is_empty(),
+            "un essai en cours n'est pas interrompu"
+        );
+        assert!(!state.can_favorite());
+        assert!(
+            state.history.iter().all(|v| v.url != failed),
+            "un échec n'entre pas dans l'historique"
+        );
+        // Résultat d'un formulaire : le redemander exige une nouvelle visite de l'adresse.
+        state.update(Event::LoadFailed {
+            tab: ids[0],
+            code: -400,
+            url: failed.into(),
+        });
+        assert_eq!(
+            run(&mut state, Command::Reload { hard: false }),
+            vec![Effect::Load {
+                tab: ids[0],
+                url: failed.into()
+            }]
+        );
+    }
+
+    #[test]
+    fn list_order_puts_pinned_first_and_folds_groups_around_the_active_tab() {
+        let mut state = State::new(WARM_TABS);
+        state.seed_demo();
+        let titles = |state: &State| -> Vec<String> {
+            let space = state.space();
+            space
+                .rows()
+                .iter()
+                .map(|row| match row {
+                    ListRow::Tab(id) => state.tab(*id).unwrap().title.clone(),
+                    ListRow::Group(id) => format!(
+                        "[{}]",
+                        space.groups.iter().find(|g| g.id == *id).unwrap().name
+                    ),
+                })
+                .collect()
+        };
+        assert_eq!(
+            titles(&state)[..4],
+            [
+                "AERO",
+                "[Recherche]",
+                "Logiciels calmes",
+                "Rust 2026 · Nouveautés"
+            ]
+        );
+        run(&mut state, Command::ActivateIndex(1));
+        assert_eq!(state.active().unwrap().title, "Logiciels calmes");
+        let group = state.space().groups[0].id;
+        run(&mut state, Command::ToggleGroup(group));
+        assert_eq!(
+            titles(&state)[..4],
+            [
+                "AERO",
+                "[Recherche]",
+                "Logiciels calmes",
+                "Linear — Feuille de route"
+            ]
+        );
+        run(&mut state, Command::ActivateLast);
+        assert_eq!(state.active().unwrap().title, "Are.na — Références");
+        run(&mut state, Command::Cycle { back: false });
+        assert_eq!(state.active().unwrap().title, "AERO");
+    }
+
+    #[test]
+    fn spaces_keep_their_own_tabs() {
+        let (mut state, ids) = with_tabs(2);
+        run(&mut state, Command::NewSpace);
+        assert_eq!(
+            (state.current, state.space().name.as_str()),
+            (1, "Espace 2")
+        );
+        assert_eq!(state.active().unwrap().page(), Some(Page::NewTab));
+        run(&mut state, Command::SelectSpace(0));
+        assert_eq!(state.active_id(), Some(ids[1]));
+        run(&mut state, Command::MoveToSpace(ids[1], 1));
+        assert_eq!(state.active_id(), Some(ids[0]));
+        assert_eq!(state.spaces[1].tabs.len(), 2);
+        assert!(state.live_count() <= 3);
+    }
+
+    #[test]
+    fn favorites_toggle_on_the_page_address() {
+        let (mut state, _) = with_tabs(1);
+        let before = state.space().favorites.len();
+        assert_eq!(
+            run(&mut state, Command::ToggleFavorite),
+            vec![Effect::Toast("Ajouté aux favoris")]
+        );
+        assert!(state.is_favorite("https://site0.fr/"));
+        run(&mut state, Command::ToggleFavorite);
+        assert_eq!(state.space().favorites.len(), before);
+    }
+
+    #[test]
+    fn a_moved_tab_takes_the_place_and_the_group_of_its_drop() {
+        let (mut state, ids) = with_tabs(4);
+        let order = |state: &State| state.space().order();
+        run(&mut state, Command::NewGroup(ids[1]));
+        let group = state.space().groups[0].id;
+        run(&mut state, Command::SetGroup(ids[3], Some(group)));
+        assert_eq!(order(&state), [ids[0], ids[1], ids[3], ids[2]]);
+        // Toute place rendue par `place` remet l'onglet où il était.
+        for id in order(&state) {
+            let place = state.space().place(id).unwrap();
+            run(&mut state, Command::PlaceTab(id, place));
+            assert_eq!(order(&state), [ids[0], ids[1], ids[3], ids[2]]);
+        }
+        let place = Place {
+            after: Some(ids[1]),
+            pinned: false,
+            group: Some(group),
+        };
+        run(&mut state, Command::PlaceTab(ids[0], place));
+        assert_eq!(state.space().members(group), [ids[1], ids[0], ids[3]]);
+        run(&mut state, Command::SetGroup(ids[1], None));
+        assert_eq!(order(&state), [ids[0], ids[3], ids[1], ids[2]]);
+        // Au clavier, l'onglet traverse le groupe puis en sort.
+        run(&mut state, Command::Activate(ids[1]));
+        run(&mut state, Command::ShiftTab { back: true });
+        assert_eq!(state.space().members(group), [ids[0], ids[1], ids[3]]);
+
+        run(
+            &mut state,
+            Command::Rename(Named::Group(group), "  Voyage ".into()),
+        );
+        run(&mut state, Command::Rename(Named::Group(group), " ".into()));
+        assert_eq!(state.name_of(Named::Group(group)), Some("Voyage"));
+        run(&mut state, Command::Ungroup(group));
+        assert!(state.space().groups.is_empty() && state.space().tabs.len() == 4);
+    }
+
+    #[test]
+    fn removing_a_space_keeps_its_tabs_and_favorites() {
+        let (mut state, ids) = with_tabs(2);
+        let favorites = state.space().favorites.len();
+        run(&mut state, Command::NewSpace);
+        run(&mut state, Command::Navigate("https://neuf.fr/".into()));
+        let neuf = state.active_id();
+        run(&mut state, Command::RemoveSpace(1));
+        assert_eq!((state.spaces.len(), state.current), (1, 0));
+        assert_eq!(state.active_id(), neuf);
+        assert!(ids.iter().all(|&id| state.space().index(id).is_some()));
+        assert_eq!(state.space().favorites.len(), favorites);
+        run(&mut state, Command::RemoveSpace(0));
+        assert_eq!(state.spaces.len(), 1, "le dernier espace reste");
+    }
+
+    #[test]
+    fn a_running_download_is_announced_once_and_delays_the_exit() {
+        let (mut state, ids) = with_tabs(1);
+        let item = |state| Download {
+            id: 1,
+            url: "https://a.fr/f.zip".into(),
+            path: "C:\\t\\f.zip".into(),
+            received: 1,
+            total: 2,
+            speed: 1,
+            state,
+        };
+        let send = |state: &mut State, fetch| {
+            let item = item(fetch);
+            state.update(Event::Download {
+                tab: Some(ids[0]),
+                item,
+            })
+        };
+        assert_eq!(send(&mut state, Fetch::Stopped), []);
+        let started = [Effect::Toast("Téléchargement commencé")];
+        assert_eq!(send(&mut state, Fetch::Running), started);
+        assert_eq!(send(&mut state, Fetch::Running), []);
+        run(&mut state, Command::ClearDownloads);
+        assert_eq!(state.downloads.len(), 1);
+        let first = run(&mut state, Command::Quit);
+        assert!(matches!(first[..], [Effect::Toast(_)]));
+        assert!(matches!(
+            run(&mut state, Command::Quit)[..],
+            [Effect::Close { .. }]
+        ));
+        send(&mut state, Fetch::Done);
+        run(&mut state, Command::ClearDownloads);
+        assert!(state.downloads.is_empty());
+    }
+}

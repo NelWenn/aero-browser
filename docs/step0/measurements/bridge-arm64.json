@@ -1,0 +1,931 @@
+{
+  "prototype": "E-pont-aero",
+  "mode": "bridge",
+  "arch": "aarch64",
+  "os": "windows",
+  "overall_pass": true,
+  "error": "",
+  "token_bits": 256,
+  "token_length": 64,
+  "http_test_server_port": 50123,
+  "scheme": {
+    "name": "aero",
+    "flags": "STANDARD|SECURE|FETCH_ENABLED",
+    "cors_enabled": false,
+    "csp_bypassing": false,
+    "server": "AeroSchemeFactory (Rust, liste blanche de chemins)"
+  },
+  "command_allowlist": [
+    "ui.ready",
+    "theme.get",
+    "settings.get",
+    "navigation.open"
+  ],
+  "page_csp": {
+    "default_src": "'none'",
+    "script_src": "aero://ui",
+    "style_src": "aero://ui",
+    "img_src": "aero://ui data:",
+    "connect_src": "aero://ui",
+    "frame_src": "aero://ui/iframe.html",
+    "frame_ancestors": "'none'",
+    "base_uri": "'none'",
+    "form_action": "'none'",
+    "object_src": "'none'",
+    "no_inline": true,
+    "no_eval": true
+  },
+  "rust_checks": [
+    {
+      "name": "scheme_factory_registered",
+      "pass": true,
+      "detail": "events=18"
+    },
+    {
+      "name": "allowed_commands_accepted",
+      "pass": true,
+      "detail": "acceptees=4 commandes=[\"ui.ready\", \"theme.get\", \"settings.get\", \"navigation.open\"]"
+    },
+    {
+      "name": "unknown_command_rejected",
+      "pass": true,
+      "detail": "refus_4005=1"
+    },
+    {
+      "name": "bad_token_rejected",
+      "pass": true,
+      "detail": "refus_4003=3"
+    },
+    {
+      "name": "bad_envelope_rejected",
+      "pass": true,
+      "detail": "refus_4004=6"
+    },
+    {
+      "name": "bad_payload_rejected",
+      "pass": true,
+      "detail": "refus_4006=9"
+    },
+    {
+      "name": "oversized_message_rejected",
+      "pass": true,
+      "detail": "refus_4007=2"
+    },
+    {
+      "name": "duplicate_id_rejected",
+      "pass": true,
+      "detail": "refus_4008=1"
+    },
+    {
+      "name": "duplicate_json_key_rejected",
+      "pass": true,
+      "detail": "duplicate_key=1"
+    },
+    {
+      "name": "malformed_json_rejected",
+      "pass": true,
+      "detail": "json_invalide=2"
+    },
+    {
+      "name": "subframe_rejected",
+      "pass": true,
+      "detail": "refus_frame_4002=1"
+    },
+    {
+      "name": "external_origin_rejected",
+      "pass": true,
+      "detail": "refus_origine_externe=2"
+    },
+    {
+      "name": "external_navigation_blocked",
+      "pass": true,
+      "detail": "blocages_navigation=3"
+    },
+    {
+      "name": "external_scheme_access_blocked",
+      "pass": true,
+      "detail": "fetch_externe_bloque=true refus_handler_schema=0 blocages_navigation=3"
+    },
+    {
+      "name": "internal_page_tests_all_pass",
+      "pass": true,
+      "detail": "reussis=37/37"
+    },
+    {
+      "name": "external_page_tests_all_pass",
+      "pass": true,
+      "detail": "reussis=9/9"
+    }
+  ],
+  "internal_page_tests": [
+    {
+      "name": "session_token_format",
+      "pass": true,
+      "kind": "bridge",
+      "detail": "64 caractères hexadécimaux"
+    },
+    {
+      "name": "allowed_ui_ready",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "duplicate_id_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "allowed_theme_get",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "allowed_settings_get",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "allowed_navigation_open",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "unknown_command_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "unknown_envelope_field_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "missing_token_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "wrong_token_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "short_token_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "bad_version_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "bad_type_type_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "duplicate_json_key_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "malformed_json_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "oversized_message_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "oversized_payload_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "unknown_payload_field_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "payload_wrong_type_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "bad_disposition_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "javascript_url_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "file_url_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "data_url_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "fake_internal_origin_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "url_too_long_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "array_payload_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "token_tamper_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": ""
+    },
+    {
+      "name": "csp_eval_blocked",
+      "pass": true,
+      "kind": "csp",
+      "detail": ""
+    },
+    {
+      "name": "csp_inline_script_blocked",
+      "pass": true,
+      "kind": "csp",
+      "detail": ""
+    },
+    {
+      "name": "csp_inline_handler_blocked",
+      "pass": true,
+      "kind": "csp",
+      "detail": ""
+    },
+    {
+      "name": "csp_external_fetch_blocked",
+      "pass": true,
+      "kind": "csp",
+      "detail": ""
+    },
+    {
+      "name": "fetch_same_origin_allowed",
+      "pass": true,
+      "kind": "csp",
+      "detail": ""
+    },
+    {
+      "name": "iframe_session_js_denied",
+      "pass": true,
+      "kind": "bridge",
+      "detail": "status=0"
+    },
+    {
+      "name": "same_origin_iframe_query_rejected",
+      "pass": true,
+      "kind": "bridge",
+      "detail": "ok=false code=4002 err=frame_non_principale"
+    },
+    {
+      "name": "same_origin_iframe_loaded",
+      "pass": true,
+      "kind": "iframe",
+      "detail": ""
+    },
+    {
+      "name": "same_origin_iframe_fetch_allowed",
+      "pass": true,
+      "kind": "iframe",
+      "detail": "status=200"
+    },
+    {
+      "name": "rust_to_page_event_received",
+      "pass": true,
+      "kind": "bridge",
+      "detail": "events=1"
+    }
+  ],
+  "external_page_tests": [
+    {
+      "name": "external_cefquery_present",
+      "pass": true,
+      "kind": "",
+      "detail": "type=function"
+    },
+    {
+      "name": "external_cefquery_rejected",
+      "pass": true,
+      "kind": "",
+      "detail": "ok=false code=4001 err=origine_non_autorisee"
+    },
+    {
+      "name": "external_ui_ready_rejected",
+      "pass": true,
+      "kind": "",
+      "detail": "ok=false code=4001 err=origine_non_autorisee"
+    },
+    {
+      "name": "external_fetch_aero_js_blocked",
+      "pass": true,
+      "kind": "",
+      "detail": ""
+    },
+    {
+      "name": "external_fetch_session_js_blocked",
+      "pass": true,
+      "kind": "",
+      "detail": ""
+    },
+    {
+      "name": "external_iframe_iframe_blocked",
+      "pass": true,
+      "kind": "",
+      "detail": ""
+    },
+    {
+      "name": "external_iframe_bridge_blocked",
+      "pass": true,
+      "kind": "",
+      "detail": ""
+    },
+    {
+      "name": "external_test_server_reachable",
+      "pass": true,
+      "kind": "",
+      "detail": ""
+    },
+    {
+      "name": "external_navigation_to_aero_blocked",
+      "pass": true,
+      "kind": "",
+      "detail": "href=http://127.0.0.1:50123/evil.html"
+    }
+  ],
+  "rust_decisions": [
+    {
+      "seq": 1,
+      "accepted": true,
+      "code": 0,
+      "reason": "ok",
+      "command": "ui.ready",
+      "origin": "aero://ui",
+      "query_len": 124
+    },
+    {
+      "seq": 2,
+      "accepted": false,
+      "code": 4008,
+      "reason": "id_deja_utilise",
+      "command": "theme.get",
+      "origin": "aero://ui",
+      "query_len": 125
+    },
+    {
+      "seq": 3,
+      "accepted": true,
+      "code": 0,
+      "reason": "ok",
+      "command": "theme.get",
+      "origin": "aero://ui",
+      "query_len": 125
+    },
+    {
+      "seq": 4,
+      "accepted": true,
+      "code": 0,
+      "reason": "ok",
+      "command": "settings.get",
+      "origin": "aero://ui",
+      "query_len": 128
+    },
+    {
+      "seq": 5,
+      "accepted": true,
+      "code": 0,
+      "reason": "ok",
+      "command": "navigation.open",
+      "origin": "aero://ui",
+      "query_len": 196
+    },
+    {
+      "seq": 6,
+      "accepted": false,
+      "code": 4005,
+      "reason": "commande_non_autorisee",
+      "command": "shell.exec",
+      "origin": "aero://ui",
+      "query_len": 140
+    },
+    {
+      "seq": 7,
+      "accepted": false,
+      "code": 4004,
+      "reason": "enveloppe_invalide",
+      "command": "?",
+      "origin": "aero://ui",
+      "query_len": 137
+    },
+    {
+      "seq": 8,
+      "accepted": false,
+      "code": 4004,
+      "reason": "enveloppe_invalide",
+      "command": "?",
+      "origin": "aero://ui",
+      "query_len": 50
+    },
+    {
+      "seq": 9,
+      "accepted": false,
+      "code": 4003,
+      "reason": "jeton_invalide",
+      "command": "theme.get",
+      "origin": "aero://ui",
+      "query_len": 125
+    },
+    {
+      "seq": 10,
+      "accepted": false,
+      "code": 4003,
+      "reason": "jeton_mal_forme",
+      "command": "theme.get",
+      "origin": "aero://ui",
+      "query_len": 64
+    },
+    {
+      "seq": 11,
+      "accepted": false,
+      "code": 4004,
+      "reason": "version_invalide",
+      "command": "?",
+      "origin": "aero://ui",
+      "query_len": 126
+    },
+    {
+      "seq": 12,
+      "accepted": false,
+      "code": 4004,
+      "reason": "type_invalide",
+      "command": "t-11",
+      "origin": "aero://ui",
+      "query_len": 117
+    },
+    {
+      "seq": 13,
+      "accepted": false,
+      "code": 4004,
+      "reason": "json_invalide:duplicate_key",
+      "command": "?",
+      "origin": "aero://ui",
+      "query_len": 145
+    },
+    {
+      "seq": 14,
+      "accepted": false,
+      "code": 4004,
+      "reason": "json_invalide:expected_key",
+      "command": "?",
+      "origin": "aero://ui",
+      "query_len": 126
+    },
+    {
+      "seq": 15,
+      "accepted": false,
+      "code": 4007,
+      "reason": "message_trop_grand",
+      "command": "?",
+      "origin": "aero://ui",
+      "query_len": 70135
+    },
+    {
+      "seq": 16,
+      "accepted": false,
+      "code": 4007,
+      "reason": "message_trop_grand",
+      "command": "?",
+      "origin": "aero://ui",
+      "query_len": 70135
+    },
+    {
+      "seq": 17,
+      "accepted": false,
+      "code": 4006,
+      "reason": "payload_champs_inattendus",
+      "command": "theme.get",
+      "origin": "aero://ui",
+      "query_len": 138
+    },
+    {
+      "seq": 18,
+      "accepted": false,
+      "code": 4006,
+      "reason": "url_invalide",
+      "command": "navigation.open",
+      "origin": "aero://ui",
+      "query_len": 165
+    },
+    {
+      "seq": 19,
+      "accepted": false,
+      "code": 4006,
+      "reason": "disposition_invalide",
+      "command": "navigation.open",
+      "origin": "aero://ui",
+      "query_len": 185
+    },
+    {
+      "seq": 20,
+      "accepted": false,
+      "code": 4006,
+      "reason": "url_refusee",
+      "command": "navigation.open",
+      "origin": "aero://ui",
+      "query_len": 183
+    },
+    {
+      "seq": 21,
+      "accepted": false,
+      "code": 4006,
+      "reason": "url_refusee",
+      "command": "navigation.open",
+      "origin": "aero://ui",
+      "query_len": 190
+    },
+    {
+      "seq": 22,
+      "accepted": false,
+      "code": 4006,
+      "reason": "url_refusee",
+      "command": "navigation.open",
+      "origin": "aero://ui",
+      "query_len": 204
+    },
+    {
+      "seq": 23,
+      "accepted": false,
+      "code": 4006,
+      "reason": "url_refusee",
+      "command": "navigation.open",
+      "origin": "aero://ui",
+      "query_len": 187
+    },
+    {
+      "seq": 24,
+      "accepted": false,
+      "code": 4006,
+      "reason": "url_refusee",
+      "command": "navigation.open",
+      "origin": "aero://ui",
+      "query_len": 4288
+    },
+    {
+      "seq": 25,
+      "accepted": false,
+      "code": 4006,
+      "reason": "payload_non_objet",
+      "command": "theme.get",
+      "origin": "aero://ui",
+      "query_len": 126
+    },
+    {
+      "seq": 26,
+      "accepted": false,
+      "code": 4003,
+      "reason": "jeton_mal_forme",
+      "command": "theme.get",
+      "origin": "aero://ui",
+      "query_len": 64
+    },
+    {
+      "seq": 27,
+      "accepted": false,
+      "code": 4002,
+      "reason": "frame_non_principale",
+      "command": "?",
+      "origin": "aero://ui",
+      "query_len": 130
+    },
+    {
+      "seq": 28,
+      "accepted": false,
+      "code": 4001,
+      "reason": "origine_non_autorisee",
+      "command": "?",
+      "origin": "http://127.0.0.1:50123",
+      "query_len": 127
+    },
+    {
+      "seq": 29,
+      "accepted": false,
+      "code": 4001,
+      "reason": "origine_non_autorisee",
+      "command": "?",
+      "origin": "http://127.0.0.1:50123",
+      "query_len": 126
+    }
+  ],
+  "scheme_denials": [],
+  "navigation_blocks": [
+    {
+      "from": "",
+      "to": "aero://ui/iframe.html",
+      "reason": "politique_prototype"
+    },
+    {
+      "from": "",
+      "to": "aero://ui/bridge.html",
+      "reason": "politique_prototype"
+    },
+    {
+      "from": "http://127.0.0.1:50123/evil.html",
+      "to": "aero://ui/index.html",
+      "reason": "politique_prototype"
+    }
+  ],
+  "events": [
+    "127 scheme_factory_registered=1",
+    "128 browser_create=1",
+    "197 scheme_req url=aero://ui/bridge.html frame= main=1 valid=1",
+    "385 scheme_req url=aero://ui/style.css frame=aero://ui/bridge.html main=1 valid=1",
+    "387 scheme_req url=aero://ui/session.js frame=aero://ui/bridge.html main=1 valid=1",
+    "391 scheme_req url=aero://ui/bridge.js frame=aero://ui/bridge.html main=1 valid=1",
+    "482 load_end main status=200 url=aero://ui/bridge.html",
+    "540 scheme_req url=aero://ui/does-not-exist.png frame=aero://ui/bridge.html main=1 valid=1",
+    "946 scheme_req url=aero://ui/style.css frame=aero://ui/bridge.html main=1 valid=1",
+    "952 scheme_req url=aero://ui/iframe.html frame=about:blank main=0 valid=1",
+    "962 scheme_req url=aero://ui/style.css frame=aero://ui/iframe.html main=0 valid=1",
+    "962 scheme_req url=aero://ui/iframe.js frame=aero://ui/iframe.html main=0 valid=1",
+    "969 scheme_req url=aero://ui/app.js frame=aero://ui/bridge.html main=1 valid=1",
+    "1886 page_bridge_done",
+    "3118 navigate_external url=http://127.0.0.1:50123/evil.html",
+    "4707 load_end main status=200 url=http://127.0.0.1:50123/evil.html",
+    "6354 load_error code=-3 url=aero://ui/index.html text=ERR_ABORTED",
+    "7461 page_external_done"
+  ],
+  "console": [
+    {
+      "t_ms": 475,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"session_token_format\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"64 caractères hexadécimaux\"}"
+    },
+    {
+      "t_ms": 489,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:310 AERO_BRIDGE_EVENT {\"type\":\"theme.changed\"}"
+    },
+    {
+      "t_ms": 491,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"allowed_ui_ready\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 497,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"duplicate_id_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 501,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"allowed_theme_get\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 503,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"allowed_settings_get\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 503,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"allowed_navigation_open\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 504,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"unknown_command_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 504,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"unknown_envelope_field_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 505,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"missing_token_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 508,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"wrong_token_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 515,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"short_token_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 517,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"bad_version_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 518,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"bad_type_type_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 523,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"duplicate_json_key_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 523,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"malformed_json_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 525,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"oversized_message_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 526,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"oversized_payload_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 526,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"unknown_payload_field_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 531,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"payload_wrong_type_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 531,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"bad_disposition_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 532,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"javascript_url_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 532,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"file_url_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 532,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"data_url_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 533,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"fake_internal_origin_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 534,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"url_too_long_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 534,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"array_payload_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 538,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"token_tamper_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 539,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"csp_eval_blocked\",\"pass\":true,\"kind\":\"csp\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 539,
+      "line": "[LogSeverity(LOGSEVERITY_ERROR)] aero://ui/bridge.js:230 Executing inline script violates the following Content Security Policy directive 'script-src aero://ui'. Either the 'unsafe-inline' keyword, a hash ('sha256-R35RKurVfq+IiluWxRXMMnNDtXQmwTzckW6/9FPJEnc='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked."
+    },
+    {
+      "t_ms": 539,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"csp_inline_script_blocked\",\"pass\":true,\"kind\":\"csp\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 539,
+      "line": "[LogSeverity(LOGSEVERITY_ERROR)] aero://ui/bridge.js:241 Executing inline event handler violates the following Content Security Policy directive 'script-src aero://ui'. Either the 'unsafe-inline' keyword, a hash ('sha256-...'), or a nonce ('nonce-...') is required to enable inline execution. Note that hashes do not apply to event handlers, style attributes and javascript: navigations unless the 'unsafe-hashes' keyword is present. The action has been blocked."
+    },
+    {
+      "t_ms": 944,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"csp_inline_handler_blocked\",\"pass\":true,\"kind\":\"csp\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 945,
+      "line": "[LogSeverity(LOGSEVERITY_ERROR)] aero://ui/bridge.js:257 Connecting to 'http://127.0.0.1:50123/csp-probe' violates the following Content Security Policy directive: \"connect-src aero://ui\". The action has been blocked."
+    },
+    {
+      "t_ms": 945,
+      "line": "[LogSeverity(LOGSEVERITY_ERROR)] aero://ui/bridge.js:257 Fetch API cannot load http://127.0.0.1:50123/csp-probe. Refused to connect because it violates the document's Content Security Policy."
+    },
+    {
+      "t_ms": 945,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"csp_external_fetch_blocked\",\"pass\":true,\"kind\":\"csp\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 948,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"fetch_same_origin_allowed\",\"pass\":true,\"kind\":\"csp\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 966,
+      "line": "[LogSeverity(LOGSEVERITY_ERROR)] aero://ui/iframe.js:40 Connecting to 'aero://ui/session.js' violates the following Content Security Policy directive: \"default-src 'none'\". Note that 'connect-src' was not explicitly set, so 'default-src' is used as a fallback. The action has been blocked."
+    },
+    {
+      "t_ms": 966,
+      "line": "[LogSeverity(LOGSEVERITY_ERROR)] aero://ui/iframe.js:40 Fetch API cannot load aero://ui/session.js. Refused to connect because it violates the document's Content Security Policy."
+    },
+    {
+      "t_ms": 967,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"iframe_session_js_denied\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"status=0\"}"
+    },
+    {
+      "t_ms": 967,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"same_origin_iframe_query_rejected\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"ok=false code=4002 err=frame_non_principale\"}"
+    },
+    {
+      "t_ms": 969,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"same_origin_iframe_loaded\",\"pass\":true,\"kind\":\"iframe\",\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 980,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"same_origin_iframe_fetch_allowed\",\"pass\":true,\"kind\":\"iframe\",\"detail\":\"status=200\"}"
+    },
+    {
+      "t_ms": 1886,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:77 AERO_BRIDGE_TEST {\"name\":\"rust_to_page_event_received\",\"pass\":true,\"kind\":\"bridge\",\"detail\":\"events=1\"}"
+    },
+    {
+      "t_ms": 1886,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] aero://ui/bridge.js:317 AERO_BRIDGE_DONE {\"passed\":37,\"total\":37}"
+    },
+    {
+      "t_ms": 4705,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] http://127.0.0.1:50123/evil.js:5 AERO_EXTERNAL_TEST {\"name\":\"external_cefquery_present\",\"pass\":true,\"detail\":\"type=function\"}"
+    },
+    {
+      "t_ms": 4707,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] http://127.0.0.1:50123/evil.js:5 AERO_EXTERNAL_TEST {\"name\":\"external_cefquery_rejected\",\"pass\":true,\"detail\":\"ok=false code=4001 err=origine_non_autorisee\"}"
+    },
+    {
+      "t_ms": 4708,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] http://127.0.0.1:50123/evil.js:5 AERO_EXTERNAL_TEST {\"name\":\"external_ui_ready_rejected\",\"pass\":true,\"detail\":\"ok=false code=4001 err=origine_non_autorisee\"}"
+    },
+    {
+      "t_ms": 4713,
+      "line": "[LogSeverity(LOGSEVERITY_ERROR)] http://127.0.0.1:50123/evil.html:0 Access to fetch at 'aero://ui/app.js' from origin 'http://127.0.0.1:50123' has been blocked by CORS policy: Cross origin requests are only supported for protocol schemes: chrome, chrome-experimental-site-token-provider, chrome-extension, chrome-untrusted, data, http, https, isolated-app."
+    },
+    {
+      "t_ms": 4714,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] http://127.0.0.1:50123/evil.js:5 AERO_EXTERNAL_TEST {\"name\":\"external_fetch_aero_js_blocked\",\"pass\":true,\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 4715,
+      "line": "[LogSeverity(LOGSEVERITY_ERROR)] http://127.0.0.1:50123/evil.html:0 Access to fetch at 'aero://ui/session.js' from origin 'http://127.0.0.1:50123' has been blocked by CORS policy: Cross origin requests are only supported for protocol schemes: chrome, chrome-experimental-site-token-provider, chrome-extension, chrome-untrusted, data, http, https, isolated-app."
+    },
+    {
+      "t_ms": 4715,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] http://127.0.0.1:50123/evil.js:5 AERO_EXTERNAL_TEST {\"name\":\"external_fetch_session_js_blocked\",\"pass\":true,\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 5521,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] http://127.0.0.1:50123/evil.js:5 AERO_EXTERNAL_TEST {\"name\":\"external_iframe_iframe_blocked\",\"pass\":true,\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 6340,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] http://127.0.0.1:50123/evil.js:5 AERO_EXTERNAL_TEST {\"name\":\"external_iframe_bridge_blocked\",\"pass\":true,\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 6345,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] http://127.0.0.1:50123/evil.js:5 AERO_EXTERNAL_TEST {\"name\":\"external_test_server_reachable\",\"pass\":true,\"detail\":\"\"}"
+    },
+    {
+      "t_ms": 7252,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] http://127.0.0.1:50123/evil.js:5 AERO_EXTERNAL_TEST {\"name\":\"external_navigation_to_aero_blocked\",\"pass\":true,\"detail\":\"href=http://127.0.0.1:50123/evil.html\"}"
+    },
+    {
+      "t_ms": 7461,
+      "line": "[LogSeverity(LOGSEVERITY_INFO)] http://127.0.0.1:50123/evil.js:54 AERO_EXTERNAL_DONE {\"done\":true}"
+    }
+  ]
+}

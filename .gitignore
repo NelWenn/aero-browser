@@ -1,0 +1,34 @@
+# Artefacts de compilation Rust et caches locaux
+/target/
+*.pdb
+
+# Packages binaires générés (volumineux, spécifiques à chaque architecture)
+/dist/
+
+# Caches CEF éventuels si stockés localement
+/.cef-cache/
+/cef_cache/
+
+# Configuration locale spécifique à une machine
+/config/aero.env.ps1
+
+# État local de l'outil Freebuff Desktop
+/.freebuff/
+
+# Compétences d'agents tierces : skills-lock.json dit d'où les réinstaller
+/.agents/skills/context-optimization/
+/.agents/skills/rust-craftsman/
+/.agents/skills/rust-performance/
+/.agents/skills/rust-review/
+
+# Fichiers système / IDE
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+
+# Journaux de mesures de l etape 0 (journalisation persistante du banc)
+!docs/step0/measurements/*.log
+
+# Retours envoyes depuis AERO Suivi (textes et captures personnels)
+/retours/

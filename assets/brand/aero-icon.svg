@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="AERO">
+  <defs>
+    <linearGradient id="sky" x1=".33" y1="0" x2=".67" y2="1">
+      <stop stop-color="#4F84FF"/>
+      <stop offset="1" stop-color="#1D46C4"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M256 16C448 16 496 64 496 256S448 496 256 496S16 448 16 256S64 16 256 16Z"/>
+  <g stroke-width="8" stroke-linejoin="round">
+    <path fill="#A9C3FF" stroke="#A9C3FF" d="M401.3 402C349.8 336.4 299.9 281.8 264.9 224.9C290.6 179.7 293.1 164.7 295.1 152.8C305.4 159.7 315.2 170.6 322.9 183.9C363.8 254.8 378.3 334.2 401.3 402Z"/>
+    <path fill="#FFFFFF" stroke="#FFFFFF" d="M110.7 402C167 319.4 222.4 251.1 257.1 180C274.4 144.4 270.6 113.2 255.2 105.7C228.8 92.9 198.2 114.6 180.9 150.2C140.4 233.1 130.9 323.8 110.7 402Z"/>
+  </g>
+</svg>

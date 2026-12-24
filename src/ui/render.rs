@@ -1,0 +1,821 @@
+//! Primitives de dessin Direct2D / DirectWrite, en DIP.
+//!
+//! Deux cibles partagent ce code : la fenêtre principale est dessinée par la carte graphique
+//! (`window::screen`), les surfaces flottantes par le processeur, dans un contexte GDI.
+//! Aucun type CEF ni logique métier ici.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::HDC;
+use windows::core::{HSTRING, Interface, Result, w};
+use windows_numerics::{Matrix3x2, Vector2};
+
+use super::icons::{FLAP, Icon, IconCmd, LOGO_STROKE, stroke_width};
+use super::layout::Rect;
+use super::theme::{Rgba, rgb};
+use super::tiles::Tile;
+use crate::app::state::Favicon;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Family {
+    Ui,
+    Serif,
+    /// Symboles des boutons de fenêtre, fournis par Windows.
+    Symbol,
+}
+
+/// Police : taille en centièmes de DIP, interlettrage en millièmes de cadratin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Font {
+    family: Family,
+    size: u16,
+    weight: u16,
+    tracking: i16,
+}
+
+impl Font {
+    pub const fn new(size: f32, weight: u16) -> Self {
+        Self {
+            family: Family::Ui,
+            size: (size * 100.0) as u16,
+            weight,
+            tracking: 0,
+        }
+    }
+
+    pub const fn tracked(self, tracking: i16) -> Self {
+        Self { tracking, ..self }
+    }
+
+    pub const fn serif(self) -> Self {
+        Self {
+            family: Family::Serif,
+            ..self
+        }
+    }
+
+    pub const fn symbol(size: f32) -> Self {
+        Self {
+            family: Family::Symbol,
+            ..Self::new(size, 400)
+        }
+    }
+
+    fn em(self) -> f32 {
+        self.size as f32 / 100.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+/// Aspect d'une icône : rotation en tours, échelle autour de son centre, remplissage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IconStyle {
+    pub turn: f32,
+    pub scale: f32,
+    pub filled: bool,
+}
+
+impl Default for IconStyle {
+    fn default() -> Self {
+        Self {
+            turn: 0.0,
+            scale: 1.0,
+            filled: false,
+        }
+    }
+}
+
+/// Objets créés par une cible et réutilisés d'une image à l'autre.
+pub struct Kit {
+    brush: ID2D1SolidColorBrush,
+    bitmaps: RefCell<HashMap<u64, ID2D1Bitmap>>,
+    gradients: RefCell<Vec<(Vec<D2D1_GRADIENT_STOP>, ID2D1LinearGradientBrush)>>,
+}
+
+impl Kit {
+    pub fn new(target: &ID2D1RenderTarget) -> Result<Self> {
+        // SAFETY: cible valide, thread UI.
+        let brush = unsafe {
+            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            target.CreateSolidColorBrush(&color(Rgba::CLEAR), None)?
+        };
+        Ok(Self {
+            brush,
+            bitmaps: RefCell::default(),
+            gradients: RefCell::default(),
+        })
+    }
+}
+
+struct Device {
+    target: ID2D1DCRenderTarget,
+    kit: Kit,
+}
+
+type Format = (IDWriteTextFormat, IDWriteInlineObject);
+
+/// Police, largeur et hauteur (bits des `f32`), alignement, texte.
+type TextKey = (Font, u32, u32, Align, String);
+
+pub struct Gfx {
+    pub factory: ID2D1Factory,
+    dwrite: IDWriteFactory,
+    /// Windows 11 : « Segoe UI Variable » avec graisses continues (500, 450…).
+    variable: Option<(IDWriteFactory6, IDWriteFontCollection)>,
+    round: ID2D1StrokeStyle,
+    device: RefCell<Option<Rc<Device>>>,
+    formats: RefCell<HashMap<Font, Format>>,
+    /// Une mise en page coûte plus cher que son dessin.
+    texts: RefCell<HashMap<TextKey, IDWriteTextLayout>>,
+    icons: RefCell<HashMap<Icon, ID2D1PathGeometry>>,
+}
+
+/// Nombre de favicons gardés sous forme de bitmap Direct2D.
+const MAX_BITMAPS: usize = 256;
+const MAX_TEXTS: usize = 512;
+const MAX_GRADIENTS: usize = 32;
+
+fn color(c: Rgba) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: c.r,
+        g: c.g,
+        b: c.b,
+        a: c.a,
+    }
+}
+
+fn rect_f(r: Rect) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: r.x,
+        top: r.y,
+        right: r.right(),
+        bottom: r.bottom(),
+    }
+}
+
+fn rounded(r: Rect, radius: f32) -> D2D1_ROUNDED_RECT {
+    let radius = radius.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
+    D2D1_ROUNDED_RECT {
+        rect: rect_f(r),
+        radiusX: radius,
+        radiusY: radius,
+    }
+}
+
+impl Gfx {
+    pub fn new() -> Result<Self> {
+        // SAFETY: appels COM depuis le thread UI ; chaque interface est libérée par Drop.
+        unsafe {
+            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let round = factory.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    dashCap: D2D1_CAP_STYLE_ROUND,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    miterLimit: 10.0,
+                    dashStyle: D2D1_DASH_STYLE_SOLID,
+                    dashOffset: 0.0,
+                },
+                None,
+            )?;
+            Ok(Self {
+                variable: variable_fonts(&dwrite),
+                factory,
+                dwrite,
+                round,
+                device: RefCell::new(None),
+                formats: RefCell::new(HashMap::new()),
+                texts: RefCell::new(HashMap::new()),
+                icons: RefCell::new(HashMap::new()),
+            })
+        }
+    }
+
+    fn create_device(&self) -> Result<Device> {
+        let properties = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            usage: D2D1_RENDER_TARGET_USAGE_NONE,
+            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+        };
+        // SAFETY: propriétés initialisées, thread UI.
+        unsafe {
+            let target = self.factory.CreateDCRenderTarget(&properties)?;
+            let kit = Kit::new(&target)?;
+            Ok(Device { target, kit })
+        }
+    }
+
+    /// Recalcule `area` (pixels) dans `hdc`. `draw` travaille en DIP et doit couvrir toute
+    /// la zone. En cas d'échec, la cible est recréée au prochain appel.
+    pub fn paint(
+        &self,
+        hdc: *mut core::ffi::c_void,
+        area: RECT,
+        scale: f32,
+        draw: impl FnOnce(&Canvas),
+    ) -> Result<()> {
+        let device = self.device.borrow().clone();
+        let device = match device {
+            Some(device) => device,
+            None => Rc::new(self.create_device()?),
+        };
+        *self.device.borrow_mut() = Some(Rc::clone(&device));
+        let target = &device.target;
+        let origin = (-area.left as f32 / scale, -area.top as f32 / scale);
+        // SAFETY: `hdc` est valide pendant l'appel ; BeginDraw et EndDraw sont appariés.
+        let result = unsafe {
+            target.BindDC(HDC(hdc), &area).and_then(|()| {
+                target.BeginDraw();
+                self.draw(target, &device.kit, scale, origin, draw);
+                target.EndDraw(None, None)
+            })
+        };
+        if result.is_err() {
+            *self.device.borrow_mut() = None;
+        }
+        result
+    }
+
+    /// Trace une image entre `BeginDraw` et `EndDraw`. `origin` : décalage, en DIP.
+    pub fn draw(
+        &self,
+        target: &ID2D1RenderTarget,
+        kit: &Kit,
+        scale: f32,
+        origin: (f32, f32),
+        draw: impl FnOnce(&Canvas),
+    ) {
+        let canvas = Canvas {
+            gfx: self,
+            target,
+            kit,
+            scale,
+            base: Matrix3x2::translation(origin.0, origin.1),
+            opacity: Cell::new(1.0),
+        };
+        // SAFETY: cible valide, entre BeginDraw et EndDraw.
+        unsafe {
+            target.SetDpi(96.0 * scale, 96.0 * scale);
+            target.SetTransform(&canvas.base);
+        }
+        draw(&canvas);
+    }
+
+    fn format(&self, font: Font) -> Result<Format> {
+        if let Some(format) = self.formats.borrow().get(&font) {
+            return Ok(format.clone());
+        }
+        // SAFETY: chaînes statiques terminées par zéro, thread UI.
+        let format: IDWriteTextFormat = unsafe {
+            match (&self.variable, font.family) {
+                (Some((factory, fonts)), Family::Ui) => {
+                    let axes = [
+                        DWRITE_FONT_AXIS_VALUE {
+                            axisTag: DWRITE_FONT_AXIS_TAG_WEIGHT,
+                            value: (font.weight as f32).min(700.0),
+                        },
+                        DWRITE_FONT_AXIS_VALUE {
+                            axisTag: DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE,
+                            value: (font.em() * 0.75).max(8.0),
+                        },
+                    ];
+                    factory
+                        .CreateTextFormat(
+                            w!("Segoe UI Variable"),
+                            fonts,
+                            &axes,
+                            font.em(),
+                            w!("fr-FR"),
+                        )?
+                        .cast()?
+                }
+                (_, family) => {
+                    let name = match family {
+                        Family::Serif => w!("Georgia"),
+                        Family::Symbol if self.variable.is_some() => w!("Segoe Fluent Icons"),
+                        // Windows 10 : mêmes codes, tracé plus anguleux.
+                        Family::Symbol => w!("Segoe MDL2 Assets"),
+                        Family::Ui => w!("Segoe UI"),
+                    };
+                    // Segoe UI statique n'a pas de graisse 500 : la plus proche est 400.
+                    let weight = if font.weight < 550 {
+                        400
+                    } else {
+                        font.weight as i32
+                    };
+                    self.dwrite.CreateTextFormat(
+                        name,
+                        None,
+                        DWRITE_FONT_WEIGHT(weight),
+                        DWRITE_FONT_STYLE_NORMAL,
+                        DWRITE_FONT_STRETCH_NORMAL,
+                        font.em(),
+                        w!("fr-FR"),
+                    )?
+                }
+            }
+        };
+        // SAFETY: format valide, créé ci-dessus.
+        let format = unsafe {
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            let ellipsis = self.dwrite.CreateEllipsisTrimmingSign(&format)?;
+            (format, ellipsis)
+        };
+        self.formats.borrow_mut().insert(font, format.clone());
+        Ok(format)
+    }
+
+    fn layout(
+        &self,
+        text: &str,
+        font: Font,
+        (width, height): (f32, f32),
+        align: Align,
+    ) -> Result<IDWriteTextLayout> {
+        let key = (font, width.to_bits(), height.to_bits(), align, text.into());
+        if let Some(layout) = self.texts.borrow().get(&key) {
+            return Ok(layout.clone());
+        }
+        let alignment = match align {
+            Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
+            Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+            Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+        };
+        let utf16: Vec<u16> = text.encode_utf16().collect();
+        let (format, ellipsis) = self.format(font)?;
+        // SAFETY: tampon UTF-16 valide pendant l'appel ; DirectWrite en garde une copie.
+        unsafe {
+            let layout = self
+                .dwrite
+                .CreateTextLayout(&utf16, &format, width.max(0.0), height)?;
+            let trimming = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            };
+            layout.SetTrimming(&trimming, &ellipsis)?;
+            layout.SetTextAlignment(alignment)?;
+            if font.tracking != 0 {
+                let range = DWRITE_TEXT_RANGE {
+                    startPosition: 0,
+                    length: utf16.len() as u32,
+                };
+                let spacing = font.em() * font.tracking as f32 / 1000.0;
+                layout
+                    .cast::<IDWriteTextLayout1>()?
+                    .SetCharacterSpacing(0.0, spacing, 0.0, range)?;
+            }
+            let mut texts = self.texts.borrow_mut();
+            // Une largeur animée en laisse une par image.
+            if texts.len() >= MAX_TEXTS {
+                texts.clear();
+            }
+            texts.insert(key, layout.clone());
+            Ok(layout)
+        }
+    }
+
+    /// Largeur d'un texte sur une ligne.
+    pub fn measure(&self, text: &str, font: Font) -> f32 {
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        self.layout(text, font, (1.0e5, 100.0), Align::Left)
+            // SAFETY: structure de sortie valide.
+            .and_then(|layout| unsafe { layout.GetMetrics(&mut metrics) })
+            .map(|()| metrics.widthIncludingTrailingWhitespace)
+            .unwrap_or(0.0)
+    }
+
+    fn geometry(&self, icon: Icon) -> Result<ID2D1PathGeometry> {
+        if let Some(geometry) = self.icons.borrow().get(&icon) {
+            return Ok(geometry.clone());
+        }
+        // SAFETY: suite d'appels conforme : Open, figures ouvertes puis fermées, Close.
+        let geometry = unsafe {
+            let geometry = self.factory.CreatePathGeometry()?;
+            let sink = geometry.Open()?;
+            let mut open = false;
+            for command in icon.shape() {
+                match *command {
+                    IconCmd::Move(x, y) => {
+                        if open {
+                            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                        }
+                        sink.BeginFigure(Vector2::new(x, y), D2D1_FIGURE_BEGIN_FILLED);
+                        open = true;
+                    }
+                    IconCmd::Line(x, y) => sink.AddLine(Vector2::new(x, y)),
+                    IconCmd::Cubic(x1, y1, x2, y2, x, y) => sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                        point1: Vector2::new(x1, y1),
+                        point2: Vector2::new(x2, y2),
+                        point3: Vector2::new(x, y),
+                    }),
+                    IconCmd::Close => {
+                        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                        open = false;
+                    }
+                }
+            }
+            if open {
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            }
+            sink.Close()?;
+            geometry
+        };
+        self.icons.borrow_mut().insert(icon, geometry.clone());
+        Ok(geometry)
+    }
+}
+
+fn create_bitmap(
+    target: &ID2D1RenderTarget,
+    (width, height): (u32, u32),
+    bgra: &[u8],
+) -> Result<ID2D1Bitmap> {
+    if width == 0 || height == 0 || bgra.len() < width as usize * height as usize * 4 {
+        return Err(windows::core::Error::empty());
+    }
+    let properties = D2D1_BITMAP_PROPERTIES {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+    };
+    // SAFETY: `bgra` contient au moins `height` lignes de `width * 4` octets (vérifié).
+    unsafe {
+        target.CreateBitmap(
+            D2D_SIZE_U { width, height },
+            Some(bgra.as_ptr().cast()),
+            width * 4,
+            &properties,
+        )
+    }
+}
+
+/// Collection typographique contenant « Segoe UI Variable », absente avant Windows 11.
+fn variable_fonts(dwrite: &IDWriteFactory) -> Option<(IDWriteFactory6, IDWriteFontCollection)> {
+    // SAFETY: requêtes COM sur une fabrique valide.
+    unsafe {
+        let factory: IDWriteFactory6 = dwrite.cast().ok()?;
+        let fonts = factory
+            .GetSystemFontCollection(false, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC)
+            .ok()?;
+        let fonts: IDWriteFontCollection = fonts.cast().ok()?;
+        let (mut index, mut exists) = (0, windows::core::BOOL(0));
+        fonts
+            .FindFamilyName(&HSTRING::from("Segoe UI Variable"), &mut index, &mut exists)
+            .ok()?;
+        exists.as_bool().then_some((factory, fonts))
+    }
+}
+
+/// Surface de dessin d'un appel à `Gfx::paint`. Une primitive en échec est ignorée : le
+/// défaut reste visuel et l'image suivante réessaie.
+pub struct Canvas<'a> {
+    gfx: &'a Gfx,
+    target: &'a ID2D1RenderTarget,
+    kit: &'a Kit,
+    scale: f32,
+    base: Matrix3x2,
+    opacity: Cell<f32>,
+}
+
+impl Canvas<'_> {
+    fn favicon(&self, icon: &Favicon) -> Result<ID2D1Bitmap> {
+        let mut bitmaps = self.kit.bitmaps.borrow_mut();
+        if let Some(bitmap) = bitmaps.get(&icon.id) {
+            return Ok(bitmap.clone());
+        }
+        if bitmaps.len() >= MAX_BITMAPS {
+            bitmaps.clear();
+        }
+        let bitmap = create_bitmap(self.target, (icon.width, icon.height), &icon.bgra)?;
+        bitmaps.insert(icon.id, bitmap.clone());
+        Ok(bitmap)
+    }
+
+    /// Pinceau dégradé, positionné et réglé par l'appelant. En créer un envoie une texture à la
+    /// carte graphique.
+    fn gradient_brush(&self, stops: &[(f32, Rgba)]) -> Result<ID2D1LinearGradientBrush> {
+        let stops: Vec<D2D1_GRADIENT_STOP> = stops
+            .iter()
+            .map(|&(position, c)| D2D1_GRADIENT_STOP {
+                position,
+                color: color(c),
+            })
+            .collect();
+        let mut known = self.kit.gradients.borrow_mut();
+        if let Some((_, brush)) = known.iter().find(|(s, _)| *s == stops) {
+            return Ok(brush.clone());
+        }
+        if known.len() >= MAX_GRADIENTS {
+            known.clear();
+        }
+        // SAFETY: tableau d'arrêts valide pendant l'appel.
+        let brush = unsafe {
+            let collection = self.target.CreateGradientStopCollection(
+                &stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            let axis = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default();
+            self.target
+                .CreateLinearGradientBrush(&axis, None, &collection)?
+        };
+        known.push((stops, brush.clone()));
+        Ok(brush)
+    }
+
+    fn ink(&self, c: Rgba) -> &ID2D1SolidColorBrush {
+        // SAFETY: pinceau vivant, couleur passée par référence.
+        unsafe { self.kit.brush.SetColor(&color(c.fade(self.opacity.get()))) };
+        &self.kit.brush
+    }
+
+    /// Aligne un rectangle sur la grille de pixels : bords nets à 125 % et 150 %.
+    pub fn snap(&self, r: Rect) -> Rect {
+        let s = |v: f32| (v * self.scale).round() / self.scale;
+        let (x, y) = (s(r.x), s(r.y));
+        Rect::new(x, y, s(r.right()) - x, s(r.bottom()) - y)
+    }
+
+    pub fn clear(&self) {
+        // SAFETY: entre BeginDraw et EndDraw.
+        unsafe { self.target.Clear(Some(&color(Rgba::CLEAR))) };
+    }
+
+    /// Multiplie l'opacité de tout ce que dessine `draw`.
+    pub fn faded(&self, k: f32, draw: impl FnOnce(&Self)) {
+        let before = self.opacity.replace(self.opacity.get() * k);
+        draw(self);
+        self.opacity.set(before);
+    }
+
+    pub fn clipped(&self, r: Rect, draw: impl FnOnce(&Self)) {
+        // SAFETY: Push et Pop sont appariés.
+        unsafe {
+            self.target
+                .PushAxisAlignedClip(&rect_f(self.snap(r)), D2D1_ANTIALIAS_MODE_ALIASED)
+        };
+        draw(self);
+        unsafe { self.target.PopAxisAlignedClip() };
+    }
+
+    pub fn fill(&self, r: Rect, c: Rgba) {
+        // SAFETY: rectangle et pinceau valides.
+        unsafe {
+            self.target
+                .FillRectangle(&rect_f(self.snap(r)), self.ink(c))
+        };
+    }
+
+    pub fn round(&self, r: Rect, radius: f32, c: Rgba) {
+        if c.a > 0.0 {
+            // SAFETY: rectangle et pinceau valides.
+            unsafe {
+                self.target
+                    .FillRoundedRectangle(&rounded(self.snap(r), radius), self.ink(c))
+            };
+        }
+    }
+
+    /// Anneau de largeur `width` dessiné à l'intérieur du bord.
+    pub fn ring(&self, r: Rect, radius: f32, width: f32, c: Rgba) {
+        let half = width / 2.0;
+        let shape = rounded(self.snap(r).inset(half, half), radius - half);
+        // SAFETY: rectangle et pinceau valides.
+        unsafe {
+            self.target
+                .DrawRoundedRectangle(&shape, self.ink(c), width, None)
+        };
+    }
+
+    /// Carré posé sur la pointe (flèche d'infobulle), de demi-diagonale `half`.
+    pub fn diamond(&self, center: (f32, f32), half: f32, c: Rgba) {
+        let turned =
+            Matrix3x2::rotation(45.0) * Matrix3x2::translation(center.0, center.1) * self.base;
+        let side = half * std::f32::consts::SQRT_2;
+        let ink = self.ink(c);
+        // SAFETY: la transformation de base est rétablie après le tracé.
+        unsafe {
+            self.target.SetTransform(&turned);
+            self.target.FillRectangle(
+                &rect_f(Rect::new(-side / 2.0, -side / 2.0, side, side)),
+                ink,
+            );
+            self.target.SetTransform(&self.base);
+        }
+    }
+
+    /// Dessine dans un repère décalé de `(dx, dy)`.
+    pub fn shifted(&self, dx: f32, dy: f32, draw: impl FnOnce(&Canvas)) {
+        let inner = Canvas {
+            gfx: self.gfx,
+            target: self.target,
+            kit: self.kit,
+            scale: self.scale,
+            base: Matrix3x2::translation(dx, dy) * self.base,
+            opacity: self.opacity.clone(),
+        };
+        // SAFETY: la transformation de base est rétablie après le tracé.
+        unsafe { self.target.SetTransform(&inner.base) };
+        draw(&inner);
+        unsafe { self.target.SetTransform(&self.base) };
+    }
+
+    pub fn dot(&self, center: (f32, f32), radius: f32, c: Rgba) {
+        let ellipse = D2D1_ELLIPSE {
+            point: Vector2::new(center.0, center.1),
+            radiusX: radius,
+            radiusY: radius,
+        };
+        // SAFETY: ellipse et pinceau valides.
+        unsafe { self.target.FillEllipse(&ellipse, self.ink(c)) };
+    }
+
+    /// Ombre courte sous un élément, en couches concentriques.
+    // ponytail: approximation du flou CSS de 2 px ; utiliser `ui::shadow` au-delà de 4 px.
+    pub fn soft_shadow(&self, r: Rect, radius: f32, dy: f32, c: Rgba) {
+        for (grow, k) in [(1.0, 0.35), (0.5, 0.35), (0.0, 0.5)] {
+            let r = Rect { y: r.y + dy, ..r }.inset(-grow, -grow);
+            // SAFETY: rectangle et pinceau valides.
+            unsafe {
+                self.target
+                    .FillRoundedRectangle(&rounded(r, radius + grow), self.ink(c.fade(k)))
+            };
+        }
+    }
+
+    pub fn icon(&self, icon: Icon, center: (f32, f32), size: f32, c: Rgba) {
+        self.icon_with(icon, center, size, c, IconStyle::default());
+    }
+
+    pub fn icon_with(&self, icon: Icon, center: (f32, f32), size: f32, c: Rgba, style: IconStyle) {
+        let Ok(geometry) = self.gfx.geometry(icon) else {
+            return;
+        };
+        let k = size / 24.0 * style.scale;
+        let width = match icon {
+            Icon::AeroWing | Icon::AeroFlap => LOGO_STROKE,
+            _ => stroke_width(size),
+        };
+        // Icône posée sur un pixel entier : traits identiques d'un bouton à l'autre.
+        let snap = |v: f32| ((v - size / 2.0) * self.scale).round() / self.scale + size / 2.0;
+        let transform = Matrix3x2::translation(-12.0, -12.0)
+            * Matrix3x2::rotation(style.turn * 360.0)
+            * Matrix3x2::scale(k, k)
+            * Matrix3x2::translation(snap(center.0), snap(center.1))
+            * self.base;
+        let ink = self.ink(c);
+        // SAFETY: géométrie fermée ; la transformation de base est rétablie ensuite.
+        unsafe {
+            self.target.SetTransform(&transform);
+            if style.filled {
+                self.target.FillGeometry(&geometry, ink, None);
+            }
+            self.target
+                .DrawGeometry(&geometry, ink, width, &self.gfx.round);
+            self.target.SetTransform(&self.base);
+        }
+    }
+
+    pub fn measure(&self, text: &str, font: Font) -> f32 {
+        self.gfx.measure(text, font)
+    }
+
+    /// Texte sur une ligne, centré verticalement, tronqué par « … ».
+    pub fn text(&self, text: &str, font: Font, r: Rect, c: Rgba, align: Align) {
+        if text.is_empty() || r.w <= 0.0 {
+            return;
+        }
+        let Ok(layout) = self.gfx.layout(text, font, (r.w, r.h), align) else {
+            return;
+        };
+        // SAFETY: mise en page et pinceau valides. Les émojis d'un titre restent en couleur.
+        unsafe {
+            self.target.DrawTextLayout(
+                Vector2::new(r.x, r.y),
+                &layout,
+                self.ink(c),
+                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+            );
+        }
+    }
+
+    /// Favicon réel, ou pastille à l'initiale du site.
+    pub fn site(
+        &self,
+        tile: &Tile,
+        favicon: Option<&Favicon>,
+        r: Rect,
+        radius: f32,
+        font_size: f32,
+    ) {
+        if let Some(bitmap) = favicon.and_then(|icon| self.favicon(icon).ok()) {
+            self.rounded_bitmap(&bitmap, self.snap(r), radius * 0.8);
+            return;
+        }
+        let snapped = self.snap(r);
+        match tile.stops {
+            [(_, only)] => self.round(r, radius, super::theme::rgb(*only)),
+            stops => {
+                let stops: Vec<_> = stops
+                    .iter()
+                    .map(|&(at, hex)| (at, super::theme::rgb(hex)))
+                    .collect();
+                self.gradient(snapped, radius, tile.angle, &stops)
+            }
+        }
+        let pixel = 1.0 / self.scale;
+        match tile.border {
+            Some(border) => self.ring(r, radius, pixel.max(1.0), border),
+            None => self.ring(r, radius, 1.0, Tile::RING),
+        }
+        if *tile == super::tiles::AERO {
+            let style = IconStyle {
+                filled: true,
+                ..IconStyle::default()
+            };
+            for (icon, color) in [(Icon::AeroFlap, rgb(FLAP)), (Icon::AeroWing, tile.ink)] {
+                self.icon_with(icon, snapped.center(), snapped.w, color, style);
+            }
+            return;
+        }
+        let font = Font::new(font_size, 700);
+        let font = if tile.serif { font.serif() } else { font };
+        self.text(
+            tile.letter.encode_utf8(&mut [0; 4]),
+            font,
+            snapped,
+            tile.ink,
+            Align::Center,
+        );
+    }
+
+    /// Dégradé linéaire CSS (`angle` en degrés, 0 = vers le haut).
+    pub fn gradient(&self, r: Rect, radius: f32, angle: f32, stops: &[(f32, Rgba)]) {
+        let Ok(brush) = self.gradient_brush(stops) else {
+            return;
+        };
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let half = ((r.w * sin).abs() + (r.h * cos).abs()) / 2.0;
+        let (cx, cy) = r.center();
+        // SAFETY: pinceau de cette cible, rectangle valide pendant l'appel.
+        unsafe {
+            brush.SetStartPoint(Vector2::new(cx - sin * half, cy + cos * half));
+            brush.SetEndPoint(Vector2::new(cx + sin * half, cy - cos * half));
+            brush.SetOpacity(self.opacity.get());
+            self.target
+                .FillRoundedRectangle(&rounded(r, radius), &brush);
+        }
+    }
+
+    /// Favicon aux coins arrondis, comme les pastilles.
+    fn rounded_bitmap(&self, bitmap: &ID2D1Bitmap, r: Rect, radius: f32) {
+        // SAFETY: bitmap créé par cette cible ; structures valides pendant l'appel.
+        unsafe {
+            let size = bitmap.GetSize();
+            let fit = Matrix3x2::scale(r.w / size.width, r.h / size.height)
+                * Matrix3x2::translation(r.x, r.y);
+            let edges = D2D1_BITMAP_BRUSH_PROPERTIES {
+                extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+            };
+            let look = D2D1_BRUSH_PROPERTIES {
+                opacity: self.opacity.get(),
+                transform: fit,
+            };
+            if let Ok(brush) = self
+                .target
+                .CreateBitmapBrush(bitmap, Some(&edges), Some(&look))
+            {
+                self.target
+                    .FillRoundedRectangle(&rounded(r, radius), &brush);
+            }
+        }
+    }
+}

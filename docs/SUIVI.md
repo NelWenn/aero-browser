@@ -1,0 +1,56 @@
+# Suivi d'AERO
+
+Mis à jour : 24 décembre 2026
+
+AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et historique reviennent au redémarrage. Les onglets se déplacent à la souris, les téléchargements fonctionnent, la page Paramètres agit et le clic droit a les couleurs d'AERO. La fenêtre a les boutons de Windows 11 et AERO a son logo. Prochain travail : les essais sur plusieurs écrans, puis un vrai PC x64.
+
+<!-- Lu par « AERO Suivi.exe ». [x] fait et vérifié, [~] en cours, [ ] à faire. -->
+
+## Étape 0 : prototypes
+- [x] Dessin natif et icônes Lucide
+- [x] Barre de titre et menus au-dessus des pages
+- [x] Banc d'essai avec 10, 30 et 50 onglets
+- [x] Essai du pont sécurisé des pages internes
+
+## Étape 1 : fenêtre et identité visuelle
+- [x] Fenêtre translucide et page flottante arrondie
+- [x] Navigation dans la barre latérale, boutons de fenêtre de Windows 11 en haut à droite
+- [x] Barre latérale développée, réduite et masquée
+- [x] Thèmes clair, sombre et système
+- [x] Menus, ombres et animations
+- [x] Dessin par la carte graphique, au rythme de l'écran
+- [x] Barre latérale masquée qui revient au survol du bord
+- [x] Logo, identité visuelle et icône du programme
+- [ ] Essais sur plusieurs écrans et aux échelles 125 et 150 %
+
+## Étape 2 : onglets, groupes et espaces
+- [x] Ouvrir, fermer, épingler et rouvrir un onglet
+- [x] Pages gardées actives selon la mémoire, les autres en veille
+- [x] Nouvel onglet préparé d'avance
+- [x] Espaces de travail et groupes repliables
+- [x] Question avant de quitter une page avec un brouillon
+- [x] Déplacer les onglets à la souris
+- [x] Créer, renommer et dissoudre un groupe
+- [x] Renommer, colorer et supprimer un espace
+
+## Étape 3 : navigation et barre d'adresse
+- [x] Précédent, suivant, actualiser et arrêter
+- [x] Barre de commande avec suggestions
+- [x] Menu principal et raccourcis clavier
+- [x] Pages d'erreur
+- [x] Informations de sécurité du site
+- [x] Menu « Coller et aller » de la barre d'adresse
+
+## Étape 4 : favoris, historique et téléchargements
+- [x] Page Nouvel onglet
+- [x] Favoris enregistrés
+- [x] Historique, et onglets retrouvés au redémarrage
+- [x] Téléchargements
+- [x] Page Paramètres
+- [x] Actions sécurisées dans les pages internes
+
+## Étape 5 : finitions
+- [x] Menu du clic droit aux couleurs d'AERO
+- [ ] Narrateur et contraste élevé
+- [ ] Fluidité mesurée sur un vrai PC
+- [ ] Validation sur un PC Windows x64

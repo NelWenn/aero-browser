@@ -1,0 +1,243 @@
+bench_ctx_new onglets=10 k_warm=2 cycles=3 all_live=true arch=aarch64 trace=C:\Aero\docs\step0\measurements\bench-all-live-10-arm64.json.trace.log
+186 fenetre_hote_creee hwnd=0x960480 onglets=10 k_warm=2 cycles=3 all_live=true
+217 snapshot baseline
+snapshot_begin baseline pwsh=true
+snapshot_procs_read baseline n=4
+pwsh_memory spawn
+pwsh_memory child_exit status=Some(0) stdout_len=22 stderr_len=0
+pwsh_memory stdout="4 196960256 53346304"
+snapshot_pwsh_done baseline got=true
+1993 mem baseline procs=4 ws_mo=126.3 prive_mo=31.1 pwsh=4 procs ws=187.8 prive=50.9
+snapshot_end baseline
+1997 tab_create_start idx=0 kind=heavy
+os_job_begin OpenTab idx=0 park=0
+create_browser_begin url=aero://bench/tab.html?kind=heavy&i=0
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+2042 tab_created idx=0 browser_id=1 hwnd=0x30048e living=1
+hook on_after_created end
+hook on_load_end begin id=1 status=200
+2456 load_end idx=0 kind=Initial status=200 ms=458.9
+hook on_load_end end id=1
+2474 wait_done Created idx=0
+2477 tab_create_start idx=1 kind=medium
+os_job_begin OpenTab idx=1 park=0
+create_browser_begin url=aero://bench/tab.html?kind=medium&i=1
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+2513 tab_created idx=1 browser_id=2 hwnd=0x96032e living=2
+hook on_after_created end
+hook on_load_end begin id=2 status=200
+2651 load_end idx=1 kind=Initial status=200 ms=174.2
+hook on_load_end end id=2
+2664 wait_done Created idx=1
+2666 tab_create_start idx=2 kind=medium
+os_job_begin OpenTab idx=2 park=0
+create_browser_begin url=aero://bench/tab.html?kind=medium&i=2
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+2689 tab_created idx=2 browser_id=3 hwnd=0xce01bc living=3
+hook on_after_created end
+hook on_load_end begin id=3 status=200
+2836 load_end idx=2 kind=Initial status=200 ms=170.2
+hook on_load_end end id=3
+2853 wait_done Created idx=2
+2858 tab_create_start idx=3 kind=light
+os_job_begin OpenTab idx=3 park=0
+create_browser_begin url=aero://bench/tab.html?kind=light&i=3
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+2903 tab_created idx=3 browser_id=4 hwnd=0x5f00dc living=4
+hook on_after_created end
+hook on_load_end begin id=4 status=200
+2991 load_end idx=3 kind=Initial status=200 ms=132.8
+hook on_load_end end id=4
+3009 wait_done Created idx=3
+3012 tab_create_start idx=4 kind=light
+os_job_begin OpenTab idx=4 park=0
+create_browser_begin url=aero://bench/tab.html?kind=light&i=4
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+3041 tab_created idx=4 browser_id=5 hwnd=0xb04aa living=5
+hook on_after_created end
+hook on_load_end begin id=5 status=200
+3132 load_end idx=4 kind=Initial status=200 ms=120.4
+hook on_load_end end id=5
+3137 wait_done Created idx=4
+3140 tab_create_start idx=5 kind=light
+os_job_begin OpenTab idx=5 park=0
+create_browser_begin url=aero://bench/tab.html?kind=light&i=5
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+3166 tab_created idx=5 browser_id=6 hwnd=0x60110 living=6
+hook on_after_created end
+hook on_load_end begin id=6 status=200
+3299 load_end idx=5 kind=Initial status=200 ms=158.8
+hook on_load_end end id=6
+3321 wait_done Created idx=5
+3324 tab_create_start idx=6 kind=light
+os_job_begin OpenTab idx=6 park=0
+create_browser_begin url=aero://bench/tab.html?kind=light&i=6
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+3348 tab_created idx=6 browser_id=7 hwnd=0x90246 living=7
+hook on_after_created end
+hook on_load_end begin id=7 status=200
+3434 load_end idx=6 kind=Initial status=200 ms=110.1
+hook on_load_end end id=7
+3447 wait_done Created idx=6
+3450 tab_create_start idx=7 kind=light
+os_job_begin OpenTab idx=7 park=0
+create_browser_begin url=aero://bench/tab.html?kind=light&i=7
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+3477 tab_created idx=7 browser_id=8 hwnd=0x30494 living=8
+hook on_after_created end
+hook on_load_end begin id=8 status=200
+3578 load_end idx=7 kind=Initial status=200 ms=127.9
+hook on_load_end end id=8
+3603 wait_done Created idx=7
+3606 tab_create_start idx=8 kind=light
+os_job_begin OpenTab idx=8 park=0
+create_browser_begin url=aero://bench/tab.html?kind=light&i=8
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+3634 tab_created idx=8 browser_id=9 hwnd=0x304d0 living=9
+hook on_after_created end
+hook on_load_end begin id=9 status=200
+3719 load_end idx=8 kind=Initial status=200 ms=112.8
+hook on_load_end end id=9
+3728 wait_done Created idx=8
+3730 tab_create_start idx=9 kind=light
+os_job_begin OpenTab idx=9 park=0
+create_browser_begin url=aero://bench/tab.html?kind=light&i=9
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+3760 tab_created idx=9 browser_id=10 hwnd=0x204d4 living=10
+hook on_after_created end
+hook on_load_end begin id=10 status=200
+3907 load_end idx=9 kind=Initial status=200 ms=176.8
+hook on_load_end end id=10
+3918 wait_done Created idx=9
+3921 wait_debut ms=1200
+5145 wait_done Simple
+5148 snapshot all_live_after_open
+snapshot_begin all_live_after_open pwsh=true
+snapshot_procs_read all_live_after_open n=15
+pwsh_memory spawn
+pwsh_memory child_exit status=Some(0) stdout_len=25 stderr_len=0
+pwsh_memory stdout="15 1322049536 547340288"
+snapshot_pwsh_done all_live_after_open got=true
+5611 mem all_live_after_open procs=15 ws_mo=1262.5 prive_mo=523.7 pwsh=15 procs ws=1260.8 prive=522.0
+snapshot_end all_live_after_open
+5615 check all_live pass=true
+5617 close_all jobs=10
+os_job_begin CloseTabs n=10
+close_tab_begin idx=0 id=1 job_hwnd=0x30048e
+close_tab_close_browser idx=0
+hook on_do_close id=1 child=0x30048e
+hook on_before_close begin id=1
+5636 tab_closed idx=0 browser_id=1 expected=true state=PARKED
+hook on_before_close end id=1
+close_tab_close_browser_returned idx=0
+close_tab_end idx=0
+close_tab_begin idx=1 id=2 job_hwnd=0x96032e
+close_tab_close_browser idx=1
+hook on_do_close id=2 child=0x96032e
+hook on_before_close begin id=2
+5662 tab_closed idx=1 browser_id=2 expected=true state=PARKED
+hook on_before_close end id=2
+close_tab_close_browser_returned idx=1
+close_tab_end idx=1
+close_tab_begin idx=2 id=3 job_hwnd=0xce01bc
+close_tab_close_browser idx=2
+hook on_do_close id=3 child=0xce01bc
+hook on_before_close begin id=3
+5689 tab_closed idx=2 browser_id=3 expected=true state=PARKED
+hook on_before_close end id=3
+close_tab_close_browser_returned idx=2
+close_tab_end idx=2
+close_tab_begin idx=3 id=4 job_hwnd=0x5f00dc
+close_tab_close_browser idx=3
+hook on_do_close id=4 child=0x5f00dc
+hook on_before_close begin id=4
+5714 tab_closed idx=3 browser_id=4 expected=true state=PARKED
+hook on_before_close end id=4
+close_tab_close_browser_returned idx=3
+close_tab_end idx=3
+close_tab_begin idx=4 id=5 job_hwnd=0xb04aa
+close_tab_close_browser idx=4
+hook on_do_close id=5 child=0xb04aa
+hook on_before_close begin id=5
+5740 tab_closed idx=4 browser_id=5 expected=true state=PARKED
+hook on_before_close end id=5
+close_tab_close_browser_returned idx=4
+close_tab_end idx=4
+close_tab_begin idx=5 id=6 job_hwnd=0x60110
+close_tab_close_browser idx=5
+hook on_do_close id=6 child=0x60110
+hook on_before_close begin id=6
+5762 tab_closed idx=5 browser_id=6 expected=true state=PARKED
+hook on_before_close end id=6
+close_tab_close_browser_returned idx=5
+close_tab_end idx=5
+close_tab_begin idx=6 id=7 job_hwnd=0x90246
+close_tab_close_browser idx=6
+hook on_do_close id=7 child=0x90246
+hook on_before_close begin id=7
+5790 tab_closed idx=6 browser_id=7 expected=true state=PARKED
+hook on_before_close end id=7
+close_tab_close_browser_returned idx=6
+close_tab_end idx=6
+close_tab_begin idx=7 id=8 job_hwnd=0x30494
+close_tab_close_browser idx=7
+hook on_do_close id=8 child=0x30494
+hook on_before_close begin id=8
+5832 tab_closed idx=7 browser_id=8 expected=true state=PARKED
+hook on_before_close end id=8
+close_tab_close_browser_returned idx=7
+close_tab_end idx=7
+close_tab_begin idx=8 id=9 job_hwnd=0x304d0
+close_tab_close_browser idx=8
+hook on_do_close id=9 child=0x304d0
+hook on_before_close begin id=9
+5857 tab_closed idx=8 browser_id=9 expected=true state=PARKED
+hook on_before_close end id=9
+close_tab_close_browser_returned idx=8
+close_tab_end idx=8
+close_tab_begin idx=9 id=10 job_hwnd=0x204d4
+close_tab_close_browser idx=9
+hook on_do_close id=10 child=0x204d4
+hook on_before_close begin id=10
+5886 tab_closed idx=9 browser_id=10 expected=true state=PARKED
+hook on_before_close end id=10
+close_tab_close_browser_returned idx=9
+close_tab_end idx=9
+os_job_end
+5972 wait_done Closes
+5974 wait_debut ms=600
+6607 wait_done Simple
+6613 snapshot after_close
+snapshot_begin after_close pwsh=true
+snapshot_procs_read after_close n=5
+pwsh_memory spawn
+pwsh_memory child_exit status=Some(0) stdout_len=23 stderr_len=0
+pwsh_memory stdout="5 446205952 167772160"
+snapshot_pwsh_done after_close got=true
+6969 mem after_close procs=5 ws_mo=425.5 prive_mo=160.0 pwsh=5 procs ws=425.5 prive=160.0
+snapshot_end after_close
+6973 check all_closed pass=true
+finish_bench begin
+finish_destroy_window begin
+finish_destroy_window end
+finish_quit_message_loop

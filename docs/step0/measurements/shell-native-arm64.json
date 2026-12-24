@@ -1,0 +1,151 @@
+{
+  "prototype": "CD-barre-titre-popover",
+  "variant": "native",
+  "arch": "aarch64",
+  "os": "windows",
+  "titlebar_style": "WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN (barre de titre native DWM)",
+  "custom_titlebar": false,
+  "dpi": 192,
+  "dpi_events": 192,
+  "dpi_synthetic_events": 0,
+  "header_dip": 0,
+  "header_px": 0,
+  "client_size_px": {
+    "w": 2100,
+    "h": 1460
+  },
+  "window_rect_px": {
+    "l": 130,
+    "t": 85,
+    "w": 2126,
+    "h": 1531
+  },
+  "maximized": false,
+  "caption_buttons_px": {
+    "min": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "max": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "close": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "popover": {
+    "owner_variant": "WS_POPUP possédée (parent=HWND principal), WS_EX_TOOLWINDOW, région arrondie",
+    "open_count": 0,
+    "last_selected": "",
+    "size_dip": {
+      "w": 300,
+      "h": 264
+    },
+    "above_cef_method": "WindowFromPoint au centre du popover"
+  },
+  "native_caption_metrics_px": {
+    "caption_height": 58,
+    "button_width": 72,
+    "button_height": 44
+  },
+  "monitors": [
+    {
+      "monitor": {
+        "l": 0,
+        "t": 0,
+        "r": 3024,
+        "b": 1898
+      },
+      "work": {
+        "l": 0,
+        "t": 0,
+        "r": 3024,
+        "b": 1755
+      },
+      "primary": true
+    }
+  ],
+  "timings_ms": {
+    "window_created_from_start": 133.726041,
+    "first_header_paint": -1
+  },
+  "accessibility": {
+    "caption_buttons_uia": true,
+    "caption_buttons_tab_focus": true,
+    "alt_space_system_menu": true,
+    "keyboard_popover_navigation": false,
+    "note": "Barre de titre native : boutons et menu système fournis par DWM/UIA."
+  },
+  "snap_layouts": {
+    "hit_test_htmaxbutton": false,
+    "hover_cursor_left_on_max_button": true,
+    "verification": "Capture d'écran du flyout DWM au survol (non observable par message Win32)."
+  },
+  "tests_passed": 7,
+  "tests_total": 7,
+  "tests": [
+    {
+      "name": "page_bridge_ready",
+      "pass": true,
+      "detail": "AERO_SHELL_READY token=present ui_ready=ok theme_ok=1 ; dpi=192 header_px=0"
+    },
+    {
+      "name": "cef_child_below_header",
+      "pass": true,
+      "detail": "child=(73,98,2273,1618) attendu=(73,98,2273,1618) client=(73,98,2200x1520) header_px=0 border_px=0"
+    },
+    {
+      "name": "drag_move",
+      "pass": true,
+      "detail": "before=[60, 40, 2286, 1631] after=[130, 85, 2356, 1676] delta=(70,45) attendu=(70,45)"
+    },
+    {
+      "name": "resize_border",
+      "pass": true,
+      "detail": "before=[130, 85, 2356, 1676] after=[130, 85, 2256, 1616] delta_size=(-100,-60) attendu=(-100,-60)"
+    },
+    {
+      "name": "native_double_click_caption_maximizes",
+      "pass": true,
+      "detail": "zoomed=true rect_fenetre=[-13, -13, 3037, 1768] client_origine=(0,45) client_taille=3024x1710 work=(0,0,3024,1755) fits=true"
+    },
+    {
+      "name": "native_double_click_caption_restores",
+      "pass": true,
+      "detail": "is_zoomed_after_second_double_click=false"
+    },
+    {
+      "name": "alt_space_system_menu",
+      "pass": true,
+      "detail": "alt_space_seen=true menu_loops_before=0 after=1"
+    }
+  ],
+  "events": [
+    "133 window_created variant=native dpi=192 rect=2200x1520",
+    "133 browser_create=1",
+    "243 browser_child_created",
+    "575 shell_page_ready AERO_SHELL_READY token=present ui_ready=ok theme_ok=1",
+    "5284 test page_bridge_ready pass=true AERO_SHELL_READY token=present ui_ready=ok theme_ok=1 ; dpi=192 header_px=0",
+    "5284 test cef_child_below_header pass=true child=(73,98,2273,1618) attendu=(73,98,2273,1618) client=(73,98,2200x1520) header_px=0 border_px=0",
+    "6235 test drag_move pass=true before=[60, 40, 2286, 1631] after=[130, 85, 2356, 1676] delta=(70,45) attendu=(70,45)",
+    "7188 test resize_border pass=true before=[130, 85, 2356, 1676] after=[130, 85, 2256, 1616] delta_size=(-100,-60) attendu=(-100,-60)",
+    "8027 test native_double_click_caption_maximizes pass=true zoomed=true rect_fenetre=[-13, -13, 3037, 1768] client_origine=(0,45) client_taille=3024x1710 work=(0,0,3024,1755) fits=true",
+    "8877 test native_double_click_caption_restores pass=true is_zoomed_after_second_double_click=false",
+    "9353 alt_space_from_cef",
+    "9353 alt_space_requested",
+    "9353 syscommand_keymenu lparam=32",
+    "9353 enter_menu_loop count=1",
+    "9369 syscommand_keymenu lparam=32",
+    "10243 test alt_space_system_menu pass=true alt_space_seen=true menu_loops_before=0 after=1",
+    "10398 snap_hover_cursor_at=2148,107"
+  ],
+  "page_status": "AERO_SHELL_READY token=present ui_ready=ok theme_ok=1"
+}

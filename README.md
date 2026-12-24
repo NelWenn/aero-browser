@@ -1,0 +1,149 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/aero-logo-dark.svg">
+    <img src="assets/brand/aero-logo-light.svg" alt="AERO" width="380">
+  </picture>
+</p>
+
+<p align="center"><strong>A fast, calm browser for Windows. Native shell in Rust, real Chromium inside.</strong></p>
+
+<p align="center">
+  <a href="#speed">Speed</a> &nbsp;&nbsp;
+  <a href="#what-it-does">Features</a> &nbsp;&nbsp;
+  <a href="#build-it">Build it</a> &nbsp;&nbsp;
+  <a href="docs/BRAND.md">Brand</a> &nbsp;&nbsp;
+  <a href="#contributors">Contributors</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.jpg">
+    <img src="docs/images/hero-light.jpg" alt="AERO on Windows 11: a tinted translucent window, tabs in a sidebar, and the page floating beside them">
+  </picture>
+</p>
+
+Browsers like Arc and Dia changed what a browser can feel like on macOS: tabs in a sidebar, spaces for each part of your life, a page that floats instead of being boxed in by toolbars. AERO brings that way of browsing to Windows, and treats speed as part of the design.
+
+The window, sidebar, menus and command bar are drawn natively with Direct2D, with no web framework and no JavaScript. Chromium does the one thing it is best at: showing web pages.
+
+> [!NOTE]
+> AERO is in early development. There is no installer yet, so you build it from source. The interface is in French for now. It runs on Windows 11 ARM64; the x64 build compiles and starts under emulation, but has not been tried on an x64 PC yet.
+
+## What it does
+
+| | |
+| --- | --- |
+| **Spaces** | Separate sets of tabs, groups and favourites. The whole window takes the colour of the space you are in. |
+| **Sidebar** | Full, compact or hidden. When hidden, touch the left edge and it slides back. |
+| **Tabs** | Pin, group, fold, and drag them where you want. Everything returns after a restart. |
+| **Command bar** | <kbd>Ctrl</kbd>+<kbd>L</kbd> to search, open an address or jump to an open tab. |
+| **Downloads** | Pause, resume, cancel, and a file never overwrites another. |
+| **Windows 11** | Snap Layouts, translucent backdrop, light and dark themes, and window buttons where you expect them. |
+
+<p align="center">
+  <img src="docs/images/command-bar.jpg" alt="The command bar open above the page, in the dark theme" width="49%">
+  <img src="docs/images/compact.jpg" alt="The compact sidebar, with navigation above the page" width="49%">
+</p>
+
+## Speed
+
+Three choices do most of the work:
+
+- **The next tab is already open.** While you read, AERO prepares a new tab out of sight. Opening one only moves it into place.
+- **The shell never waits for the page.** It has its own GPU surface and draws at the pace of your display, even while Chromium is busy.
+- **Memory decides how many pages stay awake.** Recent tabs return at once, older ones sleep until you need them.
+
+Measured before and after the rendering rewrite, same steps, back to back:
+
+| | Before | After |
+| --- | --- | --- |
+| New tab on screen | 338–464 ms | **3–7 ms** |
+| Back to a recent tab | 352–371 ms | **70–101 ms** |
+| Drawing a frame while the sidebar slides (median) | 15.0 ms | **1.4 ms** |
+| Time between animated frames (median) | 17 ms | **8–9 ms** |
+| First page after launch | 1,266–1,448 ms | **1,023–1,222 ms** |
+| Private memory, six tabs | **349 MB** | 469 MB |
+
+One machine, Windows 11 ARM64 at 120 Hz, no dedicated graphics card. The last row is the price of keeping tabs ready. Method and details are in [ADR-020](docs/DECISIONS.md).
+
+## How it is built
+
+```
+AERO.exe          Chromium's sandboxed launcher
+└─ AERO.dll       Rust
+   ├─ app/        what the browser knows: spaces, tabs, history. Pure and tested.
+   ├─ ui/         geometry, colour, motion and drawing
+   ├─ window/     Win32 windows, keyboard, mouse, accessibility
+   ├─ engine/     Chromium, through CEF
+   └─ pages/      aero:// pages, plain HTML without JavaScript
+```
+
+Every click, key and page event goes through one function that takes an event and returns effects. It knows nothing about Windows or Chromium, so the behaviour of the browser is tested without opening a window.
+
+Built with Rust 2024, [CEF](https://github.com/chromiumembedded/cef) 158 through [cef-rs](https://github.com/tauri-apps/cef-rs), Direct2D, DirectWrite and DirectComposition. The Chromium sandbox is on by default.
+
+## Build it
+
+You need Windows 11 and several GB of free space for the tools. In PowerShell, from the project folder:
+
+```powershell
+# Check what is missing, then install it (Rust, Git, Visual Studio Build Tools, LLVM)
+powershell -ExecutionPolicy Bypass -File scripts\win\setup-tools.ps1
+powershell -ExecutionPolicy Bypass -File scripts\win\setup-tools.ps1 -Install
+
+# Build and package, in a new terminal
+powershell -ExecutionPolicy Bypass -File scripts\win\build-arm64.ps1 -Profile release
+powershell -ExecutionPolicy Bypass -File scripts\win\build-x64.ps1 -Profile release
+
+# Install locally and start (ARM64)
+powershell -ExecutionPolicy Bypass -File scripts\win\run-arm64.ps1
+```
+
+On x64, start `LANCER-AERO.cmd` from `dist\windows-x64\AERO-Windows-x64`. The tests that need neither Windows nor Chromium run anywhere:
+
+```bash
+cargo test --bin aero
+```
+
+## Shortcuts
+
+| Keys | |
+| --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>L</kbd> | Command bar |
+| <kbd>Ctrl</kbd>+<kbd>T</kbd>, <kbd>Ctrl</kbd>+<kbd>W</kbd> | New tab, close tab |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | Reopen the last closed tab |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Sidebar: full, compact, hidden |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>8</kbd>, <kbd>9</kbd> | Go to a tab, go to the last one |
+| <kbd>Ctrl</kbd>+<kbd>D</kbd> | Add to favourites |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Copy the page address |
+| <kbd>F11</kbd> | Full screen |
+
+## What comes next
+
+- Trials on an x64 PC, on several displays and at 125 and 150 % scaling
+- Narrator and high contrast
+- An English interface
+- An installer
+
+## Documentation
+
+The brand guide is in English. The technical documents are in French.
+
+- [Brand](docs/BRAND.md): logo, colour, type, motion and voice
+- [Architecture](docs/ARCHITECTURE.md): modules, tab life cycle, security
+- [Decisions](docs/DECISIONS.md): what was chosen, why, and what was measured
+- [Building](docs/BUILD_WINDOWS.md) and [testing](docs/TEST_WINDOWS.md) on Windows
+- [Progress](docs/SUIVI.md): what is done and what is left
+
+## Contributors
+
+- [**NelWenn**](https://github.com/NelWenn): creator, product and design direction
+- [**Claude**](https://claude.com/claude-code), by Anthropic: design and code, with Claude Code
+
+## Licence
+
+AERO is free software under the [GNU General Public License v3.0](LICENSE): use it, study it, change it and share it, as long as what you share stays under the same licence.
+
+## Credits
+
+AERO stands on [Chromium](https://www.chromium.org) and the [Chromium Embedded Framework](https://github.com/chromiumembedded/cef). The page in the screenshots is [Airfoil](https://en.wikipedia.org/wiki/Airfoil), from Wikipedia, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Interface icons are from [Lucide](https://lucide.dev) ([licence](assets/icons/LUCIDE_LICENSE.txt)). AERO is an independent project, not affiliated with The Browser Company, Google or Microsoft.

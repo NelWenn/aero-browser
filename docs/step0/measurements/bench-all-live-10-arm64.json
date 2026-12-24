@@ -1,0 +1,485 @@
+{
+  "prototype": "F-banc-onglets",
+  "arch": "aarch64",
+  "os": "windows",
+  "date_unix_ms": 1797803002186,
+  "duree_totale_ms": 6975.975041,
+  "config": {
+    "onglets": 10,
+    "k_warm": 2,
+    "cycles": 3,
+    "tous_vivants": true,
+    "duree_stabilisation_ouverture_ms": 1200,
+    "delai_timeout_creation_ms": 45000,
+    "delai_timeout_activation_ms": 45000,
+    "melange": {
+      "heavy": 1,
+      "medium": 2,
+      "light": 7,
+      "ordre": "heavy puis medium puis light",
+      "page": "aero://bench/tab.html?kind=<kind>&i=<index> (tab.js : ballast memoire controle)"
+    },
+    "modele": "un Browser CEF par onglet vivant, enfant de la fenetre hote ; ACTIVE=visible ; WARM=was_hidden(1)+HWND masque ; PARKED=Browser ferme, fiche memoire ; COLD=fiche persistee"
+  },
+  "mesures_memoire": {
+    "source": "Toolhelp32 (tous les processus AERO-STEP0.exe) + GetProcessMemoryInfo (WorkingSetSize, PrivateUsage) ; recoupement PowerShell Get-Process",
+    "working_set_octets": "somme des working sets (peut compter des pages partagees)",
+    "memoire_privee_octets": "somme de PrivateUsage (octets prives engages)",
+    "working_set_baseline_mo": 126.300000,
+    "memoire_privee_baseline_mo": 31.100000,
+    "processus_baseline": 4,
+    "working_set_apres_ouverture_mo": 1262.500000,
+    "memoire_privee_apres_ouverture_mo": 523.700000,
+    "delta_private_apres_ouverture_mo": 492.600000,
+    "delta_ws_apres_ouverture_mo": 1136.300000
+  },
+  "instantanes": [
+    {
+      "label": "baseline",
+      "t_ms": 1993.276958,
+      "onglets_vivants": 0,
+      "actifs": 0,
+      "warm": 0,
+      "parked": 10,
+      "cold": 0,
+      "processus": 4,
+      "working_set_octets": 132386816,
+      "memoire_privee_octets": 32600064,
+      "working_set_mo": 126.300000,
+      "memoire_privee_mo": 31.100000,
+      "pwsh": {
+        "processus": 4,
+        "working_set_octets": 196960256,
+        "memoire_privee_octets": 53346304,
+        "working_set_mo": 187.800000,
+        "memoire_privee_mo": 50.900000
+      },
+      "detail_processus": [
+        {
+          "pid": 2316,
+          "working_set_mo": 96.400000,
+          "memoire_privee_mo": 21.400000
+        },
+        {
+          "pid": 5388,
+          "working_set_mo": 13.900000,
+          "memoire_privee_mo": 6.600000
+        },
+        {
+          "pid": 7568,
+          "working_set_mo": 5.200000,
+          "memoire_privee_mo": 0.700000
+        },
+        {
+          "pid": 8492,
+          "working_set_mo": 10.800000,
+          "memoire_privee_mo": 2.400000
+        }
+      ]
+    },
+    {
+      "label": "all_live_after_open",
+      "t_ms": 5610.622541,
+      "onglets_vivants": 10,
+      "actifs": 1,
+      "warm": 9,
+      "parked": 0,
+      "cold": 0,
+      "processus": 15,
+      "working_set_octets": 1323876352,
+      "memoire_privee_octets": 549142528,
+      "working_set_mo": 1262.500000,
+      "memoire_privee_mo": 523.700000,
+      "pwsh": {
+        "processus": 15,
+        "working_set_octets": 1322049536,
+        "memoire_privee_octets": 547340288,
+        "working_set_mo": 1260.800000,
+        "memoire_privee_mo": 522
+      },
+      "detail_processus": [
+        {
+          "pid": 1976,
+          "working_set_mo": 68.800000,
+          "memoire_privee_mo": 22.300000
+        },
+        {
+          "pid": 2316,
+          "working_set_mo": 143.100000,
+          "memoire_privee_mo": 45.700000
+        },
+        {
+          "pid": 2464,
+          "working_set_mo": 42.700000,
+          "memoire_privee_mo": 17.400000
+        },
+        {
+          "pid": 2600,
+          "working_set_mo": 68.700000,
+          "memoire_privee_mo": 23.300000
+        },
+        {
+          "pid": 2968,
+          "working_set_mo": 68.900000,
+          "memoire_privee_mo": 22.400000
+        },
+        {
+          "pid": 2996,
+          "working_set_mo": 68.900000,
+          "memoire_privee_mo": 22.500000
+        },
+        {
+          "pid": 3116,
+          "working_set_mo": 71.500000,
+          "memoire_privee_mo": 26.100000
+        },
+        {
+          "pid": 4512,
+          "working_set_mo": 71.500000,
+          "memoire_privee_mo": 25
+        },
+        {
+          "pid": 4820,
+          "working_set_mo": 68.800000,
+          "memoire_privee_mo": 23.300000
+        },
+        {
+          "pid": 5388,
+          "working_set_mo": 184.800000,
+          "memoire_privee_mo": 84.600000
+        },
+        {
+          "pid": 7332,
+          "working_set_mo": 86.800000,
+          "memoire_privee_mo": 36.900000
+        },
+        {
+          "pid": 7568,
+          "working_set_mo": 24.100000,
+          "memoire_privee_mo": 8.500000
+        },
+        {
+          "pid": 8492,
+          "working_set_mo": 39.700000,
+          "memoire_privee_mo": 10.700000
+        },
+        {
+          "pid": 9760,
+          "working_set_mo": 86.700000,
+          "memoire_privee_mo": 37.100000
+        },
+        {
+          "pid": 9776,
+          "working_set_mo": 167.600000,
+          "memoire_privee_mo": 117.800000
+        }
+      ]
+    },
+    {
+      "label": "after_close",
+      "t_ms": 6969.156416,
+      "onglets_vivants": 0,
+      "actifs": 0,
+      "warm": 0,
+      "parked": 10,
+      "cold": 0,
+      "processus": 5,
+      "working_set_octets": 446185472,
+      "memoire_privee_octets": 167751680,
+      "working_set_mo": 425.500000,
+      "memoire_privee_mo": 160,
+      "pwsh": {
+        "processus": 5,
+        "working_set_octets": 446205952,
+        "memoire_privee_octets": 167772160,
+        "working_set_mo": 425.500000,
+        "memoire_privee_mo": 160
+      },
+      "detail_processus": [
+        {
+          "pid": 2316,
+          "working_set_mo": 136.800000,
+          "memoire_privee_mo": 41.400000
+        },
+        {
+          "pid": 2464,
+          "working_set_mo": 42.700000,
+          "memoire_privee_mo": 17.400000
+        },
+        {
+          "pid": 5388,
+          "working_set_mo": 182.300000,
+          "memoire_privee_mo": 82.200000
+        },
+        {
+          "pid": 7568,
+          "working_set_mo": 24.200000,
+          "memoire_privee_mo": 8.500000
+        },
+        {
+          "pid": 8492,
+          "working_set_mo": 39.600000,
+          "memoire_privee_mo": 10.500000
+        }
+      ]
+    }
+  ],
+  "temps_ms": {
+    "creation_onglet": {
+      "count": 10,
+      "min": 110.054167,
+      "moyenne": 174.281846,
+      "mediane": 145.806938,
+      "p90": 176.799500,
+      "max": 458.861042,
+      "echantillons": [
+        110.054167,
+        112.759334,
+        120.382000,
+        127.908417,
+        132.809125,
+        158.804750,
+        170.215459,
+        174.224667,
+        176.799500,
+        458.861042
+      ]
+    },
+    "bascule_warm": {
+      "count": 0,
+      "min": 0,
+      "moyenne": 0,
+      "mediane": 0,
+      "p90": 0,
+      "max": 0,
+      "echantillons": []
+    },
+    "restauration_parked": {
+      "count": 0,
+      "min": 0,
+      "moyenne": 0,
+      "mediane": 0,
+      "p90": 0,
+      "max": 0,
+      "echantillons": []
+    },
+    "restauration_cold": null,
+    "cycles": []
+  },
+  "onglets": [
+    {
+      "index": 0,
+      "kind": "heavy",
+      "url": "aero://bench/tab.html?kind=heavy&i=0",
+      "etat_final": "PARKED",
+      "chargements": 1,
+      "activations": 0,
+      "creation_ms": 458.861042,
+      "restauration_parked_ms": null,
+      "derniere_activation_ms": null
+    },
+    {
+      "index": 1,
+      "kind": "medium",
+      "url": "aero://bench/tab.html?kind=medium&i=1",
+      "etat_final": "PARKED",
+      "chargements": 1,
+      "activations": 0,
+      "creation_ms": 174.224667,
+      "restauration_parked_ms": null,
+      "derniere_activation_ms": null
+    },
+    {
+      "index": 2,
+      "kind": "medium",
+      "url": "aero://bench/tab.html?kind=medium&i=2",
+      "etat_final": "PARKED",
+      "chargements": 1,
+      "activations": 0,
+      "creation_ms": 170.215459,
+      "restauration_parked_ms": null,
+      "derniere_activation_ms": null
+    },
+    {
+      "index": 3,
+      "kind": "light",
+      "url": "aero://bench/tab.html?kind=light&i=3",
+      "etat_final": "PARKED",
+      "chargements": 1,
+      "activations": 0,
+      "creation_ms": 132.809125,
+      "restauration_parked_ms": null,
+      "derniere_activation_ms": null
+    },
+    {
+      "index": 4,
+      "kind": "light",
+      "url": "aero://bench/tab.html?kind=light&i=4",
+      "etat_final": "PARKED",
+      "chargements": 1,
+      "activations": 0,
+      "creation_ms": 120.382000,
+      "restauration_parked_ms": null,
+      "derniere_activation_ms": null
+    },
+    {
+      "index": 5,
+      "kind": "light",
+      "url": "aero://bench/tab.html?kind=light&i=5",
+      "etat_final": "PARKED",
+      "chargements": 1,
+      "activations": 0,
+      "creation_ms": 158.804750,
+      "restauration_parked_ms": null,
+      "derniere_activation_ms": null
+    },
+    {
+      "index": 6,
+      "kind": "light",
+      "url": "aero://bench/tab.html?kind=light&i=6",
+      "etat_final": "PARKED",
+      "chargements": 1,
+      "activations": 0,
+      "creation_ms": 110.054167,
+      "restauration_parked_ms": null,
+      "derniere_activation_ms": null
+    },
+    {
+      "index": 7,
+      "kind": "light",
+      "url": "aero://bench/tab.html?kind=light&i=7",
+      "etat_final": "PARKED",
+      "chargements": 1,
+      "activations": 0,
+      "creation_ms": 127.908417,
+      "restauration_parked_ms": null,
+      "derniere_activation_ms": null
+    },
+    {
+      "index": 8,
+      "kind": "light",
+      "url": "aero://bench/tab.html?kind=light&i=8",
+      "etat_final": "PARKED",
+      "chargements": 1,
+      "activations": 0,
+      "creation_ms": 112.759334,
+      "restauration_parked_ms": null,
+      "derniere_activation_ms": null
+    },
+    {
+      "index": 9,
+      "kind": "light",
+      "url": "aero://bench/tab.html?kind=light&i=9",
+      "etat_final": "PARKED",
+      "chargements": 1,
+      "activations": 0,
+      "creation_ms": 176.799500,
+      "restauration_parked_ms": null,
+      "derniere_activation_ms": null
+    }
+  ],
+  "cold": {
+    "fichier": "C:\\Users\\user\\AppData\\Local\\AERO\\step0\\profile\\bench-session-cold.json",
+    "octets": 0,
+    "onglets_persistes": 0,
+    "restauration_ms": null
+  },
+  "stabilite": {
+    "cycles_termines": 0,
+    "cycles_demandes": 3,
+    "load_end": 10,
+    "erreurs": 0,
+    "timeouts": 0,
+    "fermetures_inattendues": 0,
+    "max_onglets_vivants_observes": 10,
+    "orphelins_apres_sortie": "a verifier hors processus (PowerShell apres EXIT)"
+  },
+  "verifications": [
+    {
+      "nom": "verif_all_live",
+      "ok": true,
+      "detail": "vivants=10 attendus=10 actifs=1 warm=9"
+    },
+    {
+      "nom": "verif_all_closed",
+      "ok": true,
+      "detail": "vivants=0 pending_closes=0"
+    },
+    {
+      "nom": "sans_erreur",
+      "ok": true,
+      "detail": "erreurs=0 timeouts=0 fermetures_inattendues=0"
+    }
+  ],
+  "verifications_reussies": 3,
+  "verifications_total": 3,
+  "overall_pass": true,
+  "erreurs": [],
+  "journal_cycle_de_vie": [
+    "186 fenetre_hote_creee hwnd=0x960480 onglets=10 k_warm=2 cycles=3 all_live=true",
+    "217 snapshot baseline",
+    "1993 mem baseline procs=4 ws_mo=126.3 prive_mo=31.1 pwsh=4 procs ws=187.8 prive=50.9",
+    "1997 tab_create_start idx=0 kind=heavy",
+    "2042 tab_created idx=0 browser_id=1 hwnd=0x30048e living=1",
+    "2456 load_end idx=0 kind=Initial status=200 ms=458.9",
+    "2474 wait_done Created idx=0",
+    "2477 tab_create_start idx=1 kind=medium",
+    "2513 tab_created idx=1 browser_id=2 hwnd=0x96032e living=2",
+    "2651 load_end idx=1 kind=Initial status=200 ms=174.2",
+    "2664 wait_done Created idx=1",
+    "2666 tab_create_start idx=2 kind=medium",
+    "2689 tab_created idx=2 browser_id=3 hwnd=0xce01bc living=3",
+    "2836 load_end idx=2 kind=Initial status=200 ms=170.2",
+    "2853 wait_done Created idx=2",
+    "2858 tab_create_start idx=3 kind=light",
+    "2903 tab_created idx=3 browser_id=4 hwnd=0x5f00dc living=4",
+    "2991 load_end idx=3 kind=Initial status=200 ms=132.8",
+    "3009 wait_done Created idx=3",
+    "3012 tab_create_start idx=4 kind=light",
+    "3041 tab_created idx=4 browser_id=5 hwnd=0xb04aa living=5",
+    "3132 load_end idx=4 kind=Initial status=200 ms=120.4",
+    "3137 wait_done Created idx=4",
+    "3140 tab_create_start idx=5 kind=light",
+    "3166 tab_created idx=5 browser_id=6 hwnd=0x60110 living=6",
+    "3299 load_end idx=5 kind=Initial status=200 ms=158.8",
+    "3321 wait_done Created idx=5",
+    "3324 tab_create_start idx=6 kind=light",
+    "3348 tab_created idx=6 browser_id=7 hwnd=0x90246 living=7",
+    "3434 load_end idx=6 kind=Initial status=200 ms=110.1",
+    "3447 wait_done Created idx=6",
+    "3450 tab_create_start idx=7 kind=light",
+    "3477 tab_created idx=7 browser_id=8 hwnd=0x30494 living=8",
+    "3578 load_end idx=7 kind=Initial status=200 ms=127.9",
+    "3603 wait_done Created idx=7",
+    "3606 tab_create_start idx=8 kind=light",
+    "3634 tab_created idx=8 browser_id=9 hwnd=0x304d0 living=9",
+    "3719 load_end idx=8 kind=Initial status=200 ms=112.8",
+    "3728 wait_done Created idx=8",
+    "3730 tab_create_start idx=9 kind=light",
+    "3760 tab_created idx=9 browser_id=10 hwnd=0x204d4 living=10",
+    "3907 load_end idx=9 kind=Initial status=200 ms=176.8",
+    "3918 wait_done Created idx=9",
+    "3921 wait_debut ms=1200",
+    "5145 wait_done Simple",
+    "5148 snapshot all_live_after_open",
+    "5611 mem all_live_after_open procs=15 ws_mo=1262.5 prive_mo=523.7 pwsh=15 procs ws=1260.8 prive=522.0",
+    "5615 check all_live pass=true",
+    "5617 close_all jobs=10",
+    "5636 tab_closed idx=0 browser_id=1 expected=true state=PARKED",
+    "5662 tab_closed idx=1 browser_id=2 expected=true state=PARKED",
+    "5689 tab_closed idx=2 browser_id=3 expected=true state=PARKED",
+    "5714 tab_closed idx=3 browser_id=4 expected=true state=PARKED",
+    "5740 tab_closed idx=4 browser_id=5 expected=true state=PARKED",
+    "5762 tab_closed idx=5 browser_id=6 expected=true state=PARKED",
+    "5790 tab_closed idx=6 browser_id=7 expected=true state=PARKED",
+    "5832 tab_closed idx=7 browser_id=8 expected=true state=PARKED",
+    "5857 tab_closed idx=8 browser_id=9 expected=true state=PARKED",
+    "5886 tab_closed idx=9 browser_id=10 expected=true state=PARKED",
+    "5972 wait_done Closes",
+    "5974 wait_debut ms=600",
+    "6607 wait_done Simple",
+    "6613 snapshot after_close",
+    "6969 mem after_close procs=5 ws_mo=425.5 prive_mo=160.0 pwsh=5 procs ws=425.5 prive=160.0",
+    "6973 check all_closed pass=true"
+  ]
+}

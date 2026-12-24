@@ -1,0 +1,78 @@
+﻿scenes ARM64 debut 2026-12-20 22:44:13
+2026-12-20 22:44:13 ecran_virtuel 3024x1898
+2026-12-20 22:44:14 START shell-custom args=--mode=shell --hold-ms=9000 --out=%OUT%\shell-arm64.json
+2026-12-20 22:44:37 fenetre shell-custom t0=22777 ms
+2026-12-20 22:44:37 EXIT shell-custom code= duree=22.8s shots=0
+2026-12-20 22:44:37 STDOUT shell-custom : AERO-STEP0 shell variant=custom arch=aarch64 tests=14/14 dpi=192 titlebar=custom out=C:\Aero\docs\step0\measurements\shell-arm64.json
+2026-12-20 22:44:38 ORPHELINS shell-custom n=1 -> nettoyage
+2026-12-20 22:44:39 START shell-native args=--mode=shell --native-titlebar --hold-ms=2500 --out=%OUT%\shell-native-arm64.json
+2026-12-20 22:44:54 fenetre shell-native t0=14505 ms
+2026-12-20 22:44:54 EXIT shell-native code= duree=14.5s shots=0
+2026-12-20 22:44:54 STDOUT shell-native : AERO-STEP0 shell variant=native arch=aarch64 tests=7/7 dpi=192 titlebar=native out=C:\Aero\docs\step0\measurements\shell-native-arm64.json
+2026-12-20 22:44:55 ORPHELINS shell-native n=1 -> nettoyage
+2026-12-20 22:44:56 START icons-100 args=--mode=icons --auto-exit-ms=6000 --out=%OUT%\icons-arm64.json
+2026-12-20 22:45:03 fenetre icons-100 t0=6211 ms
+2026-12-20 22:45:03 sorti_avant_capture icons-100 code=
+2026-12-20 22:45:03 EXIT icons-100 code= duree=6.2s shots=0
+2026-12-20 22:45:03 STDOUT icons-100 : AERO-STEP0 icons arch=aarch64 target_dpi=96 builds=43 build_avg_ms=0.0033 cache_hits=165 error=
+2026-12-20 22:45:03 RAPPORT icons-100 ecrit=True taille=5395
+2026-12-20 22:45:04 START icons-125 args=--mode=icons --dpi-scale=1.25 --auto-exit-ms=6000 --out=%OUT%\icons-dpi125-arm64.json
+2026-12-20 22:45:11 fenetre icons-125 t0=6384 ms
+2026-12-20 22:45:11 sorti_avant_capture icons-125 code=
+2026-12-20 22:45:11 EXIT icons-125 code= duree=6.4s shots=0
+2026-12-20 22:45:11 STDOUT icons-125 : AERO-STEP0 icons arch=aarch64 target_dpi=120 builds=43 build_avg_ms=0.0038 cache_hits=165 error=
+2026-12-20 22:45:11 RAPPORT icons-125 ecrit=True taille=5403
+2026-12-20 22:45:12 START icons-150 args=--mode=icons --dpi-scale=1.5 --auto-exit-ms=6000 --out=%OUT%\icons-dpi150-arm64.json
+2026-12-20 22:45:19 fenetre icons-150 t0=6324 ms
+2026-12-20 22:45:19 sorti_avant_capture icons-150 code=
+2026-12-20 22:45:19 EXIT icons-150 code= duree=6.3s shots=0
+2026-12-20 22:45:19 STDOUT icons-150 : AERO-STEP0 icons arch=aarch64 target_dpi=144 builds=43 build_avg_ms=0.0044 cache_hits=165 error=
+2026-12-20 22:45:19 RAPPORT icons-150 ecrit=True taille=5402
+2026-12-20 22:45:21 START icons-200 args=--mode=icons --dpi-scale=2.0 --auto-exit-ms=6000 --out=%OUT%\icons-dpi200-arm64.json
+2026-12-20 22:45:27 fenetre icons-200 t0=6235 ms
+2026-12-20 22:45:27 sorti_avant_capture icons-200 code=
+2026-12-20 22:45:27 EXIT icons-200 code= duree=6.2s shots=0
+2026-12-20 22:45:27 STDOUT icons-200 : AERO-STEP0 icons arch=aarch64 target_dpi=192 builds=40 build_avg_ms=0.0040 cache_hits=152 error=
+2026-12-20 22:45:27 RAPPORT icons-200 ecrit=True taille=5143
+2026-12-20 22:45:29 START render-win-100 args=--mode=render --backend=win --hold-ms=5000
+2026-12-20 22:45:41 fenetre render-win-100 t0=12455 ms
+2026-12-20 22:45:41 sorti_avant_capture render-win-100 code=
+2026-12-20 22:45:41 EXIT render-win-100 code= duree=12.5s shots=0
+2026-12-20 22:45:41 STDOUT render-win-100 : AERO-STEP0 render backend=win arch=aarch64 frames=300 avg_ms=2.379 p95_ms=4.977 resize_avg_ms=5.217 dpi=96 target_dpi=96 error=
+2026-12-20 22:45:43 START render-win-125 args=--mode=render --backend=win --dpi-scale=1.25 --hold-ms=5000 --out=%OUT%\render-win-dpi125-arm64.json
+2026-12-20 22:45:55 fenetre render-win-125 t0=12656 ms
+2026-12-20 22:45:55 sorti_avant_capture render-win-125 code=
+2026-12-20 22:45:55 EXIT render-win-125 code= duree=12.7s shots=0
+2026-12-20 22:45:55 STDOUT render-win-125 : AERO-STEP0 render backend=win arch=aarch64 frames=300 avg_ms=2.989 p95_ms=7.215 resize_avg_ms=15.275 dpi=96 target_dpi=120 error=
+2026-12-20 22:45:55 RAPPORT render-win-125 ecrit=True taille=1138
+2026-12-20 22:45:57 START render-win-150 args=--mode=render --backend=win --dpi-scale=1.5 --hold-ms=5000 --out=%OUT%\render-win-dpi150-arm64.json
+2026-12-20 22:46:10 fenetre render-win-150 t0=13160 ms
+2026-12-20 22:46:10 sorti_avant_capture render-win-150 code=
+2026-12-20 22:46:10 EXIT render-win-150 code= duree=13.2s shots=0
+2026-12-20 22:46:10 STDOUT render-win-150 : AERO-STEP0 render backend=win arch=aarch64 frames=300 avg_ms=4.217 p95_ms=8.293 resize_avg_ms=5.323 dpi=96 target_dpi=144 error=
+2026-12-20 22:46:10 RAPPORT render-win-150 ecrit=True taille=1137
+2026-12-20 22:46:12 START render-win-200 args=--mode=render --backend=win --dpi-scale=2.0 --hold-ms=5000 --out=%OUT%\render-win-dpi200-arm64.json
+2026-12-20 22:46:25 fenetre render-win-200 t0=13258 ms
+2026-12-20 22:46:25 sorti_avant_capture render-win-200 code=
+2026-12-20 22:46:25 EXIT render-win-200 code= duree=13.3s shots=0
+2026-12-20 22:46:25 STDOUT render-win-200 : AERO-STEP0 render backend=win arch=aarch64 frames=300 avg_ms=3.791 p95_ms=7.705 resize_avg_ms=3.681 dpi=96 target_dpi=192 error=
+2026-12-20 22:46:25 RAPPORT render-win-200 ecrit=True taille=1130
+2026-12-20 22:46:27 START render-sys-125 args=--mode=render --backend=sys --dpi-scale=1.25 --hold-ms=5000 --out=%OUT%\render-sys-dpi125-arm64.json
+2026-12-20 22:46:40 fenetre render-sys-125 t0=12708 ms
+2026-12-20 22:46:40 sorti_avant_capture render-sys-125 code=
+2026-12-20 22:46:40 EXIT render-sys-125 code= duree=12.7s shots=0
+2026-12-20 22:46:40 STDOUT render-sys-125 : AERO-STEP0 render backend=sys arch=aarch64 frames=300 avg_ms=2.658 p95_ms=6.072 resize_avg_ms=12.854 dpi=96 target_dpi=120 error=
+2026-12-20 22:46:40 RAPPORT render-sys-125 ecrit=True taille=1136
+2026-12-20 22:46:42 START render-sys-150 args=--mode=render --backend=sys --dpi-scale=1.5 --hold-ms=5000 --out=%OUT%\render-sys-dpi150-arm64.json
+2026-12-20 22:46:55 fenetre render-sys-150 t0=13153 ms
+2026-12-20 22:46:55 sorti_avant_capture render-sys-150 code=
+2026-12-20 22:46:55 EXIT render-sys-150 code= duree=13.2s shots=0
+2026-12-20 22:46:55 STDOUT render-sys-150 : AERO-STEP0 render backend=sys arch=aarch64 frames=300 avg_ms=4.371 p95_ms=9.024 resize_avg_ms=5.752 dpi=96 target_dpi=144 error=
+2026-12-20 22:46:55 RAPPORT render-sys-150 ecrit=True taille=1140
+2026-12-20 22:46:57 START render-sys-200 args=--mode=render --backend=sys --dpi-scale=2.0 --hold-ms=5000 --out=%OUT%\render-sys-dpi200-arm64.json
+2026-12-20 22:47:10 fenetre render-sys-200 t0=13154 ms
+2026-12-20 22:47:10 sorti_avant_capture render-sys-200 code=
+2026-12-20 22:47:10 EXIT render-sys-200 code= duree=13.2s shots=0
+2026-12-20 22:47:10 STDOUT render-sys-200 : AERO-STEP0 render backend=sys arch=aarch64 frames=300 avg_ms=3.617 p95_ms=7.389 resize_avg_ms=3.639 dpi=96 target_dpi=192 error=
+2026-12-20 22:47:10 RAPPORT render-sys-200 ecrit=True taille=1128
+2026-12-20 22:47:11 scenes ARM64 fin 2026-12-20 22:47:11

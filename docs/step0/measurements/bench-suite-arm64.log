@@ -1,0 +1,27 @@
+﻿suite bench ARM64 debut 2026-12-20 22:41:52
+2026-12-20 22:41:52 START bench-3-arm64 args=--mode=bench --tabs=3 --cycles=1 --out=C:\Aero\docs\step0\measurements\bench-3-arm64.json timeout=300s
+2026-12-20 22:42:00 EXIT bench-3-arm64 code= duree=7.8s
+2026-12-20 22:42:00 STDOUT bench-3-arm64 : AERO-STEP0 bench arch=aarch64 onglets=3 overall_pass=true verifs=7/7 out=C:\Aero\docs\step0\measurements\bench-3-arm64.json
+2026-12-20 22:42:03 ORPHELINS bench-3-arm64 apres_sortie=0 pids=
+2026-12-20 22:42:03 RAPPORT bench-3-arm64 ecrit=True taille=18682
+2026-12-20 22:42:03 START bench-10-arm64 args=--mode=bench --tabs=10 --cycles=3 --out=C:\Aero\docs\step0\measurements\bench-10-arm64.json timeout=480s
+2026-12-20 22:42:16 EXIT bench-10-arm64 code= duree=12.2s
+2026-12-20 22:42:16 STDOUT bench-10-arm64 : AERO-STEP0 bench arch=aarch64 onglets=10 overall_pass=true verifs=7/7 out=C:\Aero\docs\step0\measurements\bench-10-arm64.json
+2026-12-20 22:42:18 ORPHELINS bench-10-arm64 apres_sortie=0 pids=
+2026-12-20 22:42:18 RAPPORT bench-10-arm64 ecrit=True taille=30276
+2026-12-20 22:42:19 START bench-30-arm64 args=--mode=bench --tabs=30 --cycles=3 --out=C:\Aero\docs\step0\measurements\bench-30-arm64.json timeout=780s
+2026-12-20 22:42:40 EXIT bench-30-arm64 code= duree=21.5s
+2026-12-20 22:42:40 STDOUT bench-30-arm64 : AERO-STEP0 bench arch=aarch64 onglets=30 overall_pass=true verifs=7/7 out=C:\Aero\docs\step0\measurements\bench-30-arm64.json
+2026-12-20 22:42:43 ORPHELINS bench-30-arm64 apres_sortie=0 pids=
+2026-12-20 22:42:43 RAPPORT bench-30-arm64 ecrit=True taille=52479
+2026-12-20 22:42:43 START bench-50-arm64 args=--mode=bench --tabs=50 --cycles=3 --out=C:\Aero\docs\step0\measurements\bench-50-arm64.json timeout=1200s
+2026-12-20 22:43:11 EXIT bench-50-arm64 code= duree=27.9s
+2026-12-20 22:43:11 STDOUT bench-50-arm64 : AERO-STEP0 bench arch=aarch64 onglets=50 overall_pass=true verifs=7/7 out=C:\Aero\docs\step0\measurements\bench-50-arm64.json
+2026-12-20 22:43:14 ORPHELINS bench-50-arm64 apres_sortie=0 pids=
+2026-12-20 22:43:14 RAPPORT bench-50-arm64 ecrit=True taille=74591
+2026-12-20 22:43:15 START bench-all-live-10-arm64 args=--mode=bench --tabs=10 --all-live --out=C:\Aero\docs\step0\measurements\bench-all-live-10-arm64.json timeout=480s
+2026-12-20 22:43:22 EXIT bench-all-live-10-arm64 code= duree=7.4s
+2026-12-20 22:43:22 STDOUT bench-all-live-10-arm64 : AERO-STEP0 bench arch=aarch64 onglets=10 overall_pass=true verifs=3/3 out=C:\Aero\docs\step0\measurements\bench-all-live-10-arm64.json
+2026-12-20 22:43:25 ORPHELINS bench-all-live-10-arm64 apres_sortie=0 pids=
+2026-12-20 22:43:25 RAPPORT bench-all-live-10-arm64 ecrit=True taille=14477
+2026-12-20 22:43:25 suite bench ARM64 fin 2026-12-20 22:43:25

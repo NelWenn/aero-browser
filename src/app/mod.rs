@@ -1,0 +1,11 @@
+//! Logique de l'application : modèle, raccourcis, suggestions, préférences. Seul
+//! `controller` touche à Windows et au moteur ; le reste est pur et testé partout.
+
+#[cfg(windows)]
+pub mod controller;
+pub mod dates;
+pub mod files;
+pub mod prefs;
+pub mod shortcuts;
+pub mod state;
+pub mod suggest;

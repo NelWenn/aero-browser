@@ -1,0 +1,51 @@
+{
+  "prototype": "A-rendu-natif",
+  "backend": "win",
+  "backend_description": "crate windows 0.61 (COM Direct2D/DirectWrite typé) + windows-sys pour Win32",
+  "arch": "aarch64",
+  "os": "windows",
+  "dpi_actual": 96,
+  "dpi_scale": 1,
+  "dpi_simulated": false,
+  "target_dpi": 96,
+  "dpi_changed_events": 0,
+  "gdi_erase_calls": 25,
+  "window_logical_dip": [
+    1100,
+    720
+  ],
+  "window_pixel_at_start": [
+    1100,
+    720
+  ],
+  "window_create_ms": 3.274166,
+  "factory_create_ms": 0.306292,
+  "render_target_create_ms": 16.405417,
+  "first_frame_ms": 73.802958,
+  "recreate_target_count": 0,
+  "burst": {
+    "frames": 300,
+    "avg_ms": 3.284851,
+    "p50_ms": 2.311041,
+    "p95_ms": 6.681750,
+    "p99_ms": 14.800458,
+    "max_ms": 55.320292,
+    "fps_equivalent_avg": 304.427827
+  },
+  "paced": {
+    "target_interval_ms": 15,
+    "frames": 90,
+    "avg_ms": 2.544794,
+    "p50_ms": 2.139417,
+    "p95_ms": 4.643750,
+    "p99_ms": 5.598792,
+    "max_ms": 7.008625
+  },
+  "resize": {
+    "iterations": 24,
+    "avg_ms_including_render": 7.117814,
+    "p95_ms": 25.692750,
+    "max_ms": 25.692750
+  },
+  "error": ""
+}

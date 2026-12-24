@@ -1,0 +1,51 @@
+{
+  "prototype": "A-rendu-natif",
+  "backend": "sys",
+  "backend_description": "windows-sys 0.61 + FFI COM brute (tables de fonctions virtuelles manuelles)",
+  "arch": "aarch64",
+  "os": "windows",
+  "dpi_actual": 96,
+  "dpi_scale": 1,
+  "dpi_simulated": false,
+  "target_dpi": 96,
+  "dpi_changed_events": 0,
+  "gdi_erase_calls": 25,
+  "window_logical_dip": [
+    1100,
+    720
+  ],
+  "window_pixel_at_start": [
+    1100,
+    720
+  ],
+  "window_create_ms": 3.772458,
+  "factory_create_ms": 0.811417,
+  "render_target_create_ms": 52.037000,
+  "first_frame_ms": 121.192500,
+  "recreate_target_count": 0,
+  "burst": {
+    "frames": 300,
+    "avg_ms": 3.091028,
+    "p50_ms": 2.270750,
+    "p95_ms": 6.313834,
+    "p99_ms": 8.951750,
+    "max_ms": 39.228625,
+    "fps_equivalent_avg": 323.517007
+  },
+  "paced": {
+    "target_interval_ms": 15,
+    "frames": 90,
+    "avg_ms": 3.048368,
+    "p50_ms": 2.033416,
+    "p95_ms": 6.624292,
+    "p99_ms": 7.390625,
+    "max_ms": 7.661833
+  },
+  "resize": {
+    "iterations": 24,
+    "avg_ms_including_render": 5.899984,
+    "p95_ms": 19.435875,
+    "max_ms": 19.435875
+  },
+  "error": ""
+}

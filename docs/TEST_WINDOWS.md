@@ -1,0 +1,94 @@
+# Procédure de test — Windows ARM64
+
+## Tests automatiques
+
+Le modèle (onglets, espaces, limites), la géométrie, la navigation, les préférences et les pages internes sont testés sans Windows ni CEF :
+
+```bash
+cargo test --bin aero
+```
+
+Sous Windows, la même suite se lance ainsi (CEF doit déjà être en cache, donc après une première compilation) :
+
+```powershell
+. .\scripts\win\common.ps1
+Import-AeroMsvcEnv -Target aarch64-pc-windows-msvc
+cargo test --target aarch64-pc-windows-msvc --lib
+```
+
+Ces tests ne remplacent pas les listes ci-dessous : le dessin, le focus et CEF ne se vérifient que dans la fenêtre.
+
+## Lancement simple
+
+Après avoir exécuté `scripts\win\build-arm64.ps1` :
+
+### Méthode recommandée (script PowerShell)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\win\run-arm64.ps1
+```
+
+Pour ouvrir directement un site précis :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\win\run-arm64.ps1 -Url "https://example.com"
+```
+
+### Options utiles pour tester
+
+| Option | Effet |
+|---|---|
+| `--url=<adresse>` | Ouvre cette adresse. Si AERO tourne déjà, elle s'ouvre dans un nouvel onglet de la fenêtre existante. |
+| `--demo` | Remplit la sidebar avec les onglets et le groupe des maquettes. |
+| `AERO_WARM_TABS=n` | Nombre d'onglets masqués gardés vivants (2 par défaut). |
+| `AERO_LOG=debug` | Journal détaillé. |
+
+Thème, mode et largeur de la sidebar, position de la fenêtre : `%LOCALAPPDATA%\AERO\shell.conf`. Supprimer ce fichier rétablit les valeurs par défaut.
+
+### Méthode double-clic
+
+Ouvrez `dist\windows-arm64\AERO-Windows-ARM64\` dans l'Explorateur Windows et double-cliquez sur **`LANCER-AERO.cmd`**.
+Ce lanceur synchronise le package vers `%LOCALAPPDATA%\AERO\AERO-Windows-ARM64\` puis démarre `AERO.exe` depuis le disque NTFS local (évite les lenteurs et blocages sandbox sur un dossier réseau).
+
+Une fois copié dans `%LOCALAPPDATA%\AERO\AERO-Windows-ARM64\`, vous pouvez aussi double-cliquer directement sur **`AERO.exe`**.
+
+## Checklist : moteur
+
+1. **Démarrage** : la fenêtre s'ouvre sur « Nouvel onglet » ; le menu ⋯ → « À propos d'AERO » affiche `ARM64`, la version CEF et l'état du sandbox, sans caractère mal encodé.
+2. **Processus Chromium** : dans le Gestionnaire des tâches, vérifier la présence de plusieurs processus `AERO.exe` (principal, GPU, renderer, utility).
+3. **Navigation** : `Ctrl+L`, saisir `rust-lang.org`, `Entrée` — `https://` est ajouté, l'adresse, le titre et le favicon se mettent à jour ; Retour, Suivant et Actualiser fonctionnent, et Actualiser devient Arrêter pendant le chargement.
+4. **Recherche** : saisir deux mots (ex. `rust cef`) et valider — résultats DuckDuckGo.
+5. **Onglets ouverts par une page** : clic du milieu, `Ctrl+clic` et `window.open` ouvrent un onglet ; une fenêtre à dimensions imposées (connexion OAuth) reste une fenêtre.
+6. **Limite de navigateurs** : ouvrir 10 onglets — `tab_lifecycle … alive=` ne dépasse pas 3 (4 pendant un échange) ; revenir au premier onglet le recharge.
+7. **Veille** : une animation ou une minuterie visible dans un onglet ralentit quand il est masqué ou que la fenêtre est réduite.
+8. **Page d'erreur** : ouvrir `https://inexistant.invalid/reset/SECRET?token=SECRET#frag` — page interne en français, Réessayer et Retour à l'accueil ; `aero.log` ne contient que `https://inexistant.invalid`.
+9. **Page plantée** : terminer un processus de rendu dans le Gestionnaire des tâches — « La page s'est arrêtée », puis Réessayer.
+10. **Fermeture propre** : fermer la fenêtre avec la croix — tous les processus `AERO.exe` disparaissent du Gestionnaire des tâches sous quelques secondes. Sur un PC occupé à 100 % par un autre programme, compter jusqu'à 30 s : les derniers fils de Chromium ont une priorité basse.
+11. **Journaux** : vérifier `%LOCALAPPDATA%\AERO\logs\aero.log` (journal applicatif logfmt, `INFO` par défaut, `AERO_LOG=debug` pour le détail) et `aero-cef.log` (messages CEF) en cas d'anomalie. La fermeture normale se termine par `session_stop code=0 duration_ms=…`.
+12. **Instance unique** : lancer AERO une seconde fois, avec et sans `--url=` — aucune fenêtre Chromium n'apparaît, la fenêtre existante revient au premier plan (même réduite) et l'adresse s'ouvre dans un nouvel onglet. Journal : `instance_relaunch_received` d'un côté, `instance_already_running cef_exit_code=24` puis `session_stop code=0 reason=already_running` de l'autre.
+13. **URL sensibles** : lancer avec une URL contenant des marqueurs dans les identifiants, le chemin, `;jsessionid`, la requête et le fragment (domaine inexistant), puis vérifier qu'aucun marqueur n'apparaît dans `aero.log` ni dans `aero-cef.log` et que les champs URL ne contiennent que le schéma et l'hôte.
+14. **Brouillon non envoyé** : taper du texte dans une page qui demande confirmation (`beforeunload`), d'abord dans un onglet masqué, puis dans une fenêtre indépendante — la croix d'AERO montre la question à l'endroit concerné, « Annuler » garde tout, « Quitter » poursuit la fermeture. Après « Annuler », fermer ce seul onglet le fait disparaître sans fermer AERO.
+    - La question vient aussi avec `Ctrl+W`, un lien ou `F5` (le bouton s'appelle alors « Actualiser ») ; `Entrée` quitte, `Échap` et `Alt+F4` restent, et le texte suivant se tape dans la page sans recliquer.
+    - Continuer à taper une phrase pendant que la question s'ouvre n'y répond pas. `Alt+F4` maintenu n'ouvre qu'une question.
+    - Deux fenêtres indépendantes ouvertes par la même page, un brouillon dans chacune : la croix d'AERO les interroge l'une après l'autre, même si la seconde montrait déjà sa question.
+    - Passer à un autre programme pendant la question, puis revenir par `Alt+Tab` : la question a le clavier.
+    - Avec une page dont le `beforeunload` bloque plus d'une demi-seconde, Chromium ferme l'onglet sans attendre la réponse : les autres onglets et AERO doivent rester ouverts.
+15. **Mémoire (observation initiale)** : noter la consommation totale de l'arbre de processus `AERO.exe` au repos et sur un site lourd.
+
+## Checklist : coque
+
+Comparer chaque point aux maquettes `docs/mockups/png/01` à `08`.
+
+1. **Thèmes** : clair et sombre depuis le menu ⋯ ; « Système » suit le réglage de Windows sans redémarrage, page interne et barre de titre comprises.
+2. **Sidebar** : `Ctrl+Shift+S` passe de développée à réduite puis masquée ; glisser le bord entre 240 et 320 px, double-cliquer rétablit 264 px ; l'état revient au lancement suivant.
+3. **Onglets** : fermer (croix, clic du milieu, `Ctrl+W`), rouvrir (`Ctrl+Shift+T`), parcourir (`Ctrl+Tab`, `Ctrl+1` à `9`), épingler, dupliquer, déplacer vers un autre espace, fermer les autres ou ceux de droite ; replier un groupe. Un titre coupé s'affiche en entier dans une infobulle ; pendant un chargement, l'icône tourne et une ligne défile sous la barre de navigation.
+4. **Menus** : principal, espaces, onglet, partie vide de la sidebar (clic droit), suggestions — au-dessus de la page, un seul à la fois ; flèches, `Entrée` et `Échap` ; un clic dehors les ferme. La ligne choisie au clavier a un anneau, celle de la souris une simple teinte.
+5. **Fenêtre** : glisser par la zone vide, double-cliquer pour agrandir, survoler Agrandir pour Snap Layouts, `Win+flèches`, `Win+Z`, `Alt+Espace`, clic droit sur la barre ; taille minimale 980 × 640. Une fenêtre ancrée à gauche reprend sa moitié d'écran après `F11` deux fois ; position et taille reviennent au lancement suivant.
+6. **Clavier** : `F6` et `Maj+F6` font circuler le focus entre sidebar, barre d'adresse et page ; `Tab` et les flèches parcourent la coque avec un anneau visible ; `Suppr` ferme l'onglet désigné et passe au suivant, ou au précédent si c'était le dernier, `Maj+F10` ouvre son menu ; `F11`, puis `Ctrl+L` rend la barre d'adresse ; `Échap` arrête un chargement et quitte le plein écran d'une page, dans une fenêtre indépendante aussi. Sur un nouvel onglet, taper sans cliquer remplit la barre d'adresse.
+7. **Fluidité** : ouvrir, fermer et changer d'onglet en thème sombre ne montre pas d'éclair blanc.
+8. **DPI** : 100, 125, 150 et 200 % ; texte net, traits de 1 px, fenêtre déplacée entre deux écrans.
+9. **Accessibilité** : désactiver les effets d'animation de Windows supprime les transitions. Avec le Narrateur (`Ctrl+Win+Entrée`), la sidebar, un menu, les suggestions et le contenu de la page sont lus avec leur nom, leur rôle et leur état.
+10. **Reprise** : fermer puis rouvrir AERO rend espaces, groupes, favoris et onglets ; seul le dernier onglet utilisé se recharge. Couper « Rouvrir mes onglets » dans les Paramètres ne garde que les onglets épinglés.
+11. **Rangement** : glisser un onglet dans un groupe, hors d'un groupe, tout en haut (épinglé) et sur la pastille d'un autre espace ; `Ctrl+Maj+Page préc.` et `Page suiv.` font de même au clavier. Barre masquée : la souris au bord gauche la ramène.
+12. **Téléchargements** : pause, reprise, annulation ; un lien qui s'ouvre dans un nouvel onglet referme cet onglet et le transfert va au bout ; un programme téléchargé déclenche l'avertissement de Windows à l'ouverture.
+13. **Clic droit** : page, lien, image, texte sélectionné, champ de saisie et mot mal orthographié ; « Coller et aller » dans la barre d'adresse.

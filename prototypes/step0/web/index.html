@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>AERO — Étape 0</title>
+  <link rel="stylesheet" href="aero://ui/style.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">AERO</div>
+      <div class="nav-item active"><span class="nav-dot"></span> Étape 0 — Prototypes</div>
+      <div class="nav-item">Rendu natif</div>
+      <div class="nav-item">Icônes Lucide</div>
+      <div class="nav-item">Barre de titre</div>
+      <div class="nav-item">Pont aero://</div>
+      <div class="nav-item">Banc multi-onglets</div>
+      <p class="sub" style="font-size:12px;margin-top:24px">Prototype technique — pas la coque finale.</p>
+    </aside>
+    <main class="main">
+      <h1>Pont sécurisé <code>aero://ui</code></h1>
+      <p class="sub">Page interne servie par le scheme handler Rust (CSP stricte, jeton par session).</p>
+      <div class="card">
+        <h2>État de la session</h2>
+        <div id="status" class="row"><span class="pill">connexion…</span></div>
+        <pre id="state">—</pre>
+      </div>
+      <div class="card">
+        <h2>Actions de démonstration</h2>
+        <div class="row">
+          <button id="btn-theme" class="primary">Lire le thème</button>
+          <button id="btn-settings">Lire les paramètres</button>
+          <button id="btn-open">navigation.open (interne, simulé)</button>
+        </div>
+        <pre id="output">—</pre>
+      </div>
+      <div class="card">
+        <h2>Popover natif</h2>
+        <div class="menu-demo">
+          <div class="fake-page">Le menu flottant est une fenêtre possédée Win32 dessinée en D2D, au-dessus de cette page CEF. Cliquez sur le bouton « Menu » de la barre de titre.</div>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="aero://ui/session.js"></script>
+  <script src="aero://ui/app.js"></script>
+</body>
+</html>

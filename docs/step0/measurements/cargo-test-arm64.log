@@ -1,0 +1,141 @@
+﻿cargo test ARM64 - 2026-12-20 22:53:29
+warning: C:\Aero\Cargo.toml: version requirement `=158.1.1+158.0.7` for dependency `cef` includes semver metadata which will be ignored, removing the metadata is recommended to avoid confusion
+warning: `aero` (manifest) generated 1 warning
+warning: Cargo.toml: version requirement `=158.1.1+158.0.7` for dependency `cef` includes semver metadata which will be ignored, removing the metadata is recommended to avoid confusion
+warning: `aero-step0` (manifest) generated 1 warning
+   Compiling aero-step0 v0.1.0 (C:\Aero\prototypes\step0)
+warning: unused imports: `SC_MAXIMIZE`, `SC_RESTORE`, `SM_CXSIZEFRAME`, `WM_NCLBUTTONUP`, and `WM_WINDOWPOSCHANGED`
+  --> src\shell_mode.rs:41:44
+   |
+41 |     WindowFromPoint, HWND_TOP, SC_KEYMENU, SC_MAXIMIZE, SC_RESTORE, SM_CXPADDEDBORDER, SM_CXSIZE,
+   |                                            ^^^^^^^^^^^  ^^^^^^^^^^
+42 |     SM_CXSIZEFRAME, SM_CYCAPTION, SM_CYSIZE, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+   |     ^^^^^^^^^^^^^^
+...
+46 |     WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE,
+   |                                                                                 ^^^^^^^^^^^^^^
+...
+50 |     HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, MINMAXINFO, WM_MOVE, WM_WINDOWPOSCHANGED,
+   |                                                                                           ^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning[E0133]: dereference of raw pointer is unsafe and requires unsafe block
+    --> src\shell_mode.rs:1955:25
+     |
+1955 |         let list = &mut *(data as *mut Vec<Json>);
+     |                         ^^^^^^^^^^^^^^^^^^^^^^^^^ dereference of raw pointer
+     |
+     = note: raw pointers may be null, dangling or unaligned; they can violate aliasing rules and cause data races: all of these are undefined behavior
+note: an unsafe function restricts its caller, but its body is safe by default
+    --> src\shell_mode.rs:1949:5
+     |
+1949 | /     unsafe extern "system" fn enum_cb(
+1950 | |         mon: windows_sys::Win32::Graphics::Gdi::HMONITOR,
+1951 | |         _hdc: windows_sys::Win32::Graphics::Gdi::HDC,
+1952 | |         _clip: *mut RECT,
+1953 | |         data: LPARAM,
+1954 | |     ) -> i32 {
+     | |____________^
+     = note: for more information, see <https://doc.rust-lang.org/edition-guide/rust-2024/unsafe-op-in-unsafe-fn.html>
+     = note: `#[warn(unsafe_op_in_unsafe_fn)]` (part of `#[warn(rust_2024_compatibility)]`) on by default
+
+warning: unused variable: `pid_ok`
+    --> src\shell_mode.rs:2160:52
+     |
+2160 |             let (open, pop, visible, fg, pop_rect, pid_ok) = {
+     |                                                    ^^^^^^ help: if this is intentional, prefix it with an underscore: `_pid_ok`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: type `Session` is more private than the item `BridgeCore::session`
+  --> src\bridge_mode.rs:39:5
+   |
+39 |     pub session: Option<Session>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ field `BridgeCore::session` is reachable at visibility `pub`
+   |
+note: but type `Session` is only usable at visibility `pub(self)`
+  --> src\bridge_mode.rs:32:1
+   |
+32 | struct Session {
+   | ^^^^^^^^^^^^^^
+   = note: `#[warn(private_interfaces)]` on by default
+
+warning: field `tabs_alive` is never read
+   --> src\bench_mode.rs:260:5
+    |
+248 | struct Snapshot {
+    |        -------- field in this struct
+...
+260 |     tabs_alive: usize,
+    |     ^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `list_count` is never used
+   --> src\bridge_mode.rs:907:4
+    |
+907 | fn list_count(v: &[Json], key: &str, val: &str) -> usize {
+    |    ^^^^^^^^^^
+
+warning: field `created` is never read
+  --> src\icons_mode.rs:46:5
+   |
+34 | struct IconApp {
+   |        ------- field in this struct
+...
+46 |     created: Instant,
+   |     ^^^^^^^
+
+warning: field `insecure_paint` is never read
+   --> src\render_mode.rs:120:5
+    |
+104 | struct RenderApp {
+    |        --------- field in this struct
+...
+120 |     insecure_paint: bool,
+    |     ^^^^^^^^^^^^^^
+
+warning: field `dpi_override` is never read
+   --> src\shell_mode.rs:105:5
+    |
+102 | struct Layout {
+    |        ------ field in this struct
+...
+105 |     dpi_override: Option<u32>,
+    |     ^^^^^^^^^^^^
+    |
+    = note: `Layout` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: fields `finished` and `settings_click_guard` are never read
+   --> src\shell_mode.rs:156:5
+    |
+132 | struct ShellInner {
+    |        ---------- fields in this struct
+...
+156 |     finished: bool,
+    |     ^^^^^^^^
+...
+166 |     settings_click_guard: Option<Instant>,
+    |     ^^^^^^^^^^^^^^^^^^^^
+
+warning: method `set_dpi_override` is never used
+    --> src\shell_mode.rs:1873:8
+     |
+1872 | impl WorkerCtx {
+     | -------------- method in this implementation
+1873 |     fn set_dpi_override(&self, v: Option<u32>) {
+     |        ^^^^^^^^^^^^^^^^
+
+For more information about this error, try `rustc --explain E0133`.
+warning: `aero-step0` (lib test) generated 11 warnings (run `cargo fix --lib -p aero-step0 --tests` to apply 3 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.76s
+     Running unittests src\lib.rs (C:\Users\user\AppData\Local\AERO-Build\target\aarch64-pc-windows-msvc\debug\build\aero-step0/32e902b900664dea\out\aero_step0-32e902b900664dea.exe)
+
+running 2 tests
+test icons::tests::required_icons_are_generated ... ok
+test util::tests::strict_json_parses_and_rejects ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+CARGO_TEST_RC=0 duree=12.2s

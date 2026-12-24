@@ -1,0 +1,13 @@
+# Configuration Cargo partagée pour AERO.
+# Aucun chemin Windows local n'est codé en dur ici :
+# utilisez les scripts sous scripts/win/ ou définissez CARGO_TARGET_DIR et CEF_PATH.
+
+[target.aarch64-pc-windows-msvc]
+# Liaison CRT standard dynamique (recommandée avec les DLL CEF précompilées).
+rustflags = []
+
+[target.x86_64-pc-windows-msvc]
+rustflags = []
+
+[net]
+git-fetch-with-cli = false

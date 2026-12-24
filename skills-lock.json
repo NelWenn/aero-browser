@@ -1,0 +1,33 @@
+{
+  "skills": {
+    "context-optimization": {
+      "commit": "9f062cad10b9d2d46c0aa4206b025be6bb5a85b1",
+      "computedHash": "1f6d3c6d5f5da886815505ba1c8719fd8ec2dc45557553fcb10ab318b4a0b21c",
+      "skillPath": "skills/context-optimization/SKILL.md",
+      "source": "muratcankoylan/Agent-Skills-for-Context-Engineering",
+      "sourceType": "github"
+    },
+    "rust-craftsman": {
+      "commit": "e8dcf4e8737921a10088bd5c9eb65e81f74c051f",
+      "computedHash": "6924ffeb6f7c1b2fb2271a6382964fc44f6ca6bb8cc7735d303e173284ab43f3",
+      "skillPath": "skills/rust-craftsman/SKILL.md",
+      "source": "omer-metin/skills-for-antigravity",
+      "sourceType": "github"
+    },
+    "rust-performance": {
+      "commit": "43fa82da8f96bdedbcdad4782e7abd42611a024d",
+      "computedHash": "b9e18608000ce21628670936bd1859525de78a2697ff21adbda1d6a9ebc9608c",
+      "skillPath": "skills/rust-performance/SKILL.md",
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github"
+    },
+    "rust-review": {
+      "commit": "c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5",
+      "computedHash": "76c1eca6f7544650022e51013ab967a6672845ea46d56de600caff171fa924cd",
+      "skillPath": "plugins/rust-review/skills/rust-review/SKILL.md",
+      "source": "trailofbits/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

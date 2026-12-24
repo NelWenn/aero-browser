@@ -1,0 +1,211 @@
+{
+  "prototype": "CD-barre-titre-popover",
+  "variant": "custom",
+  "arch": "aarch64",
+  "os": "windows",
+  "titlebar_style": "WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_CLIPCHILDREN, WS_EX_APPWINDOW ; WM_NCCALCSIZE=0 ; boutons HTMINBUTTON/HTMAXBUTTON/HTCLOSE",
+  "custom_titlebar": true,
+  "dpi": 192,
+  "dpi_events": 192,
+  "dpi_synthetic_events": 2,
+  "header_dip": 44,
+  "header_px": 88,
+  "client_size_px": {
+    "w": 2100,
+    "h": 1460
+  },
+  "window_rect_px": {
+    "l": 130,
+    "t": 85,
+    "w": 2100,
+    "h": 1460
+  },
+  "maximized": false,
+  "caption_buttons_px": {
+    "min": [
+      1824,
+      0,
+      1916,
+      64
+    ],
+    "max": [
+      1916,
+      0,
+      2008,
+      64
+    ],
+    "close": [
+      2008,
+      0,
+      2100,
+      64
+    ]
+  },
+  "popover": {
+    "owner_variant": "WS_POPUP possédée (parent=HWND principal), WS_EX_TOOLWINDOW, région arrondie",
+    "open_count": 4,
+    "last_selected": "",
+    "size_dip": {
+      "w": 300,
+      "h": 264
+    },
+    "above_cef_method": "WindowFromPoint au centre du popover"
+  },
+  "native_caption_metrics_px": {
+    "caption_height": 0,
+    "button_width": 0,
+    "button_height": 0
+  },
+  "monitors": [
+    {
+      "monitor": {
+        "l": 0,
+        "t": 0,
+        "r": 3024,
+        "b": 1898
+      },
+      "work": {
+        "l": 0,
+        "t": 0,
+        "r": 3024,
+        "b": 1755
+      },
+      "primary": true
+    }
+  ],
+  "timings_ms": {
+    "window_created_from_start": 184.675542,
+    "first_header_paint": 226.507834
+  },
+  "accessibility": {
+    "caption_buttons_uia": false,
+    "caption_buttons_tab_focus": false,
+    "alt_space_system_menu": true,
+    "keyboard_popover_navigation": true,
+    "note": "Boutons de légende dessinés D2D : exposés ni à UIA ni au focus Tab ; le menu système (Alt+Espace) reste accessible. Repli natif disponible (--native-titlebar)."
+  },
+  "snap_layouts": {
+    "hit_test_htmaxbutton": true,
+    "hover_cursor_left_on_max_button": true,
+    "verification": "Capture d'écran du flyout DWM au survol (non observable par message Win32)."
+  },
+  "tests_passed": 14,
+  "tests_total": 14,
+  "tests": [
+    {
+      "name": "page_bridge_ready",
+      "pass": true,
+      "detail": "AERO_SHELL_READY token=present ui_ready=ok theme_ok=1 ; dpi=192 header_px=88"
+    },
+    {
+      "name": "cef_child_below_header",
+      "pass": true,
+      "detail": "child=(72,128,2248,1548) attendu=(72,128,2248,1548) client=(60,40,2200x1520) header_px=88 border_px=12"
+    },
+    {
+      "name": "hit_test_map",
+      "pass": true,
+      "detail": "caption:2/2 settings:1/1 min:8/8 max:9/9 close:20/20 left:10/10 right:11/11 top:12/12 bottom:15/15 topleft:13/13 bottomright:17/17 body:1/1"
+    },
+    {
+      "name": "popover_open_focus",
+      "pass": true,
+      "detail": "open=true visible=true foreground_popover=true rect=[1384, 132, 1984, 660] work=(0,0,3024,1755)"
+    },
+    {
+      "name": "popover_above_cef",
+      "pass": true,
+      "detail": "cursor_point=(1684,396) window_from_point_is_popover=true popover=0xe40114"
+    },
+    {
+      "name": "popover_keyboard_nav_escape",
+      "pass": true,
+      "detail": "focus_after_down=1 open_after_esc=false foreground_main=true"
+    },
+    {
+      "name": "popover_outside_click_closes",
+      "pass": true,
+      "detail": "reopened=true open_after_outside_click=false last_selected=''"
+    },
+    {
+      "name": "popover_reposition_on_owner_move",
+      "pass": true,
+      "detail": "before=Some([1384, 132, 1984, 660]) after=Some([1324, 147, 1924, 675]) owner_moved=(-60,+15)"
+    },
+    {
+      "name": "drag_move",
+      "pass": true,
+      "detail": "before=[60, 40, 2260, 1560] after=[130, 85, 2330, 1605] delta=(70,45) attendu=(70,45)"
+    },
+    {
+      "name": "resize_border",
+      "pass": true,
+      "detail": "before=[130, 85, 2330, 1605] after=[130, 85, 2230, 1545] delta_size=(-100,-60) attendu=(-100,-60)"
+    },
+    {
+      "name": "maximize_click_layout",
+      "pass": true,
+      "detail": "zoomed=true rect_fenetre=[0, 0, 3024, 1755] client_origine=(0,0) client_taille=3024x1755 work=(0,0,3024,1755) fits=true hit_max_after=true child_below_header=true"
+    },
+    {
+      "name": "double_click_caption_restores",
+      "pass": true,
+      "detail": "is_zoomed_after_double_click=false"
+    },
+    {
+      "name": "alt_space_system_menu",
+      "pass": true,
+      "detail": "alt_space_seen=true menu_loops_before=0 after=1"
+    },
+    {
+      "name": "dpi_message_layout_scale",
+      "pass": true,
+      "detail": "SYNTHETIQUE (WM_DPICHANGED, pas de changement d'ecran physique): dpi=144 header_px=66 pop_before=Some([1354, 177, 1954, 705]) pop_after=Some([1363, 154, 1813, 550]) max_hit=9 restauré=true"
+    }
+  ],
+  "events": [
+    "184 window_created variant=custom dpi=192 rect=2200x1520",
+    "185 browser_create=1",
+    "294 browser_child_created",
+    "732 shell_page_ready AERO_SHELL_READY token=present ui_ready=ok theme_ok=1",
+    "1249 test page_bridge_ready pass=true AERO_SHELL_READY token=present ui_ready=ok theme_ok=1 ; dpi=192 header_px=88",
+    "1250 test cef_child_below_header pass=true child=(72,128,2248,1548) attendu=(72,128,2248,1548) client=(60,40,2200x1520) header_px=88 border_px=12",
+    "1284 test hit_test_map pass=true caption:2/2 settings:1/1 min:8/8 max:9/9 close:20/20 left:10/10 right:11/11 top:12/12 bottom:15/15 topleft:13/13 bottomright:17/17 body:1/1",
+    "1404 popover_open trigger=settings_click pos=1384,132 size=600x528",
+    "1408 activate=false",
+    "1947 test popover_open_focus pass=true open=true visible=true foreground_popover=true rect=[1384, 132, 1984, 660] work=(0,0,3024,1755)",
+    "1947 test popover_above_cef pass=true cursor_point=(1684,396) window_from_point_is_popover=true popover=0xe40114",
+    "2148 popover_close reason=escape",
+    "2149 activate=true",
+    "2501 test popover_keyboard_nav_escape pass=true focus_after_down=1 open_after_esc=false foreground_main=true",
+    "2614 popover_open trigger=settings_click pos=1384,132 size=600x528",
+    "2616 activate=false",
+    "3198 popover_close reason=deactivate",
+    "3200 activate=true",
+    "3793 test popover_outside_click_closes pass=true reopened=true open_after_outside_click=false last_selected=''",
+    "3919 popover_open trigger=settings_click pos=1384,132 size=600x528",
+    "3926 activate=false",
+    "4766 test popover_reposition_on_owner_move pass=true before=Some([1384, 132, 1984, 660]) after=Some([1324, 147, 1924, 675]) owner_moved=(-60,+15)",
+    "4767 popover_close reason=escape",
+    "4768 activate=true",
+    "6275 test drag_move pass=true before=[60, 40, 2260, 1560] after=[130, 85, 2330, 1605] delta=(70,45) attendu=(70,45)",
+    "7282 test resize_border pass=true before=[130, 85, 2330, 1605] after=[130, 85, 2230, 1545] delta_size=(-100,-60) attendu=(-100,-60)",
+    "7348 caption_click max",
+    "7965 test maximize_click_layout pass=true zoomed=true rect_fenetre=[0, 0, 3024, 1755] client_origine=(0,0) client_taille=3024x1755 work=(0,0,3024,1755) fits=true hit_max_after=true child_below_header=true",
+    "8834 test double_click_caption_restores pass=true is_zoomed_after_double_click=false",
+    "9316 alt_space_requested",
+    "9316 syscommand_keymenu lparam=32",
+    "9316 enter_menu_loop count=1",
+    "9340 syscommand_keymenu lparam=32",
+    "10203 test alt_space_system_menu pass=true alt_space_seen=true menu_loops_before=0 after=1",
+    "10321 popover_open trigger=settings_click pos=1354,177 size=600x528",
+    "10325 activate=false",
+    "10792 wm_dpichanged dpi=144",
+    "11209 wm_dpichanged dpi=192",
+    "11613 popover_close reason=escape",
+    "11615 activate=true",
+    "11926 test dpi_message_layout_scale pass=true SYNTHETIQUE (WM_DPICHANGED, pas de changement d'ecran physique): dpi=144 header_px=66 pop_before=Some([1354, 177, 1954, 705]) pop_after=Some([1363, 154, 1813, 550]) max_hit=9 restauré=true",
+    "12085 snap_hover_cursor_at=2092,117"
+  ],
+  "page_status": "AERO_SHELL_READY token=present ui_ready=ok theme_ok=1"
+}

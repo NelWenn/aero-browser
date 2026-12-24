@@ -1,0 +1,729 @@
+//! État d'affichage éphémère de la coque : survol, focus, défilement, animations.
+
+use super::anim::{self, Anim};
+use super::layout::{Hit, Item, Layout, RAIL, Rect};
+use super::theme::{Palette, Rgba, palette};
+use crate::app::state::{SidebarMode, State, TabId};
+
+/// Délai avant d'afficher la ligne de chargement : une page rapide ne clignote pas.
+pub const LINE_DELAY: f64 = 150.0;
+/// Le segment de la ligne de chargement traverse la barre en ce temps (ms).
+const LINE_SWEEP: f64 = 1200.0;
+/// Longueur du segment, en fraction de la barre.
+const LINE_PART: f32 = 0.3;
+const SCROLLBAR_HOLD: f64 = 800.0;
+
+struct Panel {
+    from: SidebarMode,
+    to: SidebarMode,
+    width: Anim,
+    /// Bande du haut, 0–1.
+    strip: Anim,
+    /// Elle vient ou repart au survol.
+    peek: bool,
+}
+
+/// `(largeur de la sidebar, part de la bande du haut)` au repos.
+fn resting(mode: SidebarMode, expanded_width: f32) -> (f32, f32) {
+    match mode {
+        SidebarMode::Expanded => (expanded_width, 0.0),
+        SidebarMode::Rail => (RAIL, 1.0),
+        SidebarMode::Hidden => (0.0, 1.0),
+    }
+}
+
+/// Transitions indépendantes entre 0 et 1, chacune attachée à une zone.
+#[derive(Default)]
+struct Fades(Vec<(Hit, Anim)>);
+
+impl Fades {
+    fn value(&self, hit: Hit, now: f64) -> f32 {
+        let found = self.0.iter().find(|(h, _)| *h == hit);
+        found.map_or(0.0, |(_, a)| a.value(now))
+    }
+
+    fn set(&mut self, hit: Hit, on: bool, now: f64, duration: f32) {
+        match self.0.iter_mut().find(|(h, _)| *h == hit) {
+            Some((_, a)) => a.retarget(f32::from(on), now, duration),
+            None if on => self.0.push((hit, Anim::new(0.0, 1.0, now, duration))),
+            None => {}
+        }
+    }
+
+    /// Allume cette zone et éteint les autres. Une zone éteinte n'est oubliée qu'après sa
+    /// dernière image, calculée à l'instant `drawn`.
+    fn only(&mut self, hit: Option<Hit>, now: f64, duration: f32, drawn: f64) {
+        self.0
+            .retain(|(_, a)| !(a.done(drawn) && a.target() == 0.0));
+        for (_, a) in &mut self.0 {
+            a.retarget(0.0, now, duration);
+        }
+        if let Some(hit) = hit {
+            self.set(hit, true, now, duration);
+        }
+    }
+}
+
+pub struct View {
+    pub hover: Option<Hit>,
+    pub pressed: Option<Hit>,
+    /// Zone de la coque sous le focus clavier.
+    pub focus: Option<Hit>,
+    /// Bouton qui garde son état actif pendant que son menu est ouvert.
+    pub open: Option<Hit>,
+    pub scroll: f32,
+    pub editing: bool,
+    /// Le texte saisi n'est plus l'adresse de la page : aucun indicateur de sécurité.
+    pub typed: bool,
+    pub maximized: bool,
+    pub fullscreen: bool,
+    /// La sidebar masquée est revenue le temps d'un survol, posée devant la page.
+    pub peek: bool,
+    /// Onglet glissé à la souris, et hauteur voulue de sa ligne.
+    pub drag: Option<(TabId, f32)>,
+    pub active_window: bool,
+    /// Animations autorisées par Windows (`SPI_GETCLIENTAREAANIMATION`).
+    pub motion: bool,
+    glows: Fades,
+    /// Onglet affiché, et fondus de sélection.
+    selected: Option<TabId>,
+    tabs: Fades,
+    /// Boutons utilisables sur la page du moment.
+    usable: Fades,
+    panel: Option<Panel>,
+    theme: Option<(Palette, Anim)>,
+    stop: Anim,
+    star: Anim,
+    space: Anim,
+    /// Couleur de l'espace quitté, le temps du fondu.
+    hue: Option<Rgba>,
+    /// Lignes de la liste en route vers leur nouvelle place : écart restant, en DIP.
+    moves: Vec<(Hit, Anim)>,
+    /// Onglets qui viennent d'apparaître.
+    fresh: Vec<(Hit, Anim)>,
+    line: Anim,
+    loading_since: Option<f64>,
+    /// Instant où le segment de la ligne de chargement part de la gauche.
+    line_start: f64,
+    scrolled_at: f64,
+    /// Instant de la dernière image calculée par `frame`.
+    drawn: f64,
+}
+
+impl View {
+    pub fn new(motion: bool) -> Self {
+        Self {
+            hover: None,
+            pressed: None,
+            focus: None,
+            open: None,
+            scroll: 0.0,
+            editing: false,
+            typed: false,
+            maximized: false,
+            fullscreen: false,
+            peek: false,
+            drag: None,
+            active_window: true,
+            motion,
+            glows: Fades::default(),
+            selected: None,
+            tabs: Fades::default(),
+            usable: Fades::default(),
+            panel: None,
+            theme: None,
+            stop: Anim::fixed(0.0),
+            star: Anim::fixed(1.0),
+            space: Anim::fixed(1.0),
+            hue: None,
+            moves: Vec::new(),
+            fresh: Vec::new(),
+            line: Anim::fixed(0.0),
+            loading_since: None,
+            line_start: 0.0,
+            scrolled_at: f64::MIN,
+            drawn: 0.0,
+        }
+    }
+
+    fn ms(&self, duration: f32) -> f32 {
+        if self.motion { duration } else { 0.0 }
+    }
+
+    /// Renvoie vrai si la zone survolée a changé.
+    pub fn set_hover(&mut self, hit: Option<Hit>, now: f64) -> bool {
+        if self.hover == hit {
+            return false;
+        }
+        let duration = self.ms(anim::MICRO);
+        self.glows.only(hit, now, duration, self.drawn);
+        self.hover = hit;
+        true
+    }
+
+    /// Accorde les fondus à l'onglet affiché et aux boutons utilisables.
+    pub fn follow(&mut self, active: Option<TabId>, usable: [(Hit, bool); 3], now: f64) {
+        if self.selected != active {
+            let duration = self.ms(anim::STATE);
+            let hit = active.map(Hit::Tab);
+            self.tabs.only(hit, now, duration, self.drawn);
+            self.selected = active;
+        }
+        let duration = self.ms(anim::MICRO);
+        for (hit, on) in usable {
+            self.usable.set(hit, on, now, duration);
+        }
+    }
+
+    /// Sélection d'un onglet, 0–1.
+    pub fn selection(&self, tab: TabId, now: f64) -> f32 {
+        self.tabs.value(Hit::Tab(tab), now)
+    }
+
+    /// 0 : bouton désactivé, 1 : utilisable.
+    pub fn usable(&self, hit: Hit, now: f64) -> f32 {
+        self.usable.value(hit, now)
+    }
+
+    fn fades(&self) -> impl Iterator<Item = &(Hit, Anim)> {
+        let zones = self.glows.0.iter().chain(&self.tabs.0);
+        zones.chain(&self.usable.0)
+    }
+
+    /// Intensité du survol d'une zone, 0–1.
+    pub fn glow(&self, hit: Hit, now: f64) -> f32 {
+        if self.open == Some(hit) {
+            return 1.0;
+        }
+        self.glows.value(hit, now)
+    }
+
+    pub fn start_theme(&mut self, from: Palette, now: f64) {
+        self.theme = Some((from, Anim::new(0.0, 1.0, now, self.ms(anim::THEME))));
+    }
+
+    pub fn palette(&self, dark: bool, now: f64) -> Palette {
+        let to = palette(dark);
+        match &self.theme {
+            Some((from, fade)) if !fade.done(now) => from.lerp(to, fade.value(now)),
+            _ => *to,
+        }
+    }
+
+    pub fn start_panel(
+        &mut self,
+        from: SidebarMode,
+        to_mode: SidebarMode,
+        expanded_width: f32,
+        now: f64,
+    ) {
+        let (width, strip) = match &self.panel {
+            Some(p) => (p.width.value(now), p.strip.value(now)),
+            None if self.peek => (expanded_width, 1.0),
+            None => resting(from, expanded_width),
+        };
+        self.peek = false;
+        let to = resting(to_mode, expanded_width);
+        self.slide((from, to_mode), (width, strip), to, false, now);
+    }
+
+    /// Fait revenir la sidebar masquée, ou la renvoie.
+    pub fn start_peek(&mut self, on: bool, expanded_width: f32, now: f64) {
+        let width = match &self.panel {
+            Some(p) => p.width.value(now),
+            None => f32::from(self.peek) * expanded_width,
+        };
+        self.peek = on;
+        let (from, to) = match on {
+            true => (SidebarMode::Hidden, SidebarMode::Expanded),
+            false => (SidebarMode::Expanded, SidebarMode::Hidden),
+        };
+        let target = (f32::from(on) * expanded_width, 1.0);
+        self.slide((from, to), (width, 1.0), target, true, now);
+    }
+
+    fn slide(
+        &mut self,
+        (from, to): (SidebarMode, SidebarMode),
+        (width, strip): (f32, f32),
+        (to_width, to_strip): (f32, f32),
+        peek: bool,
+        now: f64,
+    ) {
+        let duration = self.ms(anim::PANEL);
+        let slide = |from, to| Anim::new(from, to, now, duration).along(anim::SPRING);
+        self.panel = Some(Panel {
+            from,
+            to,
+            width: slide(width, to_width),
+            strip: slide(strip, to_strip),
+            peek,
+        });
+    }
+
+    /// `(contenu affiché, largeur visible, part de la bande du haut)` à cet instant.
+    pub fn sidebar(&self, state: &State, now: f64) -> (SidebarMode, f32, f32) {
+        match &self.panel {
+            Some(p) if !p.width.done(now) => {
+                // Un panneau qui se masque garde son contenu et glisse hors de la fenêtre.
+                let mode = if p.to == SidebarMode::Hidden {
+                    p.from
+                } else {
+                    p.to
+                };
+                (mode, p.width.value(now), p.strip.value(now))
+            }
+            _ if self.peek => (SidebarMode::Expanded, state.sidebar_width, 1.0),
+            _ => {
+                let (width, strip) = resting(state.sidebar, state.sidebar_width);
+                (state.sidebar, width, strip)
+            }
+        }
+    }
+
+    /// La sidebar visible n'est là que pour un survol, jusqu'à ce qu'elle ait disparu.
+    pub fn peeking(&self) -> bool {
+        self.panel.as_ref().map_or(self.peek, |p| p.peek)
+    }
+
+    /// Fondu du contenu de la sidebar quand elle change de forme.
+    pub fn sidebar_opacity(&self, now: f64) -> f32 {
+        let panel = match &self.panel {
+            Some(p)
+                if !p.width.done(now)
+                    && p.to != SidebarMode::Hidden
+                    && p.from != SidebarMode::Hidden =>
+            {
+                anim::ease(p.width.progress(now))
+            }
+            _ => 1.0,
+        };
+        panel * self.space.value(now)
+    }
+
+    /// Vrai jusqu'à l'image qui suit la fin de l'animation : la page y prend sa taille définitive.
+    pub fn panel_moving(&self) -> bool {
+        self.panel.is_some()
+    }
+
+    /// Sidebar et bande à réserver pour la page. Pendant l'animation, la page garde la plus
+    /// grande de ses deux tailles : elle glisse et ne se recompose qu'une fois.
+    pub fn page_offset(&self, (sidebar_w, strip): (f32, f32), now: f64) -> (f32, f32) {
+        match &self.panel {
+            // Le survol pousse la page sans la recomposer.
+            _ if self.peek => (0.0, strip),
+            Some(p) if !p.width.done(now) => (p.width.low(), p.strip.low()),
+            _ => (sidebar_w, strip),
+        }
+    }
+
+    /// Change d'espace ; `hue` : couleur de celui qu'on quitte.
+    pub fn start_space(&mut self, hue: Rgba, now: f64) {
+        self.space = Anim::new(0.0, 1.0, now, self.ms(anim::FLOW));
+        self.hue = Some(hue);
+        self.scroll = 0.0;
+    }
+
+    /// Teinte de la fenêtre : celle de l'espace, en fondu depuis la précédente.
+    pub fn hue(&self, to: Rgba, now: f64) -> Rgba {
+        self.hue
+            .map_or(to, |from| from.lerp(to, self.space.value(now)))
+    }
+
+    /// Fait glisser les lignes de la liste vers leur nouvelle place quand un onglet s'ouvre, se
+    /// ferme ou se range. Un changement d'espace ou de forme a déjà son propre fondu.
+    pub fn flow(&mut self, before: &Layout, after: &Layout, now: f64) {
+        let other = before.mode != after.mode || !self.space.done(now) || self.panel.is_some();
+        if other || !self.motion || before.items.is_empty() {
+            self.moves.clear();
+            self.fresh.clear();
+            return;
+        }
+        // Le défilement ne déplace pas les lignes.
+        let place = |l: &Layout, y: f32| y - l.list.y + l.scroll;
+        for item in after.items.iter().filter(|i| i.scrolls) {
+            if matches!(item.hit, Hit::CloseTab(_)) {
+                continue;
+            }
+            let to = place(after, item.rect.y);
+            let Some(old) = before.rect(item.hit) else {
+                let fade = Anim::new(0.0, 1.0, now, anim::FLOW);
+                self.fresh.push((item.hit, fade));
+                continue;
+            };
+            let from = place(before, old.y);
+            if (from - to).abs() > 0.5 {
+                let start = from - to + self.shift(item.hit, now);
+                let slide = Anim::new(start, 0.0, now, anim::FLOW).along(anim::SPRING);
+                self.moves.retain(|(hit, _)| *hit != item.hit);
+                self.moves.push((item.hit, slide));
+            }
+        }
+    }
+
+    /// L'onglet glissé est lâché : il rejoint sa place, à la hauteur `y`.
+    pub fn drop_tab(&mut self, y: Option<f32>, now: f64) {
+        let (Some((tab, top)), Some(y)) = (self.drag.take(), y) else {
+            return;
+        };
+        let hit = Hit::Tab(tab);
+        self.moves.retain(|(h, _)| *h != hit);
+        if self.motion {
+            let slide = Anim::new(top - y, 0.0, now, anim::FLOW).along(anim::SPRING);
+            self.moves.push((hit, slide));
+        }
+    }
+
+    /// Écart d'une ligne avec sa place, et son opacité.
+    pub fn row(&self, item: &Item, now: f64) -> (f32, f32) {
+        let hit = match item.hit {
+            Hit::CloseTab(id) => Hit::Tab(id),
+            hit => hit,
+        };
+        if let Some((_, top)) = self.drag.filter(|(tab, _)| hit == Hit::Tab(*tab)) {
+            return (top - item.rect.y, 1.0);
+        }
+        let fade = self.fresh.iter().find(|(h, _)| *h == hit);
+        let opacity = fade.map_or(1.0, |(_, a)| a.value(now));
+        (self.shift(hit, now), opacity)
+    }
+
+    fn shift(&self, hit: Hit, now: f64) -> f32 {
+        let slide = self.moves.iter().find(|(h, _)| *h == hit);
+        slide.map_or(0.0, |(_, a)| a.value(now))
+    }
+
+    pub fn start_star(&mut self, now: f64) {
+        self.star = Anim::new(0.0, 1.0, now, self.ms(anim::STATE));
+    }
+
+    /// Échelle de l'étoile : 1 → 1,15 → 1.
+    pub fn star_scale(&self, now: f64) -> f32 {
+        1.0 + 0.15 * (self.star.progress(now) * std::f32::consts::PI).sin()
+    }
+
+    pub fn set_loading(&mut self, loading: bool, now: f64) {
+        self.stop
+            .retarget(f32::from(loading), now, self.ms(anim::MICRO));
+        match (loading, self.loading_since) {
+            (true, None) => {
+                self.loading_since = Some(now);
+                self.line_start = now + LINE_DELAY;
+            }
+            (false, Some(_)) => {
+                self.loading_since = None;
+                self.line.retarget(0.0, now, self.ms(anim::STATE));
+            }
+            _ => {}
+        }
+    }
+
+    /// Repart de l'état du nouvel onglet actif, sans rejouer celui du précédent.
+    pub fn reset_loading(&mut self, loading: bool) {
+        self.stop = Anim::fixed(f32::from(loading));
+        (self.line, self.loading_since) = (Anim::fixed(0.0), None);
+    }
+
+    /// 0 : actualiser, 1 : arrêter.
+    pub fn stop_mix(&self, now: f64) -> f32 {
+        self.stop.value(now)
+    }
+
+    /// Partie éclairée de la ligne de chargement, en fractions de la barre : un segment qui
+    /// glisse vers la droite, ou toute la ligne sans animation.
+    pub fn line_span(&self, now: f64) -> (f32, f32) {
+        if !self.motion {
+            return (0.0, 1.0);
+        }
+        let at = ((now - self.line_start) / LINE_SWEEP).rem_euclid(1.0) as f32;
+        let end = at * (1.0 + LINE_PART);
+        ((end - LINE_PART).max(0.0), end.min(1.0))
+    }
+
+    pub fn line_opacity(&self, now: f64) -> f32 {
+        self.line.value(now)
+    }
+
+    pub fn wheel(&mut self, scroll: f32, now: f64) {
+        self.scroll = scroll;
+        self.scrolled_at = now;
+    }
+
+    /// Barre de défilement fine, visible pendant le défilement puis estompée.
+    pub fn scrollbar_opacity(&self, now: f64) -> f32 {
+        let idle = now - self.scrolled_at - SCROLLBAR_HOLD;
+        (1.0 - idle.max(0.0) as f32 / anim::PANEL).clamp(0.0, 1.0)
+    }
+
+    /// Calcule une image : zones à redessiner, et vrai s'il en faut une autre ensuite.
+    /// `loading` : onglets visibles dont l'indicateur tourne.
+    pub fn frame(&mut self, layout: &Layout, loading: &[TabId], now: f64) -> (Vec<Rect>, bool) {
+        // Une transition finie depuis la dernière image doit encore être dessinée une fois.
+        let moved = |a: &Anim| !a.done(self.drawn);
+        let mut rects = Vec::new();
+        if self.panel.is_some() || self.theme.is_some() || moved(&self.space) {
+            rects.push(layout.window);
+        } else {
+            if self.moves.iter().chain(&self.fresh).any(|(_, a)| moved(a)) {
+                rects.push(layout.list);
+            }
+            let fading = self
+                .fades()
+                .filter(|(_, a)| moved(a))
+                // La croix éclaire toute la ligne de son onglet.
+                .map(|(hit, _)| match *hit {
+                    Hit::CloseTab(id) => Hit::Tab(id),
+                    hit => hit,
+                });
+            let hits = fading
+                .chain(loading.iter().map(|&id| Hit::Tab(id)))
+                .chain(moved(&self.stop).then_some(Hit::Reload))
+                .chain(moved(&self.star).then_some(Hit::Star));
+            rects.extend(hits.filter_map(|hit| layout.rect(hit)));
+            if self.loading_since.is_some() || moved(&self.line) {
+                rects.push(layout.line());
+            }
+            if self.scrollbar_opacity(self.drawn) > 0.0 {
+                rects.push(layout.list);
+            }
+        }
+        self.drawn = now;
+        let more = self.tick(now);
+        (rects, more || !loading.is_empty())
+    }
+
+    /// Avance les transitions différées et indique si une image suivante est nécessaire.
+    pub fn tick(&mut self, now: f64) -> bool {
+        if self
+            .loading_since
+            .is_some_and(|since| now - since >= LINE_DELAY)
+        {
+            self.line.retarget(1.0, now, self.ms(anim::OVERLAY_IN));
+        }
+        if self.panel.as_ref().is_some_and(|p| p.width.done(now)) {
+            self.panel = None;
+        }
+        if self.theme.as_ref().is_some_and(|(_, fade)| fade.done(now)) {
+            self.theme = None;
+        }
+        self.moves.retain(|(_, a)| !a.done(now));
+        self.fresh.retain(|(_, a)| !a.done(now));
+        self.panel.is_some()
+            || self.theme.is_some()
+            || self.loading_since.is_some()
+            || !self.moves.is_empty()
+            || !self.fresh.is_empty()
+            || self.fades().any(|(_, a)| !a.done(now))
+            || [&self.stop, &self.star, &self.space, &self.line]
+                .iter()
+                .any(|a| !a.done(now))
+            || self.scrollbar_opacity(now) > 0.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(hit: Hit) -> Item {
+        Item {
+            hit,
+            rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+            scrolls: true,
+        }
+    }
+    use crate::app::state::WARM_TABS;
+
+    #[test]
+    fn a_hover_repaints_only_its_own_zone_and_ends_with_a_last_image() {
+        let layout = Layout {
+            items: vec![super::super::layout::Item {
+                hit: Hit::Back,
+                rect: Rect::new(274.0, 9.0, 30.0, 30.0),
+                scrolls: false,
+            }],
+            ..Layout::default()
+        };
+        let mut view = View::new(true);
+        view.set_hover(Some(Hit::Back), 1000.0);
+        let back = vec![Rect::new(274.0, 9.0, 30.0, 30.0)];
+        assert_eq!(view.frame(&layout, &[], 1050.0), (back.clone(), true));
+        assert_eq!(
+            view.frame(&layout, &[], 1130.0),
+            (back, false),
+            "image finale à 100 %"
+        );
+        assert_eq!(view.frame(&layout, &[], 1146.0), (vec![], false));
+    }
+
+    #[test]
+    fn the_page_is_resized_once_per_sidebar_change() {
+        let mut view = View::new(true);
+        view.start_panel(SidebarMode::Expanded, SidebarMode::Rail, 264.0, 0.0);
+        let size = |view: &View, at| {
+            let (_, width, strip) = view.sidebar(&State::new(WARM_TABS), at);
+            view.page_offset((width, strip), at)
+        };
+        assert_eq!(
+            (size(&view, 0.0), size(&view, 110.0)),
+            ((RAIL, 0.0), (RAIL, 0.0)),
+            "la page prend d'emblée sa plus grande taille"
+        );
+        view.start_panel(SidebarMode::Rail, SidebarMode::Expanded, 264.0, 1000.0);
+        assert_eq!(size(&view, 1100.0).0, RAIL, "et ne rétrécit qu'à la fin");
+        // Même si un onglet qui charge demande d'autres images ensuite.
+        assert!(view.panel_moving(), "dernier recalage");
+        assert_eq!(size(&view, 1400.0), (264.0, 0.0));
+        view.frame(&Layout::default(), &[1], 1400.0);
+        assert!(!view.panel_moving());
+    }
+
+    #[test]
+    fn stops_requesting_frames_once_everything_settles() {
+        let state = State::new(WARM_TABS);
+        let mut view = View::new(true);
+        assert!(!view.tick(0.0), "au repos, aucune image n'est demandée");
+
+        view.set_hover(Some(Hit::Back), 0.0);
+        assert!(view.tick(50.0));
+        assert!((0.0..1.0).contains(&view.glow(Hit::Back, 20.0)));
+        assert!(!view.tick(120.0) && view.glow(Hit::Back, 120.0) == 1.0);
+        view.set_hover(None, 120.0);
+        assert!(!view.tick(240.0) && view.glow(Hit::Back, 240.0) == 0.0);
+
+        view.start_panel(SidebarMode::Expanded, SidebarMode::Hidden, 264.0, 1000.0);
+        let (mode, width, _) = view.sidebar(&state, 1050.0);
+        assert!(mode == SidebarMode::Expanded && width > 0.0 && width < 264.0);
+        assert!(!view.tick(1380.0));
+    }
+
+    #[test]
+    fn a_fast_page_never_shows_the_loading_line() {
+        let mut view = View::new(true);
+        view.set_loading(true, 0.0);
+        view.tick(120.0);
+        view.set_loading(false, 120.0);
+        assert_eq!(view.line_opacity(130.0), 0.0);
+        view.set_loading(true, 1000.0);
+        view.tick(1150.0);
+        assert_eq!(view.line_span(1150.0), (0.0, 0.0), "part de la gauche");
+        assert!(view.tick(1400.0) && view.line_opacity(1400.0) == 1.0);
+        let (from, to) = view.line_span(1150.0 + LINE_SWEEP / 2.0);
+        assert!(from > 0.3 && to < 0.7, "au milieu : {from} à {to}");
+        view.set_loading(false, 1400.0);
+        assert!(!view.tick(1600.0));
+        assert_eq!(View::new(false).line_span(1.0), (0.0, 1.0));
+    }
+
+    #[test]
+    fn the_selection_slides_from_one_tab_to_the_next() {
+        let row = |tab, y| super::super::layout::Item {
+            hit: Hit::Tab(tab),
+            rect: Rect::new(0.0, y, 240.0, 34.0),
+            scrolls: true,
+        };
+        let layout = Layout {
+            items: vec![row(1, 0.0), row(2, 36.0)],
+            ..Layout::default()
+        };
+        let buttons = |back| [(Hit::Back, back), (Hit::Forward, false), (Hit::Star, true)];
+        let mut view = View::new(true);
+        view.follow(Some(1), buttons(false), 0.0);
+        view.frame(&layout, &[], 500.0);
+        assert_eq!(
+            (view.selection(1, 500.0), view.selection(2, 500.0)),
+            (1.0, 0.0)
+        );
+        view.follow(Some(2), buttons(true), 1000.0);
+        let (left, reached) = (view.selection(1, 1040.0), view.selection(2, 1040.0));
+        assert!(left > 0.0 && left < 1.0 && (left + reached - 1.0).abs() < 1e-4);
+        assert!((0.0..1.0).contains(&view.usable(Hit::Back, 1040.0)));
+        let (rects, more) = view.frame(&layout, &[], 1180.0);
+        assert!(
+            rects.len() == 2 && !more,
+            "les deux lignes, une dernière fois"
+        );
+        assert_eq!(
+            (view.selection(1, 1180.0), view.selection(2, 1180.0)),
+            (0.0, 1.0)
+        );
+        assert_eq!(view.usable(Hit::Forward, 1180.0), 0.0);
+        // Répéter le même état ne relance rien.
+        view.follow(Some(2), buttons(true), 2000.0);
+        assert_eq!(view.frame(&layout, &[], 2000.0), (vec![], false));
+    }
+
+    #[test]
+    fn reduced_motion_applies_states_at_once() {
+        let layout = Layout {
+            items: vec![super::super::layout::Item {
+                hit: Hit::Menu,
+                rect: Rect::new(0.0, 0.0, 30.0, 30.0),
+                scrolls: false,
+            }],
+            ..Layout::default()
+        };
+        let mut view = View::new(false);
+        // L'état change d'un coup, mais la zone est bien redessinée.
+        for (hover, at) in [(Some(Hit::Menu), 5.0), (None, 50.0)] {
+            view.set_hover(hover, at);
+            assert_eq!(view.glow(Hit::Menu, at), f32::from(hover.is_some()));
+            assert_eq!(view.frame(&layout, &[], at + 15.0).0.len(), 1);
+            assert_eq!(view.frame(&layout, &[], at + 30.0), (vec![], false));
+        }
+    }
+
+    #[test]
+    fn a_zone_crossed_between_two_images_does_not_stay_lit() {
+        let rect = |x| Rect::new(x, 0.0, 30.0, 30.0);
+        let item = |hit, x| super::super::layout::Item {
+            hit,
+            rect: rect(x),
+            scrolls: false,
+        };
+        let layout = Layout {
+            items: vec![
+                item(Hit::Back, 0.0),
+                item(Hit::Star, 40.0),
+                item(Hit::Menu, 80.0),
+            ],
+            ..Layout::default()
+        };
+        for motion in [false, true] {
+            let mut view = View::new(motion);
+            view.set_hover(Some(Hit::Back), 1000.0);
+            view.frame(&layout, &[], 1200.0);
+            // La souris traverse deux zones avant l'image suivante, en retard.
+            view.set_hover(Some(Hit::Star), 1210.0);
+            view.set_hover(Some(Hit::Menu), 1400.0);
+            let (rects, _) = view.frame(&layout, &[], 1600.0);
+            assert!(rects.contains(&rect(0.0)), "animations : {motion}");
+        }
+    }
+
+    #[test]
+    fn rows_slide_to_their_new_place_and_a_new_tab_fades_in() {
+        let list = |rows: &[(TabId, f32)]| Layout {
+            items: rows
+                .iter()
+                .map(|&(id, y)| super::super::layout::Item {
+                    hit: Hit::Tab(id),
+                    rect: Rect::new(0.0, y, 240.0, 36.0),
+                    scrolls: true,
+                })
+                .collect(),
+            ..Layout::default()
+        };
+        let (one, two) = (list(&[(1, 0.0)]), list(&[(2, 0.0), (1, 38.0)]));
+        let mut view = View::new(true);
+        view.flow(&one, &two, 0.0);
+        assert_eq!(view.row(&row(Hit::Tab(1)), 0.0), (-38.0, 1.0));
+        assert_eq!(view.row(&row(Hit::CloseTab(2)), 0.0), (0.0, 0.0));
+        // Refermé en cours de route : la ligne repart d'où elle est, sans saut.
+        let midway = 38.0 + view.row(&row(Hit::Tab(1)), 80.0).0;
+        view.flow(&two, &one, 80.0);
+        assert!((view.row(&row(Hit::Tab(1)), 80.0).0 - midway).abs() < 1e-3);
+        assert!(view.tick(200.0) && !view.tick(400.0));
+        assert_eq!(view.row(&row(Hit::Tab(1)), 400.0), (0.0, 1.0));
+    }
+}

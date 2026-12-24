@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>AERO — Tests du pont aero://</title>
+  <link rel="stylesheet" href="aero://ui/style.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">AERO</div>
+      <div class="nav-item active"><span class="nav-dot"></span> Pont sécurisé</div>
+      <div class="nav-item">Tests d'attaque</div>
+      <div class="nav-item">CSP</div>
+      <div class="nav-item">Frame externe</div>
+    </aside>
+    <main class="main">
+      <h1>Tests automatiques — pont <code>aero://ui</code></h1>
+      <p class="sub">Chaque test est consigné côté page et côté Rust (handler <code>on_query_str</code>).</p>
+      <div class="card">
+        <h2>Résultats <span id="summary" class="pill">en cours…</span></h2>
+        <ul id="tests" class="tests"></ul>
+      </div>
+      <div class="card">
+        <h2>iframe same-origin</h2>
+        <iframe id="same-origin-frame" title="iframe de test" width="420" height="120"></iframe>
+      </div>
+    </main>
+  </div>
+  <script src="aero://ui/session.js"></script>
+  <script src="aero://ui/bridge.js"></script>
+</body>
+</html>

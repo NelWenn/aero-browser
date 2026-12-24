@@ -1,0 +1,678 @@
+bench_ctx_new onglets=10 k_warm=2 cycles=3 all_live=false arch=aarch64 trace=C:\Aero\docs\step0\measurements\bench-10-arm64.json.trace.log
+143 fenetre_hote_creee hwnd=0x6601fe onglets=10 k_warm=2 cycles=3 all_live=false
+172 snapshot baseline
+snapshot_begin baseline pwsh=true
+snapshot_procs_read baseline n=4
+pwsh_memory spawn
+pwsh_memory child_exit status=Some(0) stdout_len=22 stderr_len=0
+pwsh_memory stdout="4 198856704 55398400"
+snapshot_pwsh_done baseline got=true
+634 mem baseline procs=4 ws_mo=131.2 prive_mo=35.5 pwsh=4 procs ws=189.6 prive=52.8
+snapshot_end baseline
+636 tab_create_start idx=0 kind=heavy
+os_job_begin OpenTab idx=0 park=0
+create_browser_begin url=aero://bench/tab.html?kind=heavy&i=0
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+675 tab_created idx=0 browser_id=1 hwnd=0xb04c8 living=1
+hook on_after_created end
+hook on_load_end begin id=1 status=200
+1102 load_end idx=0 kind=Initial status=200 ms=465.9
+hook on_load_end end id=1
+1131 wait_done Created idx=0
+1133 tab_create_start idx=1 kind=medium
+os_job_begin OpenTab idx=1 park=0
+create_browser_begin url=aero://bench/tab.html?kind=medium&i=1
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+1155 tab_created idx=1 browser_id=2 hwnd=0x1304b2 living=2
+hook on_after_created end
+hook on_load_end begin id=2 status=200
+1222 load_end idx=1 kind=Initial status=200 ms=89.3
+hook on_load_end end id=2
+1226 wait_done Created idx=1
+1228 tab_create_start idx=2 kind=medium
+os_job_begin OpenTab idx=2 park=0
+create_browser_begin url=aero://bench/tab.html?kind=medium&i=2
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+1251 tab_created idx=2 browser_id=3 hwnd=0xbe00a8 living=3
+hook on_after_created end
+hook on_load_end begin id=3 status=200
+1477 load_end idx=2 kind=Initial status=200 ms=249.3
+hook on_load_end end id=3
+1503 wait_done Created idx=2
+1507 tab_create_start idx=3 kind=light
+1510 tab_park idx=0 kind=heavy (plafond WARM=2)
+os_job_begin OpenTab idx=3 park=1
+close_tab_begin idx=0 id=1 job_hwnd=0xb04c8
+close_tab_close_browser idx=0
+hook on_do_close id=1 child=0xb04c8
+hook on_before_close begin id=1
+1539 tab_closed idx=0 browser_id=1 expected=true state=PARKED
+hook on_before_close end id=1
+close_tab_close_browser_returned idx=0
+close_tab_end idx=0
+create_browser_begin url=aero://bench/tab.html?kind=light&i=3
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+1574 tab_created idx=3 browser_id=4 hwnd=0xc04c8 living=3
+hook on_after_created end
+hook on_load_end begin id=4 status=200
+1664 load_end idx=3 kind=Initial status=200 ms=157.1
+hook on_load_end end id=4
+1689 wait_done Created idx=3
+1692 tab_create_start idx=4 kind=light
+1693 tab_park idx=1 kind=medium (plafond WARM=2)
+os_job_begin OpenTab idx=4 park=1
+close_tab_begin idx=1 id=2 job_hwnd=0x1304b2
+close_tab_close_browser idx=1
+hook on_do_close id=2 child=0x1304b2
+hook on_before_close begin id=2
+1709 tab_closed idx=1 browser_id=2 expected=true state=PARKED
+hook on_before_close end id=2
+close_tab_close_browser_returned idx=1
+close_tab_end idx=1
+create_browser_begin url=aero://bench/tab.html?kind=light&i=4
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+1738 tab_created idx=4 browser_id=5 hwnd=0x1404b2 living=3
+hook on_after_created end
+hook on_load_end begin id=5 status=200
+1819 load_end idx=4 kind=Initial status=200 ms=126.8
+hook on_load_end end id=5
+1846 wait_done Created idx=4
+1850 tab_create_start idx=5 kind=light
+1852 tab_park idx=2 kind=medium (plafond WARM=2)
+os_job_begin OpenTab idx=5 park=1
+close_tab_begin idx=2 id=3 job_hwnd=0xbe00a8
+close_tab_close_browser idx=2
+hook on_do_close id=3 child=0xbe00a8
+hook on_before_close begin id=3
+1867 tab_closed idx=2 browser_id=3 expected=true state=PARKED
+hook on_before_close end id=3
+close_tab_close_browser_returned idx=2
+close_tab_end idx=2
+create_browser_begin url=aero://bench/tab.html?kind=light&i=5
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+1893 tab_created idx=5 browser_id=6 hwnd=0xbf00a8 living=3
+hook on_after_created end
+hook on_load_end begin id=6 status=200
+1966 load_end idx=5 kind=Initial status=200 ms=116.4
+hook on_load_end end id=6
+1972 wait_done Created idx=5
+1974 tab_create_start idx=6 kind=light
+1976 tab_park idx=3 kind=light (plafond WARM=2)
+os_job_begin OpenTab idx=6 park=1
+close_tab_begin idx=3 id=4 job_hwnd=0xc04c8
+close_tab_close_browser idx=3
+hook on_do_close id=4 child=0xc04c8
+hook on_before_close begin id=4
+1992 tab_closed idx=3 browser_id=4 expected=true state=PARKED
+hook on_before_close end id=4
+close_tab_close_browser_returned idx=3
+close_tab_end idx=3
+create_browser_begin url=aero://bench/tab.html?kind=light&i=6
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+2017 tab_created idx=6 browser_id=7 hwnd=0xd04c8 living=3
+hook on_after_created end
+hook on_load_end begin id=7 status=200
+2079 load_end idx=6 kind=Initial status=200 ms=105.1
+hook on_load_end end id=7
+2097 wait_done Created idx=6
+2100 tab_create_start idx=7 kind=light
+2102 tab_park idx=4 kind=light (plafond WARM=2)
+os_job_begin OpenTab idx=7 park=1
+close_tab_begin idx=4 id=5 job_hwnd=0x1404b2
+close_tab_close_browser idx=4
+hook on_do_close id=5 child=0x1404b2
+hook on_before_close begin id=5
+2116 tab_closed idx=4 browser_id=5 expected=true state=PARKED
+hook on_before_close end id=5
+close_tab_close_browser_returned idx=4
+close_tab_end idx=4
+create_browser_begin url=aero://bench/tab.html?kind=light&i=7
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+2142 tab_created idx=7 browser_id=8 hwnd=0x1504b2 living=3
+hook on_after_created end
+hook on_load_end begin id=8 status=200
+2204 load_end idx=7 kind=Initial status=200 ms=104.2
+hook on_load_end end id=8
+2222 wait_done Created idx=7
+2225 tab_create_start idx=8 kind=light
+2226 tab_park idx=5 kind=light (plafond WARM=2)
+os_job_begin OpenTab idx=8 park=1
+close_tab_begin idx=5 id=6 job_hwnd=0xbf00a8
+close_tab_close_browser idx=5
+hook on_do_close id=6 child=0xbf00a8
+hook on_before_close begin id=6
+2241 tab_closed idx=5 browser_id=6 expected=true state=PARKED
+hook on_before_close end id=6
+close_tab_close_browser_returned idx=5
+close_tab_end idx=5
+create_browser_begin url=aero://bench/tab.html?kind=light&i=8
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+2275 tab_created idx=8 browser_id=9 hwnd=0xc000a8 living=3
+hook on_after_created end
+hook on_load_end begin id=9 status=200
+2345 load_end idx=8 kind=Initial status=200 ms=120.1
+hook on_load_end end id=9
+2350 wait_done Created idx=8
+2352 tab_create_start idx=9 kind=light
+2354 tab_park idx=6 kind=light (plafond WARM=2)
+os_job_begin OpenTab idx=9 park=1
+close_tab_begin idx=6 id=7 job_hwnd=0xd04c8
+close_tab_close_browser idx=6
+hook on_do_close id=7 child=0xd04c8
+hook on_before_close begin id=7
+2371 tab_closed idx=6 browser_id=7 expected=true state=PARKED
+hook on_before_close end id=7
+close_tab_close_browser_returned idx=6
+close_tab_end idx=6
+create_browser_begin url=aero://bench/tab.html?kind=light&i=9
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+2397 tab_created idx=9 browser_id=10 hwnd=0xe04c8 living=3
+hook on_after_created end
+hook on_load_end begin id=10 status=200
+2479 load_end idx=9 kind=Initial status=200 ms=127.1
+hook on_load_end end id=10
+2483 wait_done Created idx=9
+2485 wait_debut ms=1200
+3712 wait_done Simple
+3716 snapshot after_open
+snapshot_begin after_open pwsh=true
+snapshot_procs_read after_open n=8
+pwsh_memory spawn
+pwsh_memory child_exit status=Some(0) stdout_len=23 stderr_len=0
+pwsh_memory stdout="8 547147776 176107520"
+snapshot_pwsh_done after_open got=true
+4080 mem after_open procs=8 ws_mo=521.8 prive_mo=167.9 pwsh=8 procs ws=521.8 prive=167.9
+snapshot_end after_open
+4084 check after_open pass=true
+4085 tab_restore_start idx=0 kind=heavy
+4087 tab_park idx=7 kind=light (plafond WARM=2)
+4089 activate idx=0 depuis=PARKED kind=heavy cycle=false
+os_job_begin ActivateParked idx=0 park=1
+close_tab_begin idx=7 id=8 job_hwnd=0x1504b2
+close_tab_close_browser idx=7
+hook on_do_close id=8 child=0x1504b2
+hook on_before_close begin id=8
+4118 tab_closed idx=7 browser_id=8 expected=true state=PARKED
+hook on_before_close end id=8
+close_tab_close_browser_returned idx=7
+close_tab_end idx=7
+create_browser_begin url=aero://bench/tab.html?kind=heavy&i=0
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+4145 tab_created idx=0 browser_id=11 hwnd=0x1604b2 living=3
+hook on_after_created end
+hook on_load_end begin id=11 status=200
+4422 load_end idx=0 kind=Parked status=200 ms=336.7
+hook on_load_end end id=11
+4449 wait_done Activated idx=0
+4451 tab_restore_start idx=1 kind=medium
+4452 tab_park idx=8 kind=light (plafond WARM=2)
+4455 activate idx=1 depuis=PARKED kind=medium cycle=false
+os_job_begin ActivateParked idx=1 park=1
+close_tab_begin idx=8 id=9 job_hwnd=0xc000a8
+close_tab_close_browser idx=8
+hook on_do_close id=9 child=0xc000a8
+hook on_before_close begin id=9
+4470 tab_closed idx=8 browser_id=9 expected=true state=PARKED
+hook on_before_close end id=9
+close_tab_close_browser_returned idx=8
+close_tab_end idx=8
+create_browser_begin url=aero://bench/tab.html?kind=medium&i=1
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+4493 tab_created idx=1 browser_id=12 hwnd=0xc100a8 living=3
+hook on_after_created end
+hook on_load_end begin id=12 status=200
+4947 load_end idx=1 kind=Parked status=200 ms=496.6
+hook on_load_end end id=12
+4966 wait_done Activated idx=1
+4968 tab_restore_start idx=2 kind=medium
+4972 tab_park idx=9 kind=light (plafond WARM=2)
+4975 activate idx=2 depuis=PARKED kind=medium cycle=false
+os_job_begin ActivateParked idx=2 park=1
+close_tab_begin idx=9 id=10 job_hwnd=0xe04c8
+close_tab_close_browser idx=9
+hook on_do_close id=10 child=0xe04c8
+hook on_before_close begin id=10
+5009 tab_closed idx=9 browser_id=10 expected=true state=PARKED
+hook on_before_close end id=10
+close_tab_close_browser_returned idx=9
+close_tab_end idx=9
+create_browser_begin url=aero://bench/tab.html?kind=medium&i=2
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+5059 tab_created idx=2 browser_id=13 hwnd=0xf04c8 living=3
+hook on_after_created end
+hook on_load_end begin id=13 status=200
+5351 load_end idx=2 kind=Parked status=200 ms=383.1
+hook on_load_end end id=13
+5357 wait_done Activated idx=2
+5359 tab_restore_start idx=3 kind=light
+5364 tab_park idx=0 kind=heavy (plafond WARM=2)
+5367 activate idx=3 depuis=PARKED kind=light cycle=false
+os_job_begin ActivateParked idx=3 park=1
+close_tab_begin idx=0 id=11 job_hwnd=0x1604b2
+close_tab_close_browser idx=0
+hook on_do_close id=11 child=0x1604b2
+hook on_before_close begin id=11
+5390 tab_closed idx=0 browser_id=11 expected=true state=PARKED
+hook on_before_close end id=11
+close_tab_close_browser_returned idx=0
+close_tab_end idx=0
+create_browser_begin url=aero://bench/tab.html?kind=light&i=3
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+5432 tab_created idx=3 browser_id=14 hwnd=0x1704b2 living=3
+hook on_after_created end
+hook on_load_end begin id=14 status=200
+5524 load_end idx=3 kind=Parked status=200 ms=164.2
+hook on_load_end end id=14
+5545 wait_done Activated idx=3
+5549 tab_restore_start idx=4 kind=light
+5551 tab_park idx=1 kind=medium (plafond WARM=2)
+5553 activate idx=4 depuis=PARKED kind=light cycle=false
+os_job_begin ActivateParked idx=4 park=1
+close_tab_begin idx=1 id=12 job_hwnd=0xc100a8
+close_tab_close_browser idx=1
+hook on_do_close id=12 child=0xc100a8
+hook on_before_close begin id=12
+5575 tab_closed idx=1 browser_id=12 expected=true state=PARKED
+hook on_before_close end id=12
+close_tab_close_browser_returned idx=1
+close_tab_end idx=1
+create_browser_begin url=aero://bench/tab.html?kind=light&i=4
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+5609 tab_created idx=4 browser_id=15 hwnd=0xc200a8 living=3
+hook on_after_created end
+hook on_load_end begin id=15 status=200
+5696 load_end idx=4 kind=Parked status=200 ms=147.3
+hook on_load_end end id=15
+5701 wait_done Activated idx=4
+5705 tab_restore_start idx=5 kind=light
+5707 tab_park idx=2 kind=medium (plafond WARM=2)
+5709 activate idx=5 depuis=PARKED kind=light cycle=false
+os_job_begin ActivateParked idx=5 park=1
+close_tab_begin idx=2 id=13 job_hwnd=0xf04c8
+close_tab_close_browser idx=2
+hook on_do_close id=13 child=0xf04c8
+hook on_before_close begin id=13
+5729 tab_closed idx=2 browser_id=13 expected=true state=PARKED
+hook on_before_close end id=13
+close_tab_close_browser_returned idx=2
+close_tab_end idx=2
+create_browser_begin url=aero://bench/tab.html?kind=light&i=5
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+5765 tab_created idx=5 browser_id=16 hwnd=0x1004c8 living=3
+hook on_after_created end
+hook on_load_end begin id=16 status=200
+5843 load_end idx=5 kind=Parked status=200 ms=137.7
+hook on_load_end end id=16
+5858 wait_done Activated idx=5
+5860 tab_restore_start idx=6 kind=light
+5862 tab_park idx=3 kind=light (plafond WARM=2)
+5865 activate idx=6 depuis=PARKED kind=light cycle=false
+os_job_begin ActivateParked idx=6 park=1
+close_tab_begin idx=3 id=14 job_hwnd=0x1704b2
+close_tab_close_browser idx=3
+hook on_do_close id=14 child=0x1704b2
+hook on_before_close begin id=14
+5916 tab_closed idx=3 browser_id=14 expected=true state=PARKED
+hook on_before_close end id=14
+close_tab_close_browser_returned idx=3
+close_tab_end idx=3
+create_browser_begin url=aero://bench/tab.html?kind=light&i=6
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+5955 tab_created idx=6 browser_id=17 hwnd=0x1804b2 living=3
+hook on_after_created end
+hook on_load_end begin id=17 status=200
+6048 load_end idx=6 kind=Parked status=200 ms=187.7
+hook on_load_end end id=17
+6063 wait_done Activated idx=6
+6066 tab_restore_start idx=7 kind=light
+6068 tab_park idx=4 kind=light (plafond WARM=2)
+6069 activate idx=7 depuis=PARKED kind=light cycle=false
+os_job_begin ActivateParked idx=7 park=1
+close_tab_begin idx=4 id=15 job_hwnd=0xc200a8
+close_tab_close_browser idx=4
+hook on_do_close id=15 child=0xc200a8
+hook on_before_close begin id=15
+6095 tab_closed idx=4 browser_id=15 expected=true state=PARKED
+hook on_before_close end id=15
+close_tab_close_browser_returned idx=4
+close_tab_end idx=4
+create_browser_begin url=aero://bench/tab.html?kind=light&i=7
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+6130 tab_created idx=7 browser_id=18 hwnd=0xc300a8 living=3
+hook on_after_created end
+hook on_load_end begin id=18 status=200
+6209 load_end idx=7 kind=Parked status=200 ms=143.2
+hook on_load_end end id=18
+6219 wait_done Activated idx=7
+6223 tab_restore_start idx=8 kind=light
+6225 tab_park idx=5 kind=light (plafond WARM=2)
+6226 activate idx=8 depuis=PARKED kind=light cycle=false
+os_job_begin ActivateParked idx=8 park=1
+close_tab_begin idx=5 id=16 job_hwnd=0x1004c8
+close_tab_close_browser idx=5
+hook on_do_close id=16 child=0x1004c8
+hook on_before_close begin id=16
+6244 tab_closed idx=5 browser_id=16 expected=true state=PARKED
+hook on_before_close end id=16
+close_tab_close_browser_returned idx=5
+close_tab_end idx=5
+create_browser_begin url=aero://bench/tab.html?kind=light&i=8
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+6281 tab_created idx=8 browser_id=19 hwnd=0x1104c8 living=3
+hook on_after_created end
+hook on_load_end begin id=19 status=200
+6369 load_end idx=8 kind=Parked status=200 ms=146.2
+hook on_load_end end id=19
+6377 wait_done Activated idx=8
+6381 tab_restore_start idx=9 kind=light
+6382 tab_park idx=6 kind=light (plafond WARM=2)
+6384 activate idx=9 depuis=PARKED kind=light cycle=false
+os_job_begin ActivateParked idx=9 park=1
+close_tab_begin idx=6 id=17 job_hwnd=0x1804b2
+close_tab_close_browser idx=6
+hook on_do_close id=17 child=0x1804b2
+hook on_before_close begin id=17
+6402 tab_closed idx=6 browser_id=17 expected=true state=PARKED
+hook on_before_close end id=17
+close_tab_close_browser_returned idx=6
+close_tab_end idx=6
+create_browser_begin url=aero://bench/tab.html?kind=light&i=9
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+6432 tab_created idx=9 browser_id=20 hwnd=0x1904b2 living=3
+hook on_after_created end
+hook on_load_end begin id=20 status=200
+6513 load_end idx=9 kind=Parked status=200 ms=132.5
+hook on_load_end end id=20
+6534 wait_done Activated idx=9
+6539 wait_debut ms=600
+7154 wait_done Simple
+7157 snapshot after_sweep
+snapshot_begin after_sweep pwsh=false
+snapshot_procs_read after_sweep n=8
+snapshot_pwsh_done after_sweep got=false
+7168 mem after_sweep procs=8 ws_mo=559.3 prive_mo=187.3 pwsh=n/d
+snapshot_end after_sweep
+7172 check after_sweep pass=true
+7173 cycle_start tour=0 onglets=[9, 8, 7, 6]
+7174 activate idx=8 depuis=WARM kind=light cycle=true
+os_job_begin ActivateWarm idx=8 park=0
+os_job_end
+7184 warm_switch idx=8 ms=0.89 cycle=true
+7185 activate idx=7 depuis=WARM kind=light cycle=true
+os_job_begin ActivateWarm idx=7 park=0
+os_job_end
+7196 warm_switch idx=7 ms=0.71 cycle=true
+7199 tab_restore_start idx=6 kind=light
+7200 tab_park idx=9 kind=light (plafond WARM=2)
+7201 activate idx=6 depuis=PARKED kind=light cycle=true
+os_job_begin ActivateParked idx=6 park=1
+close_tab_begin idx=9 id=20 job_hwnd=0x1904b2
+close_tab_close_browser idx=9
+hook on_do_close id=20 child=0x1904b2
+hook on_before_close begin id=20
+7223 tab_closed idx=9 browser_id=20 expected=true state=PARKED
+hook on_before_close end id=20
+close_tab_close_browser_returned idx=9
+close_tab_end idx=9
+create_browser_begin url=aero://bench/tab.html?kind=light&i=6
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+7255 tab_created idx=6 browser_id=21 hwnd=0x1a04b2 living=3
+hook on_after_created end
+hook on_load_end begin id=21 status=200
+7345 load_end idx=6 kind=Parked status=200 ms=146.3
+hook on_load_end end id=21
+7350 wait_done Activated idx=6
+7352 cycle_end tour=0 samples=[0.8883749999999999, 0.705167, 146.33712500000001]
+7356 cycle_start tour=1 onglets=[7, 8, 9, 6]
+7358 activate idx=7 depuis=WARM kind=light cycle=true
+os_job_begin ActivateWarm idx=7 park=0
+os_job_end
+7367 warm_switch idx=7 ms=1.33 cycle=true
+7368 activate idx=8 depuis=WARM kind=light cycle=true
+os_job_begin ActivateWarm idx=8 park=0
+os_job_end
+7377 warm_switch idx=8 ms=0.83 cycle=true
+7380 tab_restore_start idx=9 kind=light
+7383 tab_park idx=6 kind=light (plafond WARM=2)
+7384 activate idx=9 depuis=PARKED kind=light cycle=true
+os_job_begin ActivateParked idx=9 park=1
+close_tab_begin idx=6 id=21 job_hwnd=0x1a04b2
+close_tab_close_browser idx=6
+hook on_do_close id=21 child=0x1a04b2
+hook on_before_close begin id=21
+7408 tab_closed idx=6 browser_id=21 expected=true state=PARKED
+hook on_before_close end id=21
+close_tab_close_browser_returned idx=6
+close_tab_end idx=6
+create_browser_begin url=aero://bench/tab.html?kind=light&i=9
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+7442 tab_created idx=9 browser_id=22 hwnd=0x1b04b2 living=3
+hook on_after_created end
+hook on_load_end begin id=22 status=200
+7531 load_end idx=9 kind=Parked status=200 ms=150.7
+hook on_load_end end id=22
+7547 wait_done Activated idx=9
+7549 tab_restore_start idx=6 kind=light
+7551 tab_park idx=7 kind=light (plafond WARM=2)
+7554 activate idx=6 depuis=PARKED kind=light cycle=true
+os_job_begin ActivateParked idx=6 park=1
+close_tab_begin idx=7 id=18 job_hwnd=0xc300a8
+close_tab_close_browser idx=7
+hook on_do_close id=18 child=0xc300a8
+hook on_before_close begin id=18
+7574 tab_closed idx=7 browser_id=18 expected=true state=PARKED
+hook on_before_close end id=18
+close_tab_close_browser_returned idx=7
+close_tab_end idx=7
+create_browser_begin url=aero://bench/tab.html?kind=light&i=6
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+7610 tab_created idx=6 browser_id=23 hwnd=0xc400a8 living=3
+hook on_after_created end
+hook on_load_end begin id=23 status=200
+7696 load_end idx=6 kind=Parked status=200 ms=147.2
+hook on_load_end end id=23
+7720 wait_done Activated idx=6
+7724 cycle_end tour=1 samples=[1.331459, 0.834166, 150.685333, 147.21175]
+7726 cycle_start tour=2 onglets=[8, 7, 6, 9]
+7727 activate idx=8 depuis=WARM kind=light cycle=true
+os_job_begin ActivateWarm idx=8 park=0
+os_job_end
+7735 warm_switch idx=8 ms=0.53 cycle=true
+7738 tab_restore_start idx=7 kind=light
+7740 tab_park idx=9 kind=light (plafond WARM=2)
+7742 activate idx=7 depuis=PARKED kind=light cycle=true
+os_job_begin ActivateParked idx=7 park=1
+close_tab_begin idx=9 id=22 job_hwnd=0x1b04b2
+close_tab_close_browser idx=9
+hook on_do_close id=22 child=0x1b04b2
+hook on_before_close begin id=22
+7758 tab_closed idx=9 browser_id=22 expected=true state=PARKED
+hook on_before_close end id=22
+close_tab_close_browser_returned idx=9
+close_tab_end idx=9
+create_browser_begin url=aero://bench/tab.html?kind=light&i=7
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+7797 tab_created idx=7 browser_id=24 hwnd=0x1c04b2 living=3
+hook on_after_created end
+hook on_load_end begin id=24 status=200
+7869 load_end idx=7 kind=Parked status=200 ms=130.7
+hook on_load_end end id=24
+7880 wait_done Activated idx=7
+7882 activate idx=6 depuis=WARM kind=light cycle=true
+os_job_begin ActivateWarm idx=6 park=0
+os_job_end
+7890 warm_switch idx=6 ms=0.94 cycle=true
+7891 tab_restore_start idx=9 kind=light
+7893 tab_park idx=8 kind=light (plafond WARM=2)
+7894 activate idx=9 depuis=PARKED kind=light cycle=true
+os_job_begin ActivateParked idx=9 park=1
+close_tab_begin idx=8 id=19 job_hwnd=0x1104c8
+close_tab_close_browser idx=8
+hook on_do_close id=19 child=0x1104c8
+hook on_before_close begin id=19
+7911 tab_closed idx=8 browser_id=19 expected=true state=PARKED
+hook on_before_close end id=19
+close_tab_close_browser_returned idx=8
+close_tab_end idx=8
+create_browser_begin url=aero://bench/tab.html?kind=light&i=9
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+7939 tab_created idx=9 browser_id=25 hwnd=0x1204c8 living=3
+hook on_after_created end
+hook on_load_end begin id=25 status=200
+8014 load_end idx=9 kind=Parked status=200 ms=123.0
+hook on_load_end end id=25
+8035 wait_done Activated idx=9
+8039 cycle_end tour=2 samples=[0.5335420000000001, 130.727333, 0.9388340000000001, 123.03462499999999]
+8042 wait_debut ms=500
+8553 wait_done Simple
+8557 snapshot after_cycles
+snapshot_begin after_cycles pwsh=false
+snapshot_procs_read after_cycles n=8
+snapshot_pwsh_done after_cycles got=false
+8567 mem after_cycles procs=8 ws_mo=558.9 prive_mo=186.6 pwsh=n/d
+snapshot_end after_cycles
+8571 check after_cycles pass=true
+8573 cold_session_written path=C:\Users\user\AppData\Local\AERO\step0\profile\bench-session-cold.json tabs=10 bytes=1489
+8578 snapshot before_close
+snapshot_begin before_close pwsh=false
+snapshot_procs_read before_close n=8
+snapshot_pwsh_done before_close got=false
+8589 mem before_close procs=8 ws_mo=558.9 prive_mo=186.6 pwsh=n/d
+snapshot_end before_close
+8591 close_all jobs=3
+os_job_begin CloseTabs n=3
+close_tab_begin idx=6 id=23 job_hwnd=0xc400a8
+close_tab_close_browser idx=6
+hook on_do_close id=23 child=0xc400a8
+hook on_before_close begin id=23
+8607 tab_closed idx=6 browser_id=23 expected=true state=PARKED
+hook on_before_close end id=23
+close_tab_close_browser_returned idx=6
+close_tab_end idx=6
+close_tab_begin idx=7 id=24 job_hwnd=0x1c04b2
+close_tab_close_browser idx=7
+hook on_do_close id=24 child=0x1c04b2
+hook on_before_close begin id=24
+8627 tab_closed idx=7 browser_id=24 expected=true state=PARKED
+hook on_before_close end id=24
+close_tab_close_browser_returned idx=7
+close_tab_end idx=7
+close_tab_begin idx=9 id=25 job_hwnd=0x1204c8
+close_tab_close_browser idx=9
+hook on_do_close id=25 child=0x1204c8
+hook on_before_close begin id=25
+8658 tab_closed idx=9 browser_id=25 expected=true state=PARKED
+hook on_before_close end id=25
+close_tab_close_browser_returned idx=9
+close_tab_end idx=9
+os_job_end
+8968 wait_done Closes
+8970 wait_debut ms=700
+9671 wait_done Simple
+9674 snapshot after_close
+snapshot_begin after_close pwsh=true
+snapshot_procs_read after_close n=5
+pwsh_memory spawn
+pwsh_memory child_exit status=Some(0) stdout_len=23 stderr_len=0
+pwsh_memory stdout="5 347742208 118730752"
+snapshot_pwsh_done after_close got=true
+10101 mem after_close procs=5 ws_mo=331.6 prive_mo=113.2 pwsh=5 procs ws=331.6 prive=113.2
+snapshot_end after_close
+10104 check all_closed pass=true
+10107 tab_cold_restore_start idx=0 kind=heavy
+10108 cold_restore_start idx=0 url=aero://bench/tab.html?kind=heavy&i=0
+os_job_begin ActivateParked idx=0 park=0
+create_browser_begin url=aero://bench/tab.html?kind=heavy&i=0
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+10132 tab_created idx=0 browser_id=26 hwnd=0x1404c8 living=1
+hook on_after_created end
+hook on_load_end begin id=26 status=200
+10434 load_end idx=0 kind=Cold status=200 ms=327.8
+hook on_load_end end id=26
+10451 wait_done Activated idx=0
+10456 wait_debut ms=300
+10775 wait_done Simple
+10779 snapshot after_cold_restore
+snapshot_begin after_cold_restore pwsh=false
+snapshot_procs_read after_cold_restore n=6
+snapshot_pwsh_done after_cold_restore got=false
+10791 mem after_cold_restore procs=6 ws_mo=493.3 prive_mo=234.0 pwsh=n/d
+snapshot_end after_cold_restore
+10793 check cold_active pass=true
+10796 close_all jobs=1
+os_job_begin CloseTabs n=1
+close_tab_begin idx=0 id=26 job_hwnd=0x1404c8
+close_tab_close_browser idx=0
+hook on_do_close id=26 child=0x1404c8
+hook on_before_close begin id=26
+10832 tab_closed idx=0 browser_id=26 expected=true state=PARKED
+hook on_before_close end id=26
+close_tab_close_browser_returned idx=0
+close_tab_end idx=0
+os_job_end
+11169 wait_done Closes
+11173 wait_debut ms=600
+11795 wait_done Simple
+11799 snapshot final
+snapshot_begin final pwsh=false
+snapshot_procs_read final n=5
+snapshot_pwsh_done final got=false
+11814 mem final procs=5 ws_mo=318.1 prive_mo=113.2 pwsh=n/d
+snapshot_end final
+11818 check final_closed pass=true
+finish_bench begin
+finish_destroy_window begin
+finish_destroy_window end
+finish_quit_message_loop

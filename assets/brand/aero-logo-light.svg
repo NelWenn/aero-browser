@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="706" height="200" viewBox="0 0 706 200" role="img" aria-label="AERO">
+  <g transform="translate(56 100) scale(.56) translate(-106.7 -252)">
+    <g stroke-width="8" stroke-linejoin="round">
+      <path fill="#8FB4FF" stroke="#8FB4FF" d="M401.3 402C349.8 336.4 299.9 281.8 264.9 224.9C290.6 179.7 293.1 164.7 295.1 152.8C305.4 159.7 315.2 170.6 322.9 183.9C363.8 254.8 378.3 334.2 401.3 402Z"/>
+      <path fill="#2E63E7" stroke="#2E63E7" d="M110.7 402C167 319.4 222.4 251.1 257.1 180C274.4 144.4 270.6 113.2 255.2 105.7C228.8 92.9 198.2 114.6 180.9 150.2C140.4 233.1 130.9 323.8 110.7 402Z"/>
+    </g>
+  </g>
+  <g transform="translate(262 47) scale(1.06)">
+    <g fill="#1A1E24" fill-rule="evenodd">
+      <path transform="translate(0)" d="M0 100L37 0H53L90 100H74.5L65.6 76H24.4L15.5 100ZM29.2 63H60.8L45 20.3Z"/>
+      <path transform="translate(105)" d="M0 0H56V13H14V43.5H51V56.5H14V87H56V100H0Z"/>
+      <path transform="translate(181)" d="M0 0H37A29 29 0 0 1 45.4 56.8L68 100H52L30.8 58H14V100H0ZM14 13V45H36.5A16 16 0 0 0 36.5 13Z"/>
+      <path transform="translate(261)" d="M51 -1A51 51 0 0 1 51 101A51 51 0 0 1 51 -1ZM51 13A37 37 0 0 0 51 87A37 37 0 0 0 51 13Z"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,53 @@
+﻿captures ARM64 debut 2026-12-20 22:47:24
+2026-12-20 22:47:24 ecran_virtuel 3024x1898
+2026-12-20 22:47:24 START shell-custom args=--mode=shell --hold-ms=11000
+2026-12-20 22:47:24 fenetre shell-custom t0=262 ms pid=4128
+2026-12-20 22:47:50 EXIT shell-custom duree=26s shots=59
+2026-12-20 22:47:53 START shell-native args=--mode=shell --native-titlebar --hold-ms=3500
+2026-12-20 22:47:53 fenetre shell-native t0=245 ms pid=9432
+2026-12-20 22:48:10 EXIT shell-native duree=16.8s shots=17
+2026-12-20 22:48:13 START icons-100 args=--mode=icons --auto-exit-ms=8000
+2026-12-20 22:48:13 fenetre icons-100 t0=72 ms pid=1356
+2026-12-20 22:48:16 shot icons-100 at 3178 ms
+2026-12-20 22:48:21 EXIT icons-100 duree=8.2s shots=1
+2026-12-20 22:48:24 START icons-125 args=--mode=icons --dpi-scale=1.25 --auto-exit-ms=8000
+2026-12-20 22:48:24 fenetre icons-125 t0=74 ms pid=9104
+2026-12-20 22:48:27 shot icons-125 at 3087 ms
+2026-12-20 22:48:32 EXIT icons-125 duree=8.2s shots=1
+2026-12-20 22:48:35 START icons-150 args=--mode=icons --dpi-scale=1.5 --auto-exit-ms=8000
+2026-12-20 22:48:35 fenetre icons-150 t0=86 ms pid=4088
+2026-12-20 22:48:38 shot icons-150 at 3122 ms
+2026-12-20 22:48:44 EXIT icons-150 duree=8.2s shots=1
+2026-12-20 22:48:47 START icons-200 args=--mode=icons --dpi-scale=2.0 --auto-exit-ms=8000
+2026-12-20 22:48:47 fenetre icons-200 t0=76 ms pid=7524
+2026-12-20 22:48:50 shot icons-200 at 3104 ms
+2026-12-20 22:48:55 EXIT icons-200 duree=8.2s shots=1
+2026-12-20 22:48:58 START render-win-100 args=--mode=render --backend=win --hold-ms=6000
+2026-12-20 22:48:58 fenetre render-win-100 t0=88 ms pid=9824
+2026-12-20 22:49:01 shot render-win-100 at 3199 ms
+2026-12-20 22:49:11 EXIT render-win-100 duree=13.3s shots=1
+2026-12-20 22:49:14 START render-win-125 args=--mode=render --backend=win --dpi-scale=1.25 --hold-ms=6000
+2026-12-20 22:49:14 fenetre render-win-125 t0=75 ms pid=4908
+2026-12-20 22:49:17 shot render-win-125 at 3167 ms
+2026-12-20 22:49:27 EXIT render-win-125 duree=13.4s shots=1
+2026-12-20 22:49:31 START render-win-150 args=--mode=render --backend=win --dpi-scale=1.5 --hold-ms=6000
+2026-12-20 22:49:31 fenetre render-win-150 t0=75 ms pid=9372
+2026-12-20 22:49:34 shot render-win-150 at 3101 ms
+2026-12-20 22:49:44 EXIT render-win-150 duree=13.3s shots=1
+2026-12-20 22:49:47 START render-win-200 args=--mode=render --backend=win --dpi-scale=2.0 --hold-ms=6000
+2026-12-20 22:49:47 fenetre render-win-200 t0=88 ms pid=4836
+2026-12-20 22:49:50 shot render-win-200 at 3088 ms
+2026-12-20 22:50:00 EXIT render-win-200 duree=13.4s shots=1
+2026-12-20 22:50:03 START render-sys-125 args=--mode=render --backend=sys --dpi-scale=1.25 --hold-ms=6000
+2026-12-20 22:50:03 fenetre render-sys-125 t0=89 ms pid=2056
+2026-12-20 22:50:06 shot render-sys-125 at 3171 ms
+2026-12-20 22:50:17 EXIT render-sys-125 duree=13.6s shots=1
+2026-12-20 22:50:20 START render-sys-150 args=--mode=render --backend=sys --dpi-scale=1.5 --hold-ms=6000
+2026-12-20 22:50:20 fenetre render-sys-150 t0=90 ms pid=4136
+2026-12-20 22:50:23 shot render-sys-150 at 3112 ms
+2026-12-20 22:50:33 EXIT render-sys-150 duree=13.5s shots=1
+2026-12-20 22:50:36 START render-sys-200 args=--mode=render --backend=sys --dpi-scale=2.0 --hold-ms=6000
+2026-12-20 22:50:37 fenetre render-sys-200 t0=89 ms pid=9640
+2026-12-20 22:50:40 shot render-sys-200 at 3117 ms
+2026-12-20 22:50:50 EXIT render-sys-200 duree=13.4s shots=1
+2026-12-20 22:50:52 captures ARM64 fin 2026-12-20 22:50:52

@@ -1,0 +1,193 @@
+bench_ctx_new onglets=3 k_warm=2 cycles=1 all_live=false arch=x86_64 trace=C:\Aero\docs\step0\measurements\bench-3-x64-emule.json.trace.log
+2465 fenetre_hote_creee hwnd=0x1804d4 onglets=3 k_warm=2 cycles=1 all_live=false
+2558 snapshot baseline
+snapshot_begin baseline pwsh=true
+snapshot_procs_read baseline n=4
+pwsh_memory spawn
+pwsh_memory child_exit status=Some(0) stdout_len=23 stderr_len=0
+pwsh_memory stdout="4 304898048 218718208"
+snapshot_pwsh_done baseline got=true
+6142 mem baseline procs=4 ws_mo=290.3 prive_mo=208.2 pwsh=4 procs ws=290.8 prive=208.6
+snapshot_end baseline
+6149 tab_create_start idx=0 kind=light
+os_job_begin OpenTab idx=0 park=0
+create_browser_begin url=aero://bench/tab.html?kind=light&i=0
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+6889 tab_created idx=0 browser_id=1 hwnd=0x3a04c8 living=1
+hook on_after_created end
+hook on_load_end begin id=1 status=200
+9313 load_end idx=0 kind=Initial status=200 ms=3163.6
+hook on_load_end end id=1
+9334 wait_done Created idx=0
+9337 tab_create_start idx=1 kind=light
+os_job_begin OpenTab idx=1 park=0
+create_browser_begin url=aero://bench/tab.html?kind=light&i=1
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+9375 tab_created idx=1 browser_id=2 hwnd=0x70032c living=2
+hook on_after_created end
+hook on_load_end begin id=2 status=200
+10464 load_end idx=1 kind=Initial status=200 ms=1126.5
+hook on_load_end end id=2
+10469 wait_done Created idx=1
+10470 tab_create_start idx=2 kind=light
+os_job_begin OpenTab idx=2 park=0
+create_browser_begin url=aero://bench/tab.html?kind=light&i=2
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+10499 tab_created idx=2 browser_id=3 hwnd=0x904b6 living=3
+hook on_after_created end
+hook on_load_end begin id=3 status=200
+11721 load_end idx=2 kind=Initial status=200 ms=1251.0
+hook on_load_end end id=3
+11740 wait_done Created idx=2
+11742 wait_debut ms=1200
+12946 wait_done Simple
+12949 snapshot after_open
+snapshot_begin after_open pwsh=true
+snapshot_procs_read after_open n=8
+pwsh_memory spawn
+pwsh_memory child_exit status=Some(0) stdout_len=23 stderr_len=0
+pwsh_memory stdout="8 909578240 650465280"
+snapshot_pwsh_done after_open got=true
+14510 mem after_open procs=8 ws_mo=867.4 prive_mo=620.3 pwsh=8 procs ws=867.4 prive=620.3
+snapshot_end after_open
+14513 check after_open pass=true
+14515 activate idx=0 depuis=WARM kind=light cycle=false
+os_job_begin ActivateWarm idx=0 park=0
+os_job_end
+14523 warm_switch idx=0 ms=1.32 cycle=false
+14525 activate idx=1 depuis=WARM kind=light cycle=false
+os_job_begin ActivateWarm idx=1 park=0
+os_job_end
+14530 warm_switch idx=1 ms=0.78 cycle=false
+14532 activate idx=2 depuis=WARM kind=light cycle=false
+os_job_begin ActivateWarm idx=2 park=0
+os_job_end
+14537 warm_switch idx=2 ms=0.60 cycle=false
+14539 wait_debut ms=600
+15153 wait_done Simple
+15155 snapshot after_sweep
+snapshot_begin after_sweep pwsh=false
+snapshot_procs_read after_sweep n=8
+snapshot_pwsh_done after_sweep got=false
+15164 mem after_sweep procs=8 ws_mo=867.7 prive_mo=620.5 pwsh=n/d
+snapshot_end after_sweep
+15167 check after_sweep pass=true
+15170 cycle_start tour=0 onglets=[2, 1, 0]
+15172 activate idx=1 depuis=WARM kind=light cycle=true
+os_job_begin ActivateWarm idx=1 park=0
+os_job_end
+15177 warm_switch idx=1 ms=0.93 cycle=true
+15178 activate idx=0 depuis=WARM kind=light cycle=true
+os_job_begin ActivateWarm idx=0 park=0
+os_job_end
+15183 warm_switch idx=0 ms=0.58 cycle=true
+15185 cycle_end tour=0 samples=[0.929083, 0.582458]
+15187 wait_debut ms=500
+15705 wait_done Simple
+15708 snapshot after_cycles
+snapshot_begin after_cycles pwsh=false
+snapshot_procs_read after_cycles n=8
+snapshot_pwsh_done after_cycles got=false
+15719 mem after_cycles procs=8 ws_mo=867.7 prive_mo=620.5 pwsh=n/d
+snapshot_end after_cycles
+15722 check after_cycles pass=true
+15726 cold_session_written path=C:\Users\user\AppData\Local\AERO\step0\profile\bench-session-cold.json tabs=3 bytes=495
+15729 snapshot before_close
+snapshot_begin before_close pwsh=false
+snapshot_procs_read before_close n=8
+snapshot_pwsh_done before_close got=false
+15743 mem before_close procs=8 ws_mo=867.8 prive_mo=620.5 pwsh=n/d
+snapshot_end before_close
+15747 close_all jobs=3
+os_job_begin CloseTabs n=3
+close_tab_begin idx=0 id=1 job_hwnd=0x3a04c8
+close_tab_close_browser idx=0
+hook on_do_close id=1 child=0x3a04c8
+hook on_before_close begin id=1
+15871 tab_closed idx=0 browser_id=1 expected=true state=PARKED
+hook on_before_close end id=1
+close_tab_close_browser_returned idx=0
+close_tab_end idx=0
+close_tab_begin idx=1 id=2 job_hwnd=0x70032c
+close_tab_close_browser idx=1
+hook on_do_close id=2 child=0x70032c
+hook on_before_close begin id=2
+15938 tab_closed idx=1 browser_id=2 expected=true state=PARKED
+hook on_before_close end id=2
+close_tab_close_browser_returned idx=1
+close_tab_end idx=1
+close_tab_begin idx=2 id=3 job_hwnd=0x904b6
+close_tab_close_browser idx=2
+hook on_do_close id=3 child=0x904b6
+hook on_before_close begin id=3
+15986 tab_closed idx=2 browser_id=3 expected=true state=PARKED
+hook on_before_close end id=3
+close_tab_close_browser_returned idx=2
+close_tab_end idx=2
+os_job_end
+16115 wait_done Closes
+16118 wait_debut ms=700
+16830 wait_done Simple
+16832 snapshot after_close
+snapshot_begin after_close pwsh=true
+snapshot_procs_read after_close n=5
+pwsh_memory spawn
+pwsh_memory child_exit status=Some(0) stdout_len=23 stderr_len=0
+pwsh_memory stdout="5 556191744 394571776"
+snapshot_pwsh_done after_close got=true
+18211 mem after_close procs=5 ws_mo=530.4 prive_mo=376.3 pwsh=5 procs ws=530.4 prive=376.3
+snapshot_end after_close
+18214 check all_closed pass=true
+18217 tab_cold_restore_start idx=0 kind=light
+18219 cold_restore_start idx=0 url=aero://bench/tab.html?kind=light&i=0
+os_job_begin ActivateParked idx=0 park=0
+create_browser_begin url=aero://bench/tab.html?kind=light&i=0
+create_browser_returned created=1
+os_job_end
+hook on_after_created begin
+18247 tab_created idx=0 browser_id=4 hwnd=0xb04b6 living=1
+hook on_after_created end
+hook on_load_end begin id=4 status=200
+19350 load_end idx=0 kind=Cold status=200 ms=1132.7
+hook on_load_end end id=4
+19363 wait_done Activated idx=0
+19365 wait_debut ms=300
+19694 wait_done Simple
+19699 snapshot after_cold_restore
+snapshot_begin after_cold_restore pwsh=false
+snapshot_procs_read after_cold_restore n=6
+snapshot_pwsh_done after_cold_restore got=false
+19719 mem after_cold_restore procs=6 ws_mo=634.3 prive_mo=458.8 pwsh=n/d
+snapshot_end after_cold_restore
+19723 check cold_active pass=true
+19724 close_all jobs=1
+os_job_begin CloseTabs n=1
+close_tab_begin idx=0 id=4 job_hwnd=0xb04b6
+close_tab_close_browser idx=0
+hook on_do_close id=4 child=0xb04b6
+hook on_before_close begin id=4
+19753 tab_closed idx=0 browser_id=4 expected=true state=PARKED
+hook on_before_close end id=4
+close_tab_close_browser_returned idx=0
+close_tab_end idx=0
+os_job_end
+20095 wait_done Closes
+20098 wait_debut ms=600
+20711 wait_done Simple
+20717 snapshot final
+snapshot_begin final pwsh=false
+snapshot_procs_read final n=5
+snapshot_pwsh_done final got=false
+20737 mem final procs=5 ws_mo=517.1 prive_mo=377.5 pwsh=n/d
+snapshot_end final
+20744 check final_closed pass=true
+finish_bench begin
+finish_destroy_window begin
+finish_destroy_window end
+finish_quit_message_loop

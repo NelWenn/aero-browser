@@ -1,0 +1,186 @@
+# Décisions techniques — AERO
+
+## ADR-001 : `cef-rs` verrouillé en `=158.1.1+158.0.7`
+- **Choix** : dépendance exacte `cef = "=158.1.1+158.0.7"` (CEF `158.0.7` / Chromium `158.0.8127.108`).
+- **Raison** : les binaires officiels précompilés existent à l'identique pour `windowsarm64` (`cef_windows_aarch64`) et `windows64` (`cef_windows_x86_64`), ainsi que les bindings Rust pour les deux cibles.
+- **Écarté** : compiler Chromium depuis ses sources (coût excessif et inutile).
+
+## ADR-002 : Fenêtre native Win32 directe (`windows-sys 0.61`)
+> Les contrôles `BUTTON` et la barre d'adresse provisoire sont remplacés par la coque dessinée (ADR-009). Le reste demeure.
+
+- **Choix** : fenêtre `HWND` native avec contrôles Win32 standards (`EDIT` + `BUTTON`) et navigateur enfant en `RuntimeStyle::ALLOY`.
+- **Raison** : zéro dépendance graphique tierce (`windows-sys 0.61` est déjà embarqué par `cef`), contrôle direct de `WM_SIZE`, `WM_DPICHANGED`, `WM_CLOSE`, du focus et du clavier. Idéal pour la phase de fondations sans figer la future UI.
+- **Écarté** : `egui` / `winit` à ce stade (complexité et surcoût prématurés).
+
+## ADR-003 : Sandbox Windows activé par défaut (`bootstrap.exe` + `AERO.dll`)
+- **Choix** : feature `default = ["sandbox"]`, cible `[lib] crate-type = ["cdylib"]` exportant `RunWinMain`, packagée avec `bootstrap.exe` de CEF renommé `AERO.exe` et `aero.dll` renommée `AERO.dll`.
+- **Raison** : respecte le modèle officiel de sécurité Chromium / `cef-rs 158` sans désactiver le sandbox.
+- **Conséquence** : nécessite l'exécution depuis un disque NTFS local (`%LOCALAPPDATA%\AERO\`) plutôt que depuis un dossier réseau.
+
+## ADR-004 : `Arc<Mutex<AeroHandler>>` + `WindowHandle(isize)`
+> Remplacée par l'ADR-010.
+
+- **Choix** : `AeroHandler` ne détient jamais `Rc<NativeWindow>`, uniquement une poignée opaque `HWND` résolue sur le thread UI via `IsWindow` + `GWLP_USERDATA`.
+- **Raison** : évite tout cycle de référence et tout `Drop` de `Rc` depuis un thread CEF secondaire. La durée de vie de `NativeWindow` est strictement bornée entre `create()` et `WM_NCDESTROY`.
+
+## ADR-005 : Caches et builds sur disque local
+- **Choix** : `CARGO_TARGET_DIR = %LOCALAPPDATA%\AERO-Build\target`, `CEF_PATH = %LOCALAPPDATA%\AERO-Build\cef`.
+- **Raison** : performances de compilation nettement supérieures sur disque local NTFS, sans polluer le dossier des sources ni mélanger les binaires ARM64 et x64.
+
+## ADR-006 : Édition Rust 2024 et profil `release` équilibré
+- **Choix** : `edition = "2024"`, `lto = "thin"`, `codegen-units = 1`, `panic = "abort"`, `strip = false` (conserver les symboles de diagnostic en phase 1).
+
+## ADR-007 : Journalisation applicative logfmt sans dépendance externe
+- **Choix** : module `src/logging.rs` en bibliothèque standard uniquement ; fichier `%LOCALAPPDATA%\AERO\logs\aero.log` (logfmt, niveau `INFO` par défaut, `AERO_LOG=debug|info|warn|error`), rotation best-effort à 5 Mio avec un seul `aero.log.old`. Le journal CEF `aero-cef.log` reste inchangé (`WARNING`, `INFO` en mode `DEBUG`).
+- **Assainissement des URL** : pour `http` et `https`, seuls le schéma, l'hôte et le port éventuel sont conservés (`schéma://hôte[:port]`). Aucun chemin n'est conservé, même partiellement ; les identifiants, `;jsessionid=…`, la requête et le fragment sont supprimés. L'autorité est validée (hôte ASCII, IPv6 entre crochets, port numérique de 1 à 65535) et une autorité malformée devient `<masque>`. `file:` garde le nom de fichier seul et `data:` ne garde aucun contenu.
+- **Raison** : aucune dépendance Cargo supplémentaire, format lisible et filtrable, coût mémoire et disque borné. Les erreurs de rotation sont ignorées et le fichier courant reste utilisé en ajout ; seules une erreur d'ouverture ou d'écriture désactive le journal fichier, sans impact sur le démarrage ou la fermeture. Chaque session se termine par un événement `session_stop` (`code`, `duration_ms` ; `reason` en plus pour la seconde instance `already_running`, `cef_init_failed` et `main_process_unexpected_exit`). Seul le processus navigateur écrit dans `aero.log`.
+- **Écarté** : ajouter les crates `log` + implémentation tierce (dépendances et configuration supplémentaires pour un besoin couvert par un module court) ; journal unique mélangeant Rust et CEF (rotation et niveaux distincts).
+
+## ADR-008 : Instance unique CEF via le processus singleton
+- **Constat** : depuis CEF 120, `CefInitialize()` utilise un verrou de processus unique par `CefSettings.root_cache_path`. Sans traitement, le lancement d'une seconde instance provoque l'ouverture d'une fenêtre Chrome par défaut et bloque la fermeture de la première instance.
+- **Choix** : implémenter `CefBrowserProcessHandler::OnAlreadyRunningAppRelaunch` en retournant `true` (1) et journaliser `instance_relaunch_received` sans la ligne de commande. Dans la seconde instance, détecter `CefInitialize() == false` avec `CefGetExitCode() == CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED` (24), journaliser `instance_already_running` puis `session_stop code=0 reason=already_running`, et quitter sans `CefShutdown()` ni autre appel CEF.
+- **Raison** : conforme à la documentation officielle CEF 158, aucune fenêtre Chromium parasite, sortie propre de la seconde instance et distinction explicite avec un vrai échec d'initialisation (`cef_init_failed` + `session_stop code=1 reason=cef_init_failed`).
+- **Écarté** : laisser le comportement par défaut (fenêtre Chrome) ; appeler `CefShutdown()` après un `CefInitialize()` en échec (interdit par CEF).
+
+## ADR-009 : Coque dessinée en Direct2D / DirectWrite, rendu logiciel dans un contexte GDI
+> La fenêtre principale est désormais dessinée par la carte graphique (ADR-020). Le rendu logiciel reste celui des surfaces flottantes.
+
+- **Choix** : une cible `ID2D1DCRenderTarget` logicielle, partagée par la fenêtre principale et les surfaces flottantes (`src/ui/render.rs`). Seules les zones invalidées **et visibles** sont recalculées : la région système du contexte exclut les fenêtres enfants (page CEF, champ d'adresse), ce que `GetUpdateRgn` ne fait pas. Le fond de la page est un aplat rempli par GDI. Une minuterie ne tourne que pendant une animation. Crate `windows 0.61` pour les seules interfaces COM (Direct2D, DirectWrite, et UI Automation depuis l'ADR-017), retenue par les mesures de l'étape 0 ; `windows-sys` reste utilisé pour tout le reste de Win32.
+- **Raison** : la coque est petite et presque toujours immobile, et la mesure dans l'application départage les trois cibles essayées. Animation de la sidebar, fenêtre de 2720 × 1720 px, Windows ARM64, ordinateur chargé :
+
+| Cible | Une image (médiane / p90) | Intervalle entre images (p90) | Mémoire privée |
+| --- | --- | --- | --- |
+| Contexte GDI, retenu | 14 / 21–23 ms | 23–25 ms | référence |
+| Bitmap persistante + `BitBlt` | 11–13 / 18–21 ms | 26–33 ms | +21 Mo |
+| `ID2D1HwndRenderTarget` (GPU) | 4–6 / 47–50 ms | 54–59 ms | +20 à 27 Mo |
+
+- **Piège évité** : isolée, la cible GPU semblait 12 à 20 fois plus rapide. Dans AERO, son `EndDraw` attend Chromium pendant qu'il redimensionne la page (jusqu'à 354 ms), d'où une animation saccadée. Une cible ne se choisit donc pas sur un banc isolé.
+- **À refaire** : la comparaison sur un PC x64 avec une carte graphique dédiée : la machine d'essai n'en a pas.
+- **Écarté** : DirectComposition (seconde chaîne d'affichage pour une interface statique) ; GDI seul (courbes, dégradés et Segoe UI Variable insuffisants) ; tout cadre d'interface tiers.
+
+## ADR-010 : Modèle pur, événements en file, un seul thread (remplace l'ADR-004)
+- **Constat** : `Arc<Mutex<AeroHandler>>` était verrouillé pendant des appels CEF et Win32, qui peuvent rappeler le même gestionnaire : risque d'interblocage dès le deuxième onglet.
+- **Choix** : `app::state::State::update(événement) -> effets`, sans Win32 ni CEF. Les rappels CEF et les messages Win32 déposent un événement ; `app::controller` les traite un par un et exécute les effets. Tout vit sur le thread UI de CEF, sans verrou. Aucun emprunt de `RefCell` ne dure pendant un appel CEF ou Win32.
+- **Raison** : le cycle de vie des onglets, les raccourcis, les suggestions et les pages internes se testent sans Windows. `cef`, `windows-sys` et `windows` sont déclarés pour la seule cible Windows : `cargo test` s'exécute donc aussi sur le Mac.
+- **Écarté** : un gestionnaire par onglet avec état partagé et verrous ; une bibliothèque d'état.
+
+## ADR-011 : Un `Browser` CEF par onglet vivant, trois au plus
+> Le plafond dépend maintenant de la mémoire de la machine, et une page « Nouvel onglet » est gardée d'avance (ADR-020). Le reste demeure.
+
+- **Choix** : un onglet ACTIVE et deux WARM ; au-delà, le moins récemment utilisé est PARKED (`Browser` détruit, fiche conservée). Réglage : variable `AERO_WARM_TABS`. L'onglet actif n'est jamais parqué ; un onglet qui se charge ne l'est qu'après les autres, et la page qu'on vient de quitter en dernier. Chaque `Browser` porte une clé ; une notification dont la clé n'a plus d'onglet est ignorée.
+- **Raison** : les mesures de l'étape 0 donnent environ 49 Mo privés par onglet vivant et un total stable quel que soit le nombre d'onglets avec ce plafond.
+- **Conséquence** : un onglet parqué perd formulaire, défilement et historique de navigation ; il se recharge à son retour. CEF n'indique pas qu'un onglet joue du son : cette protection reste à faire.
+- **Clavier** : les fenêtres CEF sont créées avec `WS_EX_NOACTIVATE`. Sans ce style, CEF donne le focus à chaque navigateur créé, même masqué, et les raccourcis se perdent.
+- **Veille** : masquer la surface CEF ne suffit pas. La page se croit toujours visible (`document.visibilityState`) et garde ses animations ; `was_hidden` ne vaut que pour le rendu hors écran, et Chromium ne voit pas non plus la réduction de la fenêtre. AERO masque donc aussi la fenêtre que Chromium pose dans cette surface, par `SetWindowPos` : `ShowWindow` ne prévient pas une fenêtre dont le parent est déjà masqué. Vérifié avec une page qui affiche son état.
+- **Piège évité** : fermer un navigateur pendant `on_after_created` fait planter `libcef.dll`. Un navigateur dont plus personne ne veut est refermé au tour de boucle suivant.
+- **Question « Quitter ce site ? »** : une page qui retient des modifications (`beforeunload`) pose sa question par AERO, dans une surface flottante de la famille des menus. CEF le prévoit : `on_before_unload_dialog` garde le rappel et y répond plus tard. La fenêtre de la page est désactivée jusqu'à la réponse. Le titre nomme le site ; `Entrée` quitte, `Échap` et `Alt+F4` restent sur la page, comme dans Chrome. La question peut surgir en pleine frappe ou sous un double clic : `Entrée`, `Espace` et les clics n'y répondent qu'après une demi-seconde, que chaque lettre tapée prolonge. Une seule question est à l'écran, les autres attendent leur tour. Si Chromium retire lui-même la question, la page reste ouverte : personne n'a accepté de la quitter.
+- **Raison** : détruire une page alors que la fenêtre de question de Chromium existe encore fait tomber tout AERO (code `0xFFFF7003`, violation d'accès dans `libcef.dll`, rien dans les journaux). Or Chromium la détruit jusqu'à une seconde après la réponse, ne dit pas laquelle a été donnée, et ferme une page trop lente sous sa propre question. Une première version surveillait cette fenêtre par minuterie : six cas restaient faux, tous dus à cette surveillance. Aucune maquette ne montre cette question ; elle reprend les composants, les couleurs et l'ombre `shadow.dialog` de `UI_DESIGN.md`.
+- **Limite** : Chromium n'attend la réponse de la page à `beforeunload` qu'environ une demi-seconde. Une page plus lente, ou un PC saturé, la fait fermer sans tenir compte de la question, comme dans Chrome.
+- **Pages du même moteur** : la question d'une page bloque celles qui partagent son moteur (même site, ouvertes l'une par l'autre). AERO interroge donc une par une ses fenêtres indépendantes, puis ses onglets. Restent « Fermer les autres onglets » et « Fermer les onglets à droite », qui interrogent toutes les pages à la fois comme dans Chrome, et un onglet fermé pendant la question d'une fenêtre indépendante du même site : la page bloquée se ferme alors sans poser la sienne.
+- **Écarté** : garder tous les onglets vivants ; geler un onglet (absent de l'API CEF 158).
+
+## ADR-012 : Surfaces flottantes en fenêtres superposées
+- **Choix** : menus, suggestions, questions, infobulles et notifications sont des fenêtres possédées `WS_EX_LAYERED` dont l'image, ombre comprise, est préparée une fois. À l'ouverture comme à la fermeture, l'animation ne fait varier que l'opacité et la position (4 DIP).
+- **Raison** : une fenêtre enfant ne peut pas recouvrir la page CEF ; une fenêtre superposée le peut, et Windows compose l'ombre au-dessus de la page sans rien redessiner.
+- **Écarté** : la région GDI du prototype (coins crénelés, pas d'ombre).
+
+## ADR-013 : Pages internes `aero://` sans JavaScript
+- **Choix** : sept pages (`newtab`, `favorites`, `history`, `downloads`, `settings`, `about`, `error`) générées par Rust, sans script ni ressource externe, avec une CSP à nonce. Hôtes en liste blanche, chemin interdit. Une page web ne peut ni ouvrir ni charger `aero://`. Les commandes d'une page interne sont de simples liens et formulaires interprétés par la coque.
+- **Raison** : à cette étape rien n'exige un pont JavaScript ; ne pas l'ouvrir supprime sa surface d'attaque. Le pont à jeton validé à l'étape 0 reste prévu à l'étape 4.
+- **Écarté** : `data:` codées en dur (thème figé, origine opaque) ; pont global exposé à toutes les pages.
+
+## ADR-014 : Icônes Lucide converties à la compilation
+- **Choix** : `build.rs` transforme les SVG officiels Lucide 1.94.0 de `assets/icons/lucide/` en tracés Rust. Une icône absente ou une instruction SVG inconnue arrête la compilation.
+- **Noms** : les fichiers gardent les noms de `UI_DESIGN.md`. Lucide 1.94.0 en a renommé neuf, livrés encore sous leur ancien nom ; seul l'attribut `class` du SVG porte le nouveau : `circle-alert` → `circle-exclamation-point`, `circle-help` → `circle-question-mark`, `file-audio` → `file-headphone`, `file-video` → `file-play`, `history` → `rotate-ccw-clock`, `shield-alert` → `shield-exclamation-point`, `text-select` → `square-dashed-text`, `trash-2` → `trash`, `triangle-alert` → `triangle-exclamation-point`.
+- **Écarté** : un analyseur SVG embarqué ; une police d'icônes.
+
+## ADR-015 : Première image d'une page neuve ou réveillée
+- **Constat** : mesurée au pixel en thème sombre, une surface CEF neuve reste blanche 45 à 60 ms, puis grise (`#1F1F1F`), avant la première image de la page ; une page sortie de veille reste blanche 10 à 25 ms. `BrowserSettings.background_color` supprimerait le blanc mais assombrirait aussi le fond des sites qui n'en déclarent pas, dont le texte noir deviendrait illisible.
+- **Choix** : la surface peint d'abord sous le bord de la fenêtre, puis se met en place. Page neuve en thème sombre : 96 ms après la fin du chargement, ou au plus tard 250 ms après l'arrivée du document ; en thème clair, aussitôt. Page réveillée : 64 ms, dans les deux thèmes. La page quittée ou fermée reste à l'écran pendant ce temps, sauf si la suivante doit encore se charger : le fond de la coque la remplace alors, repeint sans attendre `WM_PAINT`.
+- **Mesuré** (thème sombre, version Release) : aucun éclair sur 9 ouvertures et fermetures d'affilée ; une image grise de 8 ms au rechargement d'un onglet parqué.
+- **Limite** : CEF n'annonce pas la première image ; un délai la remplace. Sur une machine très chargée, une image grise peut réapparaître.
+
+## ADR-016 : Écarts assumés avec le dossier de conception
+- **Icône de la barre d'adresse** : l'icône de sécurité reste visible jusqu'à la première frappe, puis laisse place à la loupe. La maquette 06 montre un cadenas pendant la saisie, mais UI_DESIGN le réserve à la barre au repos : un cadenas à côté d'un texte non envoyé serait trompeur.
+- **Actualiser** : `rotate-cw` (UI_DESIGN), et non `refresh-cw` (prototype).
+- **Plein écran demandé par une page** : `Échap` en sort et un message l'annonce. CEF laisse ce rôle à l'application en mode Alloy.
+- **Animation de la sidebar** : la page ne change de taille qu'une fois par bascule, au lieu de suivre chaque image : Chromium ne tient pas ce rythme (ADR-009).
+- **Ligne de chargement** : elle défile, comme le décrit la fiche de la barre d'adresse. Deux autres passages d'`UI_DESIGN.md` écartent toute animation pendant un chargement ; ils sont lus comme visant le contenu de la page, puisque la même conception anime l'icône de l'onglet. Sans animations Windows, la ligne est pleine et immobile.
+- **Pages d'erreur** : un même titre, « Cette page est inaccessible », pour toute panne de réseau ; la cause est dans la phrase et dans le titre de l'onglet.
+- **Bouton Fermer survolé, thème sombre** : croix foncée et non blanche, pour garder le contraste de 3:1 exigé par le dossier.
+- **« Gérer les espaces… »** : visible dans le menu des espaces mais désactivé, la gestion des espaces relevant de l'étape 2.
+- **Second lancement** : l'ADR-008 est complétée. La fenêtre existante revient au premier plan et ouvre l'adresse reçue dans un nouvel onglet.
+
+## ADR-017 : Base UI Automation écrite directement
+- **Constat** : la coque est dessinée ; sans fournisseur UI Automation, un lecteur d'écran n'y voit qu'une fenêtre vide. UI_DESIGN demande cette base dès l'étape 1 (critères d'accessibilité), mais son plan la place à l'étape 5 : les critères l'emportent.
+- **Choix** : `src/window/accessibility.rs` décrit à la demande les zones déjà calculées pour le dessin et le clic : nom, rôle, état, rectangle, action par défaut, sélection et focus. Menus et suggestions exposent leurs lignes. Rien n'est calculé tant qu'aucun client n'interroge la fenêtre. Seule dépendance déclarée en plus : `windows-core`, déjà compilée avec `windows`, exigée par sa macro `#[implement]`.
+- **Nouvel onglet** : tant qu'aucune adresse n'est demandée, la fenêtre garde le clavier et la première lettre tapée ouvre la barre d'adresse, même si la page n'est pas prête. Le champ de la page n'a donc pas d'`autofocus`, conformément à la maquette 05 ; un clic l'active. La règle suit l'onglet : elle reprend si « Précédent » le rend vierge, et la barre d'adresse sort AERO du plein écran `F11`, où elle est masquée.
+- **Clavier** : une zone qui disparaît (onglet fermé, sidebar repliée) passe le clavier à sa voisine. Un bouton qui change de rôle en gardant le clavier (groupe, favori, thème) fait lire son nouvel état. Une suggestion est lue avec son domaine : son titre est choisi par la page.
+- **Piège évité** : `IAccPropServices` accepte de nommer le champ d'adresse natif, mais aucun lecteur ne voit ce nom. Il passe donc par `IRawElementProviderHwndOverride`.
+- **Limites** : liste plate, sans position dans la liste d'onglets, sans événement d'ajout ou de retrait, sans thème à contraste élevé. Vérifiée avec un client UI Automation, annonces et contenu des pages compris, mais pas encore à l'oreille avec le Narrateur.
+- **Écarté** : `accesskit` (une bibliothèque et son adaptateur pour une cinquantaine d'éléments).
+
+## ADR-018 : Ce que la barre d'adresse a le droit d'afficher
+- **Choix** : une adresse demandée par l'utilisateur s'affiche aussitôt. Une adresse ouverte par une page (nouvel onglet, `window.open`) ne s'affiche que lorsque le site a répondu. Les identifiants d'une URL (`https://banque.fr@pirate.fr`) ne sont jamais affichés, et une adresse trop longue garde visible la fin du nom de domaine. `blob:` affiche le site qui l'a créée ; pour les autres adresses sans site (`about:`, `file:`), la partie que la page peut écrire est toujours coupée par la fin. Le cadenas fermé attend la réponse du site.
+- **Fenêtres indépendantes** : leur titre est la seule trace du site. Il commence par les 24 derniers caractères du domaine, et leur largeur minimale (360 DIP) laisse la place de les lire.
+- **Schéma déduit** : comme Chrome, `http` pour une adresse IPv4, `localhost`, `.local`, `.test` ou un port explicite autre que 443 ; `https` pour les autres sites. HTTP affiche un cadenas ouvert orange, un certificat refusé un bouclier.
+- **Ligne de commande** : AERO n'accepte que `--url=` et `--demo`. Tout commutateur Chromium est ignoré : un raccourci modifié avec `--no-sandbox` ou `--disable-web-security` affaiblirait le navigateur sans que rien ne le montre.
+- **Limite** : un lien ouvert par `Ctrl`+clic ou clic du milieu l'est comme une adresse tapée. Le site ne reçoit pas l'origine du clic (`Sec-Fetch-Site: none`) et ses cookies `SameSite=Strict` sont envoyés. À revoir avec un gestionnaire de création d'onglet CEF.
+
+## ADR-019 : La fenêtre reprend la mise en page d'Arc sur macOS
+- **Demande** : retour du propriétaire du 24 décembre 2026 (« exactement le même visuel que Arc sur macOS »). Elle remplace la consigne initiale de ne pas s'inspirer d'Arc, ainsi que les cotes et couleurs de `UI_DESIGN.md` et des maquettes pour la fenêtre principale. Aucun logo ni élément de marque d'Arc n'est repris.
+- **Une seule surface** : la fenêtre est un fond continu, teinté par la couleur de l'espace, où la page flotte (marge de 8 DIP, coins de 12 DIP, halo). La barre du haut disparaît : navigation et adresse sont dans la sidebar. Quand celle-ci est réduite ou masquée, une bande de 44 DIP les accueille au-dessus de la page.
+- **Transparence** : fond acrylique de Windows 11 (`DWMWA_SYSTEMBACKDROP_TYPE`). La coque est peinte dans une image 32 bits qui garde son opacité, puis copiée dans la fenêtre. Si Windows ne connaît pas l'attribut, le fond est opaque ; si l'utilisateur a coupé les effets de transparence, Windows le remplace lui-même par une couleur unie.
+- **Boutons de fenêtre** : ceux de Windows 11 (demande du propriétaire du 24 décembre 2026, qui remplace les trois pastilles de macOS). Réduire, agrandir et fermer occupent le coin haut-droit, 46 DIP de large chacun, dans une bande de 32 DIP au-dessus de la page, ou 44 DIP quand elle porte la navigation. Symboles « Segoe Fluent Icons » de Windows (« Segoe MDL2 Assets » sous Windows 10), seule exception aux icônes Lucide. Ils répondent toujours `HTCLOSE`, `HTMINBUTTON` et `HTMAXBUTTON` : Snap Layouts fonctionne. Sans `WS_SYSMENU`, sinon Windows dessine les siens sous le fond translucide ; le style n'est remis que le temps d'ouvrir le menu système (`Alt+Espace`, clic droit).
+- **Coins de la page** : une région Windows arrondit la fenêtre de CEF, sans lissage. La carte dessinée dessous, elle, est lissée et porte la couleur de fond des pages : le crénelage ne se voit pas sur une page de cette couleur.
+- **Barre de commande** : la saisie d'adresse s'ouvre au-dessus de la page. Le champ reste le contrôle `EDIT` de Windows ; la surface des suggestions l'entoure et laisse un trou à sa place. Un contrôle Windows écrivant une opacité nulle, le centre de la page est déclaré opaque pendant la saisie. Le bouton « Effacer » disparaît : le texte est déjà sélectionné à l'ouverture.
+- **Mouvements** : courbe de ressort sans rebond pour la sidebar (380 ms) et pour les lignes de la liste, qui glissent vers leur nouvelle place (300 ms) ; la teinte suit l'espace en fondu. Tout s'arrête si Windows désactive les animations.
+- **Barres de défilement des pages** : deux réglages de Chromium 158, `OverlayScrollbar` activé (barre fine posée sur la page) et `RootScrollbarFollowsBrowserTheme` désactivé (couleur de la page et non de Windows). Ce sont des noms internes, à revérifier à chaque mise à jour de CEF : un nom inconnu est ignoré sans erreur.
+
+## ADR-020 : Fluidité de la coque et ouverture immédiate des onglets
+- **Demande** : le propriétaire trouve AERO lent et saccadé partout (24 décembre 2026).
+- **Mesures** : version précédente et nouvelle l'une après l'autre, même parcours, fenêtre de 2400 × 1560 px, thème sombre, Windows ARM64 à 120 Hz. `AERO_LOG=debug` écrit la durée de chaque étape (`event=span`) et le délai d'arrivée d'une page (`event=page_shown`).
+
+| | Avant | Après |
+| --- | --- | --- |
+| Nouvel onglet, page à l'écran | 338 à 464 ms | 3 à 7 ms |
+| Retour sur un onglet récent | 352 à 371 ms | 70 à 101 ms |
+| Dessin d'une image, ouverture d'onglets (médiane / p90) | 11,1 / 27,5 ms | 0,6 / 0,9 ms |
+| Dessin d'une image, sidebar qui glisse (médiane / p90) | 15,0 / 24,2 ms | 1,4 / 5,4 ms |
+| Dessin d'une image, redimensionnement (médiane) | 27 ms | 1,5 ms |
+| Intervalle entre deux images animées (médiane) | 17 ms | 8 à 9 ms |
+| Une lettre dans la barre de commande (médiane / p90) | 7,3 / 17,4 ms | 4,8 / 8,4 ms |
+| Première page au démarrage | 1 266 à 1 448 ms | 1 023 à 1 222 ms |
+| Mémoire privée en fin de parcours, six onglets | 349 Mo | 469 Mo |
+
+- **Dessin** : la fenêtre principale passe par une chaîne d'images DXGI que DirectComposition place derrière la page (`src/window/screen.rs`). La cible GPU rejetée par l'ADR-009 attendait Chromium dans son `EndDraw` ; ici rien n'attend : une image qui ne peut pas partir (`DXGI_PRESENT_DO_NOT_WAIT`) est refaite au battement suivant. Sans carte graphique, Windows calcule la même chaîne avec le processeur (WARP, essai par `AERO_GPU=warp` : 0,8 ms au milieu, 13 ms au p90).
+- **Rythme** : un thread attend la composition de Windows et demande une image à la fois aux seules fenêtres qui bougent (`src/window/clock.rs`). `WM_TIMER`, précis à 15 ms et servi en dernier, sautait des images.
+- **Onglet d'avance** : quand AERO est au repos depuis 400 ms, une page « Nouvel onglet » est chargée et dessinée sous le bord de la fenêtre ; ouvrir un onglet ne fait que la déplacer. Elle suit le thème, les favoris et l'historique. Elle ne se prépare jamais pendant que l'utilisateur attend une page.
+- **Plafond d'onglets vivants** : un par Go de mémoire vive moins un, entre 2 et 10 (5 avec 6 Go). `AERO_WARM_TABS` l'impose toujours ; `0` supprime aussi l'onglet d'avance. Le plafond est fixé au démarrage : il ne baisse pas encore si Windows manque de mémoire.
+- **Surfaces flottantes** : l'ombre n'est plus recalculée à chaque changement de taille, elle étire celle d'un petit panneau gardée en mémoire. La barre de commande est dessinée une fois hors de vue après le démarrage.
+- **Démarrage** : le navigateur est demandé avant que la fenêtre se dessine.
+- **Pièges évités** : le premier envoi d'un tampon neuf doit le couvrir en entier, sinon Windows le refuse et toute la chaîne est recréée à chaque image (17 ms). La surface GDI de la fenêtre reste visible sous le verre : elle est effacée à chaque dessin, sans quoi elle éclaircit la sidebar et garde des traces de la page au retour du plein écran.
+- **À faire** : mêmes mesures sur un PC x64 avec une carte graphique dédiée : la machine d'essai n'en a pas.
+
+## ADR-021 : Session et historique en fichiers texte
+- **Décision** : `session.txt` (espaces, favoris, groupes, onglets, téléchargements) et `history.txt` (2 000 pages au plus) à côté de `shell.conf`. Une ligne par élément, champs séparés par des tabulations. Lecture et écriture sont dans `src/app/state/session.rs`, pur et testé.
+- **Raison** : aucune dépendance de plus, quelques dizaines de kilo-octets, lisible en cas de souci. Une base de données (SQLite) ne se justifiera qu'avec une recherche dans un historique bien plus long.
+- **Écriture** : deux secondes après un changement et à la fermeture, seulement si le contenu a changé, par un fichier provisoire renommé : une coupure laisse l'ancienne version entière.
+- **Ce qui n'est pas gardé** : les identifiants contenus dans une adresse, les pages « Nouvel onglet », d'erreur et `blob:`. Les fichiers ne sont pas chiffrés : ils ont la protection du compte Windows, comme le profil de Chromium.
+- **Au démarrage** : seul le dernier onglet utilisé se recharge ; les autres attendent un clic. Une ligne abîmée est ignorée, pas le reste. `--demo` ne lit ni n'écrit la session.
+- **Limite** : un onglet repris n'a sa vraie icône qu'une fois ouvert.
+
+## ADR-022 : Pages internes qui agissent, téléchargements et menu du clic droit
+- **Actions sans JavaScript** : complète l'ADR-013. Un bouton d'une page `aero://` est un lien `?do=…&v=…&key=…`. `on_before_browse` l'intercepte, vérifie la clé (128 bits tirés au démarrage), traduit l'action par une liste fermée (`src/pages/actions.rs`) et annule la navigation. Une page web ne peut ni ouvrir `aero://` ni connaître la clé.
+- **Mise à jour sur place** : AERO remplace le contenu de la page par `execute_java_script`, sans la recharger : ni éclair, ni défilement perdu, et le focus reste sur le même bouton. La politique de sécurité des pages interdit toujours leur propre JavaScript.
+- **Téléchargements** : CEF transfère, le modèle garde la liste. Un fichier n'en remplace jamais un autre (`nom (1).ext`), son nom est assaini, 20 transferts au plus en même temps. La marque Internet de Windows (`Zone.Identifier`, zone 3) est posée par Chromium, vérifié sur un disque NTFS. Un dossier réseau peut ne pas la conserver.
+- **Onglet fermé pendant un transfert** : CEF n'annonce plus rien d'un transfert dont le navigateur est détruit. La page fermée est donc gardée, cachée et muette, jusqu'à la fin, puis détruite. Un onglet ouvert seulement pour un téléchargement se ferme tout seul. Fermer AERO pendant un transfert demande un second essai.
+- **Menu du clic droit** : celui d'AERO remplace celui de Chromium dans les onglets ; une fenêtre indépendante garde celui de Chromium.
+- **Barre masquée au survol** : elle pousse la page au lieu de la couvrir, car la page est une fenêtre opaque posée devant la coque (ADR-012). La page n'est pas redimensionnée.
+- **Vitesse** : un seul passage du parcours court de l'ADR-020, sans comparaison à la suite avec la version précédente. Écart entre deux images animées : 8 ms (médiane) ; première page au démarrage : 906 ms ; mémoire privée : 343 Mo en fin de parcours court.
+
+## ADR-023 : Identité d'AERO
+- **Demande** : un logo, une identité complète et une présentation publique en anglais (24 décembre 2026). Règles dans `docs/BRAND.md`.
+- **Logo** : deux profils d'aile forment un A, séparés par une fente de largeur constante. Tracés propres au projet, dans `assets/brand/`. La même géométrie, ramenée à la grille de 24, sert à la coque et aux pages internes (`assets/icons/aero/`, convertie par `build.rs`) : aucune image à charger.
+- **Couleur** : le logo peut prendre la couleur de l'espace, comme la fenêtre. L'icône reste bleue.
+- **Icône d'`AERO.exe`** : l'exécutable est l'amorce de CEF renommée. `scripts/win/set-icon.ps1` y remplace l'icône par les fonctions de ressources de Windows, sans outil à installer. À faire avant une éventuelle signature, que cette modification annulerait.
