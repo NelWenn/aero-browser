@@ -217,9 +217,9 @@ impl ThemeMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            ThemeMode::System => "Système",
-            ThemeMode::Light => "Clair",
-            ThemeMode::Dark => "Sombre",
+            ThemeMode::System => "System",
+            ThemeMode::Light => "Light",
+            ThemeMode::Dark => "Dark",
         }
     }
 }
@@ -247,12 +247,12 @@ impl WorkspaceColor {
 
     pub fn label(self) -> &'static str {
         match self {
-            WorkspaceColor::Blue => "Bleu",
-            WorkspaceColor::Sage => "Sauge",
-            WorkspaceColor::Amber => "Ambre",
-            WorkspaceColor::Coral => "Corail",
-            WorkspaceColor::Plum => "Prune",
-            WorkspaceColor::Slate => "Ardoise",
+            WorkspaceColor::Blue => "Blue",
+            WorkspaceColor::Sage => "Sage",
+            WorkspaceColor::Amber => "Amber",
+            WorkspaceColor::Coral => "Coral",
+            WorkspaceColor::Plum => "Plum",
+            WorkspaceColor::Slate => "Slate",
         }
     }
 
@@ -328,7 +328,7 @@ mod tests {
             });
             for bg in tinted.chain([p.chrome, p.raised, p.sunken]) {
                 for fg in [p.text, p.secondary] {
-                    assert!(contrast(fg, bg) >= 4.5, "{} sur {}", fg.css(), bg.css());
+                    assert!(contrast(fg, bg) >= 4.5, "{} of {}", fg.css(), bg.css());
                 }
             }
             for bg in [p.chrome, p.raised, p.sunken] {

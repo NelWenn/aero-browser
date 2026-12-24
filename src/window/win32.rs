@@ -140,12 +140,12 @@ pub struct MainWindow {
 impl MainWindow {
     /// Crée la fenêtre, masquée jusqu'au premier `show`.
     pub fn create(placement: Option<Placement>) -> Result<Self, &'static str> {
-        let gfx = Gfx::new().map_err(|_| "Direct2D ou DirectWrite est indisponible.")?;
+        let gfx = Gfx::new().map_err(|_| "Direct2D or DirectWrite is unavailable.")?;
         let hwnd = create_window(placement)?;
         let Some(address) = Address::new(hwnd) else {
             // SAFETY: fenêtre créée ci-dessus.
             unsafe { DestroyWindow(hwnd) };
-            return Err("Impossible de créer le champ d'adresse.");
+            return Err("The address field could not be created.");
         };
         let scale = scale_of(hwnd);
         address.set_scale(scale);
@@ -338,7 +338,7 @@ fn create_window(placement: Option<Placement>) -> Result<HWND, &'static str> {
             ptr::null(),
         );
         if hwnd.is_null() {
-            return Err("Impossible de créer la fenêtre Win32 principale.");
+            return Err("The main window could not be created.");
         }
         match placement {
             Some(p) => {
@@ -914,9 +914,9 @@ fn fill_address(app: &App) {
         .unwrap_or_default()
     };
     w.address.set_hint(if naming.is_some() {
-        "Nom"
+        "Name"
     } else {
-        "Rechercher ou saisir une adresse"
+        "Search or enter an address"
     });
     w.address.set_text(&text);
     w.view.borrow_mut().typed = text.is_empty();
@@ -1434,9 +1434,9 @@ fn copy(app: &App, text: &str) {
     toast(
         app,
         if done {
-            "Adresse copiée"
+            "Address copied"
         } else {
-            "Le presse-papiers est occupé"
+            "The clipboard is busy"
         },
     );
 }
@@ -1448,7 +1448,7 @@ pub fn page_fullscreen(app: &App, on: bool) {
         w.page_fullscreen.set(Some(w.windowed.get().is_some()));
         set_fullscreen(app, true);
         // Une page en plein écran peut imiter l'interface : l'utilisateur doit le savoir.
-        toast(app, "Échap pour quitter le plein écran");
+        toast(app, "Press Esc to leave full screen");
     } else if !on && w.page_fullscreen.take() == Some(false) {
         set_fullscreen(app, false);
     }
@@ -1946,14 +1946,14 @@ pub fn field_menu(app: &App, field: HWND, (x, y): (i32, i32)) {
     let paste = clipboard::has_text();
     let text = !app.window.address.is_empty();
     let rows = [
-        (WM_UNDO, "Annuler", true),
+        (WM_UNDO, "Undo", true),
         (0, "", true),
-        (WM_CUT, "Couper", text),
-        (WM_COPY, "Copier", text),
-        (WM_PASTE, "Coller", paste),
-        (GO, "Coller et aller", paste && !naming),
+        (WM_CUT, "Cut", text),
+        (WM_COPY, "Copy", text),
+        (WM_PASTE, "Paste", paste),
+        (GO, "Paste and go", paste && !naming),
         (0, "", true),
-        (ALL, "Tout sélectionner", text),
+        (ALL, "Select all", text),
     ];
     // Touche Menu : Windows donne (-1, -1).
     let (x, y) = if (x, y) == (-1, -1) { cursor() } else { (x, y) };

@@ -17,7 +17,7 @@ pub fn safe_name(suggested: &str) -> String {
     // Windows retire en silence les points et les espaces de la fin.
     let name = name.trim().trim_end_matches(['.', ' ']);
     if name.is_empty() {
-        return "téléchargement".into();
+        return "download".into();
     }
     let (stem, extension) = split(name);
     let device = stem.split('.').next().unwrap_or(stem).to_ascii_uppercase();
@@ -67,8 +67,8 @@ mod tests {
             ("photo.jpg", "photo.jpg"),
             ("..\\..\\Démarrage\\a.exe", "a.exe"),
             ("../../etc/passwd", "passwd"),
-            ("C:\\x\\..", "téléchargement"),
-            ("", "téléchargement"),
+            ("C:\\x\\..", "download"),
+            ("", "download"),
             ("a<b>:c?.txt. . ", "a_b__c_.txt"),
             ("fac\u{202E}gpj.exe", "fac_gpj.exe"),
             ("con.txt", "_con.txt"),

@@ -306,7 +306,7 @@ impl Gfx {
                             fonts,
                             &axes,
                             font.em(),
-                            w!("fr-FR"),
+                            w!("en-GB"),
                         )?
                         .cast()?
                 }
@@ -331,7 +331,7 @@ impl Gfx {
                         DWRITE_FONT_STYLE_NORMAL,
                         DWRITE_FONT_STRETCH_NORMAL,
                         font.em(),
-                        w!("fr-FR"),
+                        w!("en-GB"),
                     )?
                 }
             }

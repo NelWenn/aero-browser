@@ -107,7 +107,7 @@ set "DST=%LOCALAPPDATA%\AERO\$($meta.PackageName)"
 if not exist "%DST%" mkdir "%DST%"
 robocopy "%SRC%." "%DST%" /MIR /NFL /NDL /NJH /NJS /NC /NS /NP >nul
 if errorlevel 8 (
-  echo Echec de la copie locale vers %DST%
+  echo AERO could not be copied to %DST%
   pause
   exit /b 1
 )
@@ -137,7 +137,7 @@ $requiredFiles = @(
     "icudtl.dat",
     "resources.pak",
     "v8_context_snapshot.bin",
-    "locales\fr.pak"
+    "locales\en-GB.pak"
 )
 if (-not $NoSandbox) {
     $requiredFiles += "$script:AeroExeName.dll"

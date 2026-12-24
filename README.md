@@ -27,7 +27,7 @@ Browsers like Arc and Dia changed what a browser can feel like on macOS: tabs in
 The window, sidebar, menus and command bar are drawn natively with Direct2D, with no web framework and no JavaScript. Chromium does the one thing it is best at: showing web pages.
 
 > [!NOTE]
-> AERO is in early development. There is no installer yet, so you build it from source. The interface is in French for now. It runs on Windows 11 ARM64; the x64 build compiles and starts under emulation, but has not been tried on an x64 PC yet.
+> AERO is in early development. There is no installer yet, so you build it from source. It runs on Windows 11 ARM64; the x64 build compiles and starts under emulation, but has not been tried on an x64 PC yet.
 
 ## What it does
 
@@ -122,7 +122,6 @@ cargo test --bin aero
 
 - Trials on an x64 PC, on several displays and at 125 and 150 % scaling
 - Narrator and high contrast
-- An English interface
 - An installer
 
 ## Documentation

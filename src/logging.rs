@@ -110,7 +110,7 @@ pub fn init(app_log_file: &Path, log_dir: &Path) -> Level {
             .unwrap_or("aero.log");
         let _ = writeln!(
             std::io::stderr(),
-            "AERO: journal applicatif indisponible ({file_name}) ; journal fichier désactivé"
+            "AERO: log file unavailable ({file_name}); logging to a file is off"
         );
     }
     level

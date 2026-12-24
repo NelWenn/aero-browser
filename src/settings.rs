@@ -11,6 +11,9 @@ use std::path::PathBuf;
 /// aussi sans CEF.
 pub const ENGINE: &str = "CEF 158.0.7 · Chromium 158.0.8127.108";
 
+/// Langue de l'interface, pour les textes que Chromium affiche lui-même.
+pub const LOCALE: &str = "en-GB";
+
 /// Configuration runtime lue au démarrage.
 #[derive(Debug, Clone)]
 pub struct AeroSettings {
@@ -31,10 +34,6 @@ pub struct AeroSettings {
     pub warm_tabs: Option<usize>,
     /// Remplit la barre latérale avec les onglets des maquettes (`--demo`).
     pub demo: bool,
-    /// Langue préférée pour Chromium / CEF.
-    pub locale: String,
-    /// Liste de langues HTTP Accept-Language.
-    pub accept_language_list: String,
 }
 
 impl AeroSettings {
@@ -68,8 +67,6 @@ impl AeroSettings {
                 .ok()
                 .and_then(|n| n.trim().parse().ok()),
             demo,
-            locale: "fr".to_string(),
-            accept_language_list: "fr-FR,fr,en-US,en".to_string(),
         }
     }
 }

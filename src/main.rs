@@ -23,15 +23,15 @@ pub mod window;
 #[cfg(all(feature = "sandbox", target_os = "windows"))]
 fn main() -> Result<(), &'static str> {
     Err(
-        "Le mode sandbox sous Windows requiert bootstrap.exe renommé en AERO.exe \
-         avec AERO.dll à côté. Utilisez scripts/win/build-arm64.ps1 puis scripts/win/run-arm64.ps1.",
+        "On Windows, the sandbox needs bootstrap.exe renamed to AERO.exe \
+         next to AERO.dll. Use scripts/win/build-arm64.ps1, then scripts/win/run-arm64.ps1.",
     )
 }
 
 /// Hors Windows, seuls les modules purs et leurs tests sont compilés.
 #[cfg(not(windows))]
 fn main() -> Result<(), &'static str> {
-    Err("AERO cible Windows (ARM64 et x64). Voir docs/BUILD_WINDOWS.md.")
+    Err("AERO runs on Windows (ARM64 and x64). See docs/BUILD_WINDOWS.md.")
 }
 
 #[cfg(all(not(feature = "sandbox"), target_os = "windows"))]
@@ -40,7 +40,7 @@ fn main() -> Result<(), &'static str> {
 
     let args = cef::args::Args::new();
     let Some(cmd_line) = args.as_cmd_line() else {
-        return Err("Impossible d'analyser les arguments de la ligne de commande.");
+        return Err("The command line could not be read.");
     };
 
     let code = engine::run_main(args.as_main_args(), &cmd_line, std::ptr::null_mut());

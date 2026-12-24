@@ -45,13 +45,13 @@ impl Page {
 
     pub fn title(self) -> &'static str {
         match self {
-            Page::NewTab => "Nouvel onglet",
-            Page::Favorites => "Favoris",
-            Page::History => "Historique",
-            Page::Downloads => "Téléchargements",
-            Page::Settings => "Paramètres",
-            Page::About => "À propos d’AERO",
-            Page::Error => "Page inaccessible",
+            Page::NewTab => "New tab",
+            Page::Favorites => "Favourites",
+            Page::History => "History",
+            Page::Downloads => "Downloads",
+            Page::Settings => "Settings",
+            Page::About => "About AERO",
+            Page::Error => "Page unavailable",
         }
     }
 }

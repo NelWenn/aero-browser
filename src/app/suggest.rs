@@ -37,22 +37,22 @@ pub fn suggest(state: &State, input: &str) -> Vec<Suggestion> {
         return Vec::new();
     }
     let search = Suggestion {
-        section: "Recherche",
+        section: "Search",
         glyph: Glyph::Icon(Icon::Search),
-        title: format!("Rechercher « {query} »"),
+        title: format!("Search for “{query}”"),
         sub: engine().label().into(),
-        tag: "Recherche",
+        tag: "Search",
         command: Command::Navigate(search_url(query)),
     };
     let mut out = Vec::new();
     if let Some(url) = normalize_user_input(query).filter(|_| is_address(query)) {
         let (domain, rest) = display_parts(&url);
         out.push(Suggestion {
-            section: "Adresse",
+            section: "Address",
             glyph: Glyph::Icon(Icon::Globe),
-            title: format!("Ouvrir {domain}{rest}"),
+            title: format!("Open {domain}{rest}"),
             sub: host_of(&url).to_string(),
-            tag: "Ouvrir",
+            tag: "Open",
             command: Command::Navigate(url),
         });
     }
@@ -83,11 +83,11 @@ pub fn suggest(state: &State, input: &str) -> Vec<Suggestion> {
         .filter(|f| matches(&f.title, &f.url))
         .take(PER_SECTION);
     out.extend(favorites.map(|f| Suggestion {
-        section: "Favoris",
+        section: "Favourites",
         glyph: site(&f.url, &f.favicon),
         title: f.title.clone(),
         sub: short(&f.url),
-        tag: "Favori",
+        tag: "Favourite",
         command: Command::Navigate(f.url.clone()),
     }));
     let tabs = space
@@ -96,11 +96,11 @@ pub fn suggest(state: &State, input: &str) -> Vec<Suggestion> {
         .filter(|t| Some(t.id) != space.active && matches(&t.title, &t.url))
         .take(PER_SECTION);
     out.extend(tabs.map(|t| Suggestion {
-        section: "Onglets ouverts",
+        section: "Open tabs",
         glyph: site(&t.url, &t.favicon),
         title: t.title.clone(),
         sub: short(&t.url),
-        tag: "Onglet",
+        tag: "Tab",
         command: Command::Activate(t.id),
     }));
     let listed = |url: &str| {
@@ -112,7 +112,7 @@ pub fn suggest(state: &State, input: &str) -> Vec<Suggestion> {
         .filter(|v| !listed(&v.url) && matches(&v.title, &v.url))
         .take(PER_SECTION);
     out.extend(visits.map(|v| Suggestion {
-        section: "Historique",
+        section: "History",
         glyph: site(&v.url, &None),
         title: v.title.clone(),
         sub: short(&v.url),
@@ -137,7 +137,7 @@ mod tests {
 
         let found = suggest(&state, "rust");
         let sections: Vec<&str> = found.iter().map(|s| s.section).collect();
-        assert_eq!(sections, ["Recherche", "Favoris", "Onglets ouverts"]);
+        assert_eq!(sections, ["Search", "Favourites", "Open tabs"]);
         assert!(
             suggest(&state, "aero")
                 .iter()
@@ -149,6 +149,6 @@ mod tests {
             found[0].command,
             Command::Navigate("https://rust-lang.org".into())
         );
-        assert_eq!(found[1].tag, "Recherche");
+        assert_eq!(found[1].tag, "Search");
     }
 }

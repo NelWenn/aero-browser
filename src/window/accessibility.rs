@@ -249,7 +249,7 @@ impl IRawElementProviderSimple_Impl for AddressName_Impl {
 
     fn GetPropertyValue(&self, property: UIA_PROPERTY_ID) -> Result<VARIANT> {
         Ok(match property {
-            UIA_NamePropertyId => "Adresse et recherche".into(),
+            UIA_NamePropertyId => "Address and search".into(),
             _ => VARIANT::default(),
         })
     }

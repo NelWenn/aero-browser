@@ -21,7 +21,7 @@ mod manage;
 
 /// Pages récentes proposées sur la page Nouvel onglet.
 pub const VISIBLE_RECENTS: usize = 3;
-const NO_FAVORITES: &str = "<p class=\"empty\">Vos pages préférées apparaîtront ici</p>";
+const NO_FAVORITES: &str = "<p class=\"empty\">Your favourite pages will appear here</p>";
 
 /// Lien affiché dans une page (favori, page visitée).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -78,7 +78,7 @@ fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
         Page::About => sheet(
             Icon::Info,
             title,
-            "Navigateur web natif pour Windows.",
+            "A native web browser for Windows.",
             &about(),
         ),
         Page::Error => {
@@ -128,7 +128,7 @@ pub fn respond(url: &str, data: &Snapshot) -> Response {
              base-uri 'none'; frame-ancestors 'none'"
         ),
         body: format!(
-            "<!doctype html><html lang=\"fr\" data-theme=\"{}\"><head><meta charset=\"utf-8\">\
+            "<!doctype html><html lang=\"en\" data-theme=\"{}\"><head><meta charset=\"utf-8\">\
              <title>{title}</title><style nonce=\"{nonce}\">{css}</style></head>\
              <body class=\"{}\"><main>{main}</main></body></html>",
             if data.dark { "dark" } else { "light" },
@@ -231,7 +231,7 @@ fn links(
         let tile = tile(url, tiles);
         let remove = remove.map_or_else(String::new, |(key, action, list)| {
             format!(
-                "<a class=\"remove\" role=\"button\" aria-label=\"Retirer {title} {list}\" href=\"{}\">{}</a>",
+                "<a class=\"remove\" role=\"button\" aria-label=\"Remove {title} {list}\" href=\"{}\">{}</a>",
                 actions::href(key, action, url),
                 Icon::X.svg(16)
             )
@@ -257,18 +257,18 @@ fn newtab(data: &Snapshot, tiles: &mut Vec<String>) -> String {
     let recents = match &data.history[..] {
         [] => String::new(),
         all => format!(
-            "<section aria-labelledby=\"recents\"><div class=\"head\"><h2 id=\"recents\">Reprendre</h2></div>{}</section>",
+            "<section aria-labelledby=\"recents\"><div class=\"head\"><h2 id=\"recents\">Recent pages</h2></div>{}</section>",
             links("rows", &all[..all.len().min(VISIBLE_RECENTS)], tiles, None)
         ),
     };
     format!(
-        "<p class=\"brand\">{logo}</p><h1>Où allons-nous&nbsp;?</h1>\
+        "<p class=\"brand\">{logo}</p><h1>Where to?</h1>\
          <form role=\"search\" method=\"get\" action=\"{action}\"><label class=\"search\">{search}\
-         <input name=\"q\" type=\"text\" placeholder=\"Rechercher ou saisir une adresse\" \
-         aria-label=\"Rechercher ou saisir une adresse\" autocomplete=\"off\" spellcheck=\"false\">\
+         <input name=\"q\" type=\"text\" placeholder=\"Search or enter an address\" \
+         aria-label=\"Search or enter an address\" autocomplete=\"off\" spellcheck=\"false\">\
          <kbd aria-hidden=\"true\">Ctrl+L</kbd></label></form>\
-         <section class=\"shortcuts\" aria-labelledby=\"favorites\"><div class=\"head\"><h2 id=\"favorites\">Favoris</h2>\
-         <a href=\"{edit}\" aria-label=\"Modifier les favoris\">{pencil}Modifier</a></div>{favorites}</section>{recents}",
+         <section class=\"shortcuts\" aria-labelledby=\"favorites\"><div class=\"head\"><h2 id=\"favorites\">Favourites</h2>\
+         <a href=\"{edit}\" aria-label=\"Edit favourites\">{pencil}Edit</a></div>{favorites}</section>{recents}",
         logo = logo(44),
         action = Page::NewTab.url(),
         search = Icon::Search.svg(20),
@@ -289,14 +289,14 @@ fn about() -> String {
     let facts = [
         ("Version", env!("CARGO_PKG_VERSION")),
         ("Architecture", target_arch_label()),
-        ("Moteur", ENGINE),
+        ("Engine", ENGINE),
     ]
     .map(|(name, value)| format!("<dt>{name}</dt><dd>{}</dd>", escape_html(value)))
     .concat();
     let (class, icon, state) = if is_sandbox_enabled() {
-        ("ok", Icon::Shield, "Actif")
+        ("ok", Icon::Shield, "On")
     } else {
-        ("warn", Icon::ShieldAlert, "Inactif")
+        ("warn", Icon::ShieldAlert, "Off")
     };
     format!(
         "<dl>{facts}<dt>Sandbox</dt><dd class=\"{class}\">{}{state}</dd></dl>",
@@ -311,43 +311,43 @@ fn error(query: &str) -> (&'static str, String) {
     let (icon, title, advice) = match code.unwrap_or_default() {
         -105 | -137 => (
             Icon::CloudOff,
-            "Adresse introuvable",
-            "Aucun site n’a été trouvé à cette adresse. Vérifiez son orthographe et votre connexion, puis réessayez.",
+            "Address not found",
+            "No site was found at this address. Check the spelling and your connection, then try again.",
         ),
         -106 => (
             Icon::CloudOff,
-            "Vous êtes hors ligne",
-            "Vérifiez votre connexion Wi-Fi ou Ethernet, puis réessayez.",
+            "You’re offline",
+            "Check your Wi-Fi or Ethernet connection, then try again.",
         ),
         -7 | -118 => (
             Icon::CloudOff,
-            "Délai dépassé",
-            "Le site met trop de temps à répondre. Vérifiez votre connexion ou réessayez dans un instant.",
+            "The site took too long",
+            "It didn’t answer in time. Check your connection, or try again in a moment.",
         ),
         -102 => (
             Icon::CloudOff,
-            "Connexion refusée",
-            "Le serveur a refusé la connexion. Vérifiez l’adresse ou réessayez plus tard.",
+            "Connection refused",
+            "The server refused the connection. Check the address, or try again later.",
         ),
         -299..=-200 => (
             Icon::ShieldAlert,
-            "Certificat non valide",
-            "L’identité de ce site n’a pas pu être vérifiée. AERO n’a pas chargé la page pour protéger vos données.",
+            "Invalid certificate",
+            "This site’s identity couldn’t be verified. To protect your data, AERO didn’t load the page.",
         ),
         CRASHED => (
             Icon::CircleAlert,
-            "La page s’est arrêtée",
-            "Elle a rencontré un problème. Réessayez pour la recharger.",
+            "The page stopped",
+            "It ran into a problem. Try again to reload it.",
         ),
         _ => (
             Icon::CloudOff,
             Page::Error.title(),
-            "AERO n’a pas pu charger cette page. Vérifiez l’adresse et votre connexion, puis réessayez.",
+            "AERO couldn’t load this page. Check the address and your connection, then try again.",
         ),
     };
     // L'onglet nomme la cause ; la page l'explique sous un titre commun.
     let heading = if icon == Icon::CloudOff && code != Some(-106) {
-        "Cette page est inaccessible"
+        "This page is unavailable"
     } else {
         title
     };
@@ -368,13 +368,13 @@ fn error(query: &str) -> (&'static str, String) {
     if is_web(&url) || parse_internal(&url).is_some() {
         let _ = write!(
             main,
-            "<a class=\"button primary\" href=\"{shown}\">{}Réessayer</a>",
+            "<a class=\"button primary\" href=\"{shown}\">{}Try again</a>",
             Icon::RotateCw.svg(16)
         );
     }
     let _ = write!(
         main,
-        "<a class=\"button\" href=\"{}\">{}Retour à l’accueil</a></div>",
+        "<a class=\"button\" href=\"{}\">{}Home</a></div>",
         Page::NewTab.url(),
         Icon::House.svg(16)
     );
@@ -577,7 +577,7 @@ mod tests {
                         },
                     );
                     assert!(body.starts_with(&format!(
-                        "<!doctype html><html lang=\"fr\" data-theme=\"{theme}\">"
+                        "<!doctype html><html lang=\"en\" data-theme=\"{theme}\">"
                     )));
                     assert!(
                         !body.contains("<script") && !body.contains("style="),
@@ -615,23 +615,23 @@ mod tests {
         );
         let empty = body("aero://newtab/", &Snapshot::default());
         assert!(
-            empty.contains("Vos pages préférées apparaîtront ici") && !empty.contains("Reprendre")
+            empty.contains("Your favourite pages will appear here") && !empty.contains("Resume")
         );
     }
 
     #[test]
     fn error_titles_follow_chromium_codes() {
         for (code, title) in [
-            (-105, "Adresse introuvable"),
-            (-137, "Adresse introuvable"),
-            (-106, "Vous êtes hors ligne"),
-            (-7, "Délai dépassé"),
-            (-118, "Délai dépassé"),
-            (-102, "Connexion refusée"),
-            (-199, "Page inaccessible"),
-            (-200, "Certificat non valide"),
-            (-299, "Certificat non valide"),
-            (-300, "Page inaccessible"),
+            (-105, "Address not found"),
+            (-137, "Address not found"),
+            (-106, "You’re offline"),
+            (-7, "The site took too long"),
+            (-118, "The site took too long"),
+            (-102, "Connection refused"),
+            (-199, "Page unavailable"),
+            (-200, "Invalid certificate"),
+            (-299, "Invalid certificate"),
+            (-300, "Page unavailable"),
         ] {
             let body = body(
                 &error_page_url(code, "https://exemple.fr/"),
@@ -642,7 +642,7 @@ mod tests {
             let heading = if own {
                 title
             } else {
-                "Cette page est inaccessible"
+                "This page is unavailable"
             };
             assert!(
                 body.contains(&format!("<h1>{heading}</h1>"))
@@ -654,14 +654,12 @@ mod tests {
             &error_page_url(CRASHED, "https://exemple.fr/"),
             &Snapshot::default(),
         );
-        assert!(crashed.contains("<h1>La page s’est arrêtée</h1>"));
+        assert!(crashed.contains("<h1>The page stopped</h1>"));
         assert!(!crashed.contains("class=\"code\""));
         for url in ["aero://error/", "aero://error/?code=<b>&url="] {
             let response = respond(url, &Snapshot::default());
             assert!(
-                response
-                    .body
-                    .contains("<h1>Cette page est inaccessible</h1>")
+                response.body.contains("<h1>This page is unavailable</h1>")
                     && !response.body.contains("<b>"),
                 "{url}"
             );

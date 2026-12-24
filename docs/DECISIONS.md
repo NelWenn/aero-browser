@@ -184,3 +184,10 @@
 - **Logo** : deux profils d'aile forment un A, séparés par une fente de largeur constante. Tracés propres au projet, dans `assets/brand/`. La même géométrie, ramenée à la grille de 24, sert à la coque et aux pages internes (`assets/icons/aero/`, convertie par `build.rs`) : aucune image à charger.
 - **Couleur** : le logo peut prendre la couleur de l'espace, comme la fenêtre. L'icône reste bleue.
 - **Icône d'`AERO.exe`** : l'exécutable est l'amorce de CEF renommée. `scripts/win/set-icon.ps1` y remplace l'icône par les fonctions de ressources de Windows, sans outil à installer. À faire avant une éventuelle signature, que cette modification annulerait.
+
+## ADR-024 : Interface en anglais
+- **Demande** : traduire l'interface (24 décembre 2026). Anglais britannique, comme la présentation et `docs/BRAND.md`.
+- **Une seule langue** : les textes restent écrits dans le code. Un système de traduction n'aurait qu'une entrée ; à ajouter le jour où une deuxième langue est demandée.
+- **Langue des sites** : elle ne suit plus l'interface. AERO annonce aux sites les langues choisies dans Windows (`util::languages`), au lieu d'une liste française fixe. Sans réponse de Windows, il annonce `en-GB`.
+- **Textes de Chromium** (boîtes de dialogue, champs de formulaire) : `en-GB`, fixé par `settings::LOCALE`.
+- **Noms déjà enregistrés** : un espace nommé « Personnel » garde son nom. AERO ne renomme rien dans une session existante.

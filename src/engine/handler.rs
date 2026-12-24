@@ -74,9 +74,9 @@ fn name_window(browser: Option<&mut Browser>, url: &str, title: Option<&str>) {
     // Assez court pour la plus petite largeur accordée à ces fenêtres.
     let mut site = keep_end(&display_parts(url).0, 24);
     if site.is_empty() {
-        site.push_str("Adresse inconnue");
+        site.push_str("Unknown address");
     } else if url.starts_with("http://") {
-        site.push_str(" (non sécurisé)");
+        site.push_str(" (not secure)");
     }
     let mut current = [0u16; 128];
     // SAFETY: tampon de la taille annoncée.
@@ -262,7 +262,7 @@ wrap_life_span_handler! {
             if user_gesture == 0 || is_internal_scheme(&url) {
                 log_info!("popup_blocked", user_gesture = user_gesture != 0);
                 if app.tabs.is_shown(self.key) {
-                    app.post(Event::Notice("Fenêtre surgissante bloquée"));
+                    app.post(Event::Notice("Pop-up window blocked"));
                 }
                 return 1;
             }
@@ -652,7 +652,7 @@ wrap_download_handler! {
             let Some(app) = controller::app() else { return 0 };
             let allowed = app.downloads.allowed(&app);
             if !allowed {
-                app.post(Event::Notice("Trop de téléchargements en même temps"));
+                app.post(Event::Notice("Too many downloads at once"));
             }
             allowed.into()
         }

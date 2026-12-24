@@ -2,7 +2,7 @@
 
 Mis à jour : 24 décembre 2026
 
-AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et historique reviennent au redémarrage. Les onglets se déplacent à la souris, les téléchargements fonctionnent, la page Paramètres agit et le clic droit a les couleurs d'AERO. La fenêtre a les boutons de Windows 11 et AERO a son logo. Prochain travail : les essais sur plusieurs écrans, puis un vrai PC x64.
+AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et historique reviennent au redémarrage. Les onglets se déplacent à la souris, les téléchargements fonctionnent, la page Paramètres agit et le clic droit a les couleurs d'AERO. La fenêtre a les boutons de Windows 11, AERO a son logo et l'interface est en anglais. Prochain travail : les essais sur plusieurs écrans, puis un vrai PC x64.
 
 <!-- Lu par « AERO Suivi.exe ». [x] fait et vérifié, [~] en cours, [ ] à faire. -->
 
@@ -50,6 +50,7 @@ AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et hist
 - [x] Actions sécurisées dans les pages internes
 
 ## Étape 5 : finitions
+- [x] Interface en anglais
 - [x] Menu du clic droit aux couleurs d'AERO
 - [ ] Narrateur et contraste élevé
 - [ ] Fluidité mesurée sur un vrai PC

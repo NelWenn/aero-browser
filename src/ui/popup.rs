@@ -404,7 +404,7 @@ fn paint_appearance(
         p.secondary,
     );
     c.text(
-        "Apparence",
+        "Appearance",
         ENTRY,
         Rect {
             x: line.x + 28.0,
@@ -528,8 +528,8 @@ fn paint_keys(c: &Canvas, p: &Palette, r: Rect) {
         ink,
     );
     x = arrows.right();
-    label(&mut x, "naviguer");
-    for (key, text) in [("Entrée", "ouvrir"), ("Échap", "fermer")] {
+    label(&mut x, "navigate");
+    for (key, text) in [("Enter", "open"), ("Esc", "close")] {
         let w = c.measure(key, TAG) + 10.0;
         let r = chip(x, w);
         c.text(key, TAG, r, ink, Align::Center);

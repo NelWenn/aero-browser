@@ -11,7 +11,7 @@ use cef::*;
 
 use crate::app::controller;
 use crate::logging;
-use crate::settings::AeroSettings;
+use crate::settings::{AeroSettings, LOCALE};
 use crate::{log_debug, log_error, log_info};
 
 pub mod app;
@@ -66,16 +66,21 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
             None => "newtab".to_string(),
         }
     );
+    // L'interface est en anglais, mais les sites restent dans les langues de l'utilisateur.
+    let mut languages = crate::window::util::languages();
+    if languages.is_empty() {
+        languages.push_str(LOCALE);
+    }
     log_debug!(
         "settings_loaded",
         profile_dir_present = aero_settings.root_cache_path.is_dir(),
-        locale = aero_settings.locale.as_str(),
-        accept_language = aero_settings.accept_language_list.as_str()
+        locale = LOCALE,
+        accept_language = languages.as_str()
     );
 
     if exit_code != -1 {
         log_error!("main_process_unexpected_exit", code = exit_code);
-        eprintln!("AERO: code de retour inattendu du processus principal: {exit_code}");
+        eprintln!("AERO: unexpected exit code from the main process: {exit_code}");
         log_info!(
             "session_stop",
             code = exit_code,
@@ -106,8 +111,8 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
         // Un raccourci modifié (`--no-sandbox`, `--disable-web-security`…) affaiblirait AERO sans
         // que rien ne le montre : aucun commutateur Chromium n'est accepté.
         command_line_args_disabled: 1,
-        locale: CefString::from(aero_settings.locale.as_str()),
-        accept_language_list: CefString::from(aero_settings.accept_language_list.as_str()),
+        locale: CefString::from(LOCALE),
+        accept_language_list: CefString::from(languages.as_str()),
         ..Default::default()
     };
 
@@ -139,7 +144,7 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
             result = initialized,
             cef_exit_code = cef_exit_code
         );
-        eprintln!("AERO: échec de l'initialisation CEF.");
+        eprintln!("AERO: CEF could not start.");
         log_info!(
             "session_stop",
             code = 1,

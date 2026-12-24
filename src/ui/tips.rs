@@ -31,43 +31,43 @@ pub fn tip(state: &State, hit: Hit) -> Option<Tip> {
         })
     };
     match hit {
-        Hit::Space if rail => beside(&state.space().name, "Espace de travail"),
-        Hit::SpaceDot(index) => named(&state.spaces.get(index)?.name, "Espace de travail"),
+        Hit::Space if rail => beside(&state.space().name, "Space"),
+        Hit::SpaceDot(index) => named(&state.spaces.get(index)?.name, "Space"),
         Hit::SidebarToggle if state.sidebar == SidebarMode::Hidden => {
-            named("Garder la barre latérale", "Ctrl+Shift+S")
+            named("Keep the sidebar", "Ctrl+Shift+S")
         }
-        Hit::SidebarToggle if rail => beside("Masquer la barre latérale", "Ctrl+Shift+S"),
-        Hit::SidebarToggle => named("Réduire la barre latérale", "Ctrl+Shift+S"),
-        Hit::ShowSidebar => named("Afficher la barre latérale", "Ctrl+Shift+S"),
+        Hit::SidebarToggle if rail => beside("Hide the sidebar", "Ctrl+Shift+S"),
+        Hit::SidebarToggle => named("Compact sidebar", "Ctrl+Shift+S"),
+        Hit::ShowSidebar => named("Show the sidebar", "Ctrl+Shift+S"),
         Hit::Favorite(index) => {
             let favorite = state.space().favorites.get(index)?;
             named(&favorite.title, &display_parts(&favorite.url).0)
         }
-        Hit::AddTab => named("Nouvel onglet", "Ctrl+T"),
-        Hit::NewTab if rail => beside("Nouvel onglet", "Ctrl+T"),
-        Hit::History if rail => beside("Historique", "Ctrl+H"),
-        Hit::Downloads if rail => beside("Téléchargements", "Ctrl+J"),
-        Hit::Settings if rail => beside("Paramètres", "Ctrl+,"),
-        Hit::History => named("Historique", "Ctrl+H"),
-        Hit::Downloads => named("Téléchargements", "Ctrl+J"),
-        Hit::Settings => named("Paramètres", "Ctrl+,"),
+        Hit::AddTab => named("New tab", "Ctrl+T"),
+        Hit::NewTab if rail => beside("New tab", "Ctrl+T"),
+        Hit::History if rail => beside("History", "Ctrl+H"),
+        Hit::Downloads if rail => beside("Downloads", "Ctrl+J"),
+        Hit::Settings if rail => beside("Settings", "Ctrl+,"),
+        Hit::History => named("History", "Ctrl+H"),
+        Hit::Downloads => named("Downloads", "Ctrl+J"),
+        Hit::Settings => named("Settings", "Ctrl+,"),
         // Sidebar développée : seulement si le titre est coupé (`win32::show_tip`).
         Hit::Tab(id) => {
             let tab = state.tab(id)?;
             beside(tab.label(), &display_parts(&tab.url).0)
         }
-        Hit::CloseTab(_) => named("Fermer l’onglet", "Ctrl+W"),
-        Hit::Back => named("Page précédente", "Alt+←"),
-        Hit::Forward => named("Page suivante", "Alt+→"),
-        Hit::Site => named("Sécurité et adresse du site", ""),
-        Hit::Reload if tab.is_some_and(|t| t.loading) => named("Arrêter le chargement", "Échap"),
-        Hit::Reload => named("Actualiser", "F5"),
-        Hit::Star if !state.can_favorite() => named("Cette page ne peut pas devenir un favori", ""),
+        Hit::CloseTab(_) => named("Close tab", "Ctrl+W"),
+        Hit::Back => named("Back", "Alt+←"),
+        Hit::Forward => named("Forward", "Alt+→"),
+        Hit::Site => named("Site security and address", ""),
+        Hit::Reload if tab.is_some_and(|t| t.loading) => named("Stop loading", "Esc"),
+        Hit::Reload => named("Reload", "F5"),
+        Hit::Star if !state.can_favorite() => named("This page can’t be a favourite", ""),
         Hit::Star if tab.is_some_and(|t| state.is_favorite(&t.url)) => {
-            named("Retirer des favoris", "Ctrl+D")
+            named("Remove from favourites", "Ctrl+D")
         }
-        Hit::Star => named("Ajouter aux favoris", "Ctrl+D"),
-        Hit::Menu => named("Menu AERO", ""),
+        Hit::Star => named("Add to favourites", "Ctrl+D"),
+        Hit::Menu => named("AERO menu", ""),
         _ => None,
     }
 }
@@ -75,38 +75,38 @@ pub fn tip(state: &State, hit: Hit) -> Option<Tip> {
 /// Nom d'une zone pour un lecteur d'écran.
 pub fn name(state: &State, hit: Hit, maximized: bool) -> Option<String> {
     let name = match hit {
-        Hit::Space => format!("Espace de travail : {}", state.space().name),
-        Hit::SpaceDot(index) => format!("Espace {}", state.spaces.get(index)?.name),
+        Hit::Space => format!("Current space: {}", state.space().name),
+        Hit::SpaceDot(index) => format!("Space: {}", state.spaces.get(index)?.name),
         Hit::Group(id) => {
             let group = state.space().groups.iter().find(|g| g.id == id)?;
             let fold = if group.collapsed {
-                "replié"
+                "collapsed"
             } else {
-                "déplié"
+                "expanded"
             };
-            format!("Groupe {}, {fold}", group.name)
+            format!("Group {}, {fold}", group.name)
         }
         Hit::Tab(id) => state.tab(id)?.label().into(),
-        Hit::CloseTab(id) => format!("Fermer l’onglet {}", state.tab(id)?.title),
-        Hit::NewTab => "Nouvel onglet".into(),
+        Hit::CloseTab(id) => format!("Close tab {}", state.tab(id)?.title),
+        Hit::NewTab => "New tab".into(),
         Hit::Address => {
-            let mut name = String::from("Adresse et recherche");
+            let mut name = String::from("Address and search");
             if let Some(tab) = state.active().filter(|t| t.page() != Some(Page::NewTab)) {
                 let (domain, rest) = display_parts(tab.shown_url());
-                name += &format!(" : {domain}{rest}");
+                name += &format!(": {domain}{rest}");
                 name += match tab.trust() {
-                    Trust::Secure => ", connexion sécurisée",
-                    Trust::Plain => ", connexion non sécurisée",
-                    Trust::Refused => ", certificat refusé",
+                    Trust::Secure => ", secure connection",
+                    Trust::Plain => ", connection not secure",
+                    Trust::Refused => ", certificate refused",
                     Trust::Internal | Trust::File | Trust::Unknown => "",
                 };
             }
             name
         }
-        Hit::Minimize => "Réduire".into(),
-        Hit::Maximize if maximized => "Restaurer".into(),
-        Hit::Maximize => "Agrandir".into(),
-        Hit::Close => "Fermer".into(),
+        Hit::Minimize => "Minimise".into(),
+        Hit::Maximize if maximized => "Restore".into(),
+        Hit::Maximize => "Maximise".into(),
+        Hit::Close => "Close".into(),
         _ => tip(state, hit)?.title,
     };
     Some(name)
@@ -160,7 +160,7 @@ mod tests {
         }
         assert_eq!(
             name(&state, Hit::Maximize, true).as_deref(),
-            Some("Restaurer")
+            Some("Restore")
         );
         assert!(!enabled(&state, Hit::Forward));
     }

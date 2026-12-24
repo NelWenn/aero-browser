@@ -56,10 +56,7 @@ pub enum Row {
 }
 
 /// Texte d'une question, sur deux lignes.
-pub const UNSAVED: [&str; 2] = [
-    "Les modifications que vous avez apportées",
-    "ne seront peut-être pas enregistrées.",
-];
+pub const UNSAVED: [&str; 2] = ["The changes you made on this page", "may not be saved."];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Menu {
@@ -111,7 +108,7 @@ impl Menu {
             match row {
                 Row::Entry(entry) => out.targets.push(Target {
                     name: if entry.mark == Mark::Check {
-                        format!("{}, sélectionné", entry.label)
+                        format!("{}, selected", entry.label)
                     } else {
                         entry.label.clone()
                     },
@@ -134,7 +131,7 @@ impl Menu {
                     out.targets
                         .extend(ThemeMode::ALL.into_iter().zip(segments(rect)).map(
                             |(mode, rect)| Target {
-                                name: format!("Apparence : {}", mode.label()),
+                                name: format!("Appearance: {}", mode.label()),
                                 help: "",
                                 rect,
                                 command: Command::SetTheme(mode),
@@ -146,13 +143,9 @@ impl Menu {
                     let step = (rect.w - 8.0) / WorkspaceColor::ALL.len() as f32;
                     for (index, color) in WorkspaceColor::ALL.into_iter().enumerate() {
                         let cell = Rect::new(rect.x + 4.0 + index as f32 * step, y, step, height);
-                        let chosen = if color == *current {
-                            ", sélectionné"
-                        } else {
-                            ""
-                        };
+                        let chosen = if color == *current { ", selected" } else { "" };
                         out.targets.push(Target {
-                            name: format!("Couleur {}{chosen}", color.label()),
+                            name: format!("Colour: {}{chosen}", color.label()),
                             help: "",
                             rect: cell.centered(30.0),
                             command: Command::Recolor(*named, color),
@@ -161,7 +154,7 @@ impl Menu {
                     }
                 }
                 Row::Question { leave, .. } => {
-                    let choices = [("Annuler", false), (*leave, true)];
+                    let choices = [("Cancel", false), (*leave, true)];
                     out.targets
                         .extend(choices.into_iter().zip(buttons(rect)).map(
                             |((name, leave), rect)| Target {
@@ -271,48 +264,38 @@ pub fn main_menu() -> Menu {
         compact: false,
         rows: vec![
             Row::Brand,
-            entry(Icon::Plus, "Nouvel onglet", "Ctrl+T", Command::NewTab),
-            entry(
-                Icon::Layers,
-                "Nouvel espace de travail",
-                "",
-                Command::NewSpace,
-            ),
+            entry(Icon::Plus, "New tab", "Ctrl+T", Command::NewTab),
+            entry(Icon::Layers, "New space", "", Command::NewSpace),
             Row::Separator,
             entry(
                 Icon::Star,
-                "Favoris",
+                "Favourites",
                 "Ctrl+Shift+O",
                 Command::OpenPage(Page::Favorites),
             ),
             entry(
                 Icon::History,
-                "Historique",
+                "History",
                 "Ctrl+H",
                 Command::OpenPage(Page::History),
             ),
             entry(
                 Icon::Download,
-                "Téléchargements",
+                "Downloads",
                 "Ctrl+J",
                 Command::OpenPage(Page::Downloads),
             ),
             entry(
                 Icon::Settings,
-                "Paramètres",
+                "Settings",
                 "Ctrl+,",
                 Command::OpenPage(Page::Settings),
             ),
             Row::Separator,
             Row::Appearance,
             Row::Separator,
-            entry(
-                Icon::Info,
-                "À propos d’AERO",
-                "",
-                Command::OpenPage(Page::About),
-            ),
-            entry(Icon::Power, "Quitter", "Alt+F4", Command::Quit),
+            entry(Icon::Info, "About AERO", "", Command::OpenPage(Page::About)),
+            entry(Icon::Power, "Quit", "Alt+F4", Command::Quit),
         ],
     }
 }
@@ -322,24 +305,24 @@ pub fn tab_menu(state: &State, id: TabId) -> Menu {
     let pinned = tab.is_some_and(|t| t.pinned);
     let favorite = tab.is_some_and(|t| state.is_favorite(&t.url));
     let (pin_icon, pin_label) = if pinned {
-        (Icon::PinOff, "Désépingler l’onglet")
+        (Icon::PinOff, "Unpin tab")
     } else {
-        (Icon::Pin, "Épingler l’onglet")
+        (Icon::Pin, "Pin tab")
     };
     let star_label = if favorite {
-        "Retirer des favoris"
+        "Remove from favourites"
     } else {
-        "Ajouter aux favoris"
+        "Add to favourites"
     };
     let grouping = submenu(
         Icon::Palette,
-        "Ranger dans un groupe",
+        "Add to group",
         true,
         Command::OpenGroupingMenu(id),
     );
     let move_to = submenu(
         Icon::Layers,
-        "Déplacer vers l’espace",
+        "Move to space",
         state.spaces.len() > 1,
         Command::OpenMoveMenu(id),
     );
@@ -348,21 +331,21 @@ pub fn tab_menu(state: &State, id: TabId) -> Menu {
         compact: true,
         rows: vec![
             entry(pin_icon, pin_label, "", Command::TogglePin(id)),
-            entry(Icon::Copy, "Dupliquer l’onglet", "", Command::Duplicate(id)),
+            entry(Icon::Copy, "Duplicate tab", "", Command::Duplicate(id)),
             entry(Icon::Star, star_label, "", Command::FavoriteTab(id)),
             grouping,
             move_to,
             Row::Separator,
-            entry(Icon::X, "Fermer l’onglet", "Ctrl+W", Command::CloseTab(id)),
+            entry(Icon::X, "Close tab", "Ctrl+W", Command::CloseTab(id)),
             entry(
                 Icon::CircleX,
-                "Fermer les autres onglets",
+                "Close other tabs",
                 "",
                 Command::CloseOthers(id),
             ),
             entry(
                 Icon::ChevronsRight,
-                "Fermer les onglets à droite",
+                "Close tabs to the right",
                 "",
                 Command::CloseRight(id),
             ),
@@ -376,17 +359,12 @@ pub fn list_menu() -> Menu {
         width: 254.0,
         compact: true,
         rows: vec![
-            entry(Icon::Plus, "Nouvel onglet", "Ctrl+T", Command::NewTab),
-            entry(
-                Icon::Layers,
-                "Nouvel espace de travail",
-                "",
-                Command::NewSpace,
-            ),
+            entry(Icon::Plus, "New tab", "Ctrl+T", Command::NewTab),
+            entry(Icon::Layers, "New space", "", Command::NewSpace),
             Row::Separator,
             entry(
                 Icon::Star,
-                "Gérer les favoris",
+                "Manage favourites",
                 "Ctrl+Shift+O",
                 Command::OpenPage(Page::Favorites),
             ),
@@ -414,27 +392,27 @@ fn space_rows(
 }
 
 pub fn space_menu(state: &State) -> Menu {
-    let mut rows = vec![Row::Section("Espaces de travail")];
+    let mut rows = vec![Row::Section("Spaces")];
     rows.extend(space_rows(state, Command::SelectSpace).map(|(_, row)| row));
     rows.push(Row::Separator);
     let shown = Named::Space(state.current);
     rows.push(Row::Colors(shown, state.space().color));
     rows.push(entry(
         Icon::Pencil,
-        "Renommer cet espace",
+        "Rename this space",
         "",
         Command::AskName(shown),
     ));
     if state.spaces.len() > 1 {
         rows.push(entry(
             Icon::X,
-            "Supprimer cet espace",
+            "Delete this space",
             "",
             Command::RemoveSpace(state.current),
         ));
     }
     rows.push(Row::Separator);
-    rows.push(entry(Icon::Plus, "Nouvel espace", "", Command::NewSpace));
+    rows.push(entry(Icon::Plus, "New space", "", Command::NewSpace));
     Menu {
         width: 260.0,
         compact: false,
@@ -443,7 +421,7 @@ pub fn space_menu(state: &State) -> Menu {
 }
 
 pub fn move_menu(state: &State, id: TabId) -> Menu {
-    let mut rows = vec![Row::Section("Déplacer vers")];
+    let mut rows = vec![Row::Section("Move to")];
     let targets = space_rows(state, |index| Command::MoveToSpace(id, index));
     rows.extend(
         targets
@@ -467,38 +445,23 @@ pub fn group_menu(state: &State, id: u32) -> Menu {
         .collect();
     let folded = group.is_some_and(|g| g.collapsed);
     rows.extend([
-        entry(
-            Icon::Pencil,
-            "Renommer le groupe",
-            "",
-            Command::AskName(named),
-        ),
-        entry(
-            Icon::Plus,
-            "Nouvel onglet dans le groupe",
-            "",
-            Command::OpenInGroup(id),
-        ),
+        entry(Icon::Pencil, "Rename group", "", Command::AskName(named)),
+        entry(Icon::Plus, "New tab in group", "", Command::OpenInGroup(id)),
         entry(
             if folded {
                 Icon::ChevronDown
             } else {
                 Icon::ChevronRight
             },
-            if folded { "Déplier" } else { "Replier" },
+            if folded { "Expand" } else { "Collapse" },
             "",
             Command::ToggleGroup(id),
         ),
         Row::Separator,
-        entry(
-            Icon::Layers,
-            "Dissoudre le groupe",
-            "",
-            Command::Ungroup(id),
-        ),
+        entry(Icon::Layers, "Ungroup tabs", "", Command::Ungroup(id)),
         entry(
             Icon::CircleX,
-            "Fermer les onglets du groupe",
+            "Close tabs in group",
             "",
             Command::CloseGroup(id),
         ),
@@ -517,7 +480,7 @@ pub fn grouping_menu(state: &State, id: TabId) -> Menu {
         .filter(|t| !t.pinned)
         .and_then(|t| t.group)
         .filter(|own| state.space().groups.iter().any(|g| g.id == *own));
-    let mut rows = vec![Row::Section("Ranger dans")];
+    let mut rows = vec![Row::Section("Add to")];
     rows.extend(state.space().shown_groups().map(|group| {
         Row::Entry(Entry {
             icon: None,
@@ -533,16 +496,11 @@ pub fn grouping_menu(state: &State, id: TabId) -> Menu {
             command: Command::SetGroup(id, Some(group.id)),
         })
     }));
-    rows.push(entry(
-        Icon::Plus,
-        "Nouveau groupe",
-        "",
-        Command::NewGroup(id),
-    ));
+    rows.push(entry(Icon::Plus, "New group", "", Command::NewGroup(id)));
     if own.is_some() {
         rows.push(entry(
             Icon::X,
-            "Retirer du groupe",
+            "Remove from group",
             "",
             Command::SetGroup(id, None),
         ));
@@ -561,44 +519,44 @@ pub fn site_menu(tab: &Tab, certificate: Option<(String, String)>, paste: bool) 
         Trust::Internal => (
             Icon::Shield,
             false,
-            "Page d’AERO",
-            "Elle fait partie du navigateur.",
+            "AERO page",
+            "It is part of the browser.",
         ),
         Trust::Secure => (
             Icon::Lock,
             false,
-            "Connexion sécurisée",
-            "Vos échanges avec ce site sont chiffrés.",
+            "Secure connection",
+            "What you send and receive is encrypted.",
         ),
         Trust::Plain => (
             Icon::LockOpen,
             true,
-            "Connexion non sécurisée",
-            "N’y saisissez ni mot de passe ni carte.",
+            "Connection not secure",
+            "Don’t enter passwords or card numbers.",
         ),
         Trust::Refused => (
             Icon::ShieldAlert,
             true,
-            "Certificat refusé",
-            "L’identité du site n’est pas vérifiée.",
+            "Certificate refused",
+            "The site’s identity is not verified.",
         ),
         Trust::File => (
             Icon::FileText,
             false,
-            "Fichier de cet ordinateur",
-            "Il ne vient pas du web.",
+            "File on this computer",
+            "It doesn’t come from the web.",
         ),
         Trust::Unknown => (
             Icon::Globe,
             false,
-            "Sécurité inconnue",
-            "Le site n’a pas encore répondu.",
+            "Security unknown",
+            "The site hasn’t answered yet.",
         ),
     };
     let mut lines = vec![state.to_string(), detail.to_string()];
     if let Some((issuer, end)) = certificate.filter(|_| tab.trust() == Trust::Secure) {
-        lines.push(format!("Certificat : {issuer}"));
-        lines.push(format!("Valable jusqu’au {end}"));
+        lines.push(format!("Certificate: {issuer}"));
+        lines.push(format!("Valid until {end}"));
     }
     Menu {
         width: 300.0,
@@ -613,14 +571,14 @@ pub fn site_menu(tab: &Tab, certificate: Option<(String, String)>, paste: bool) 
             Row::Separator,
             entry(
                 Icon::Copy,
-                "Copier l’adresse",
+                "Copy address",
                 "Ctrl+Shift+C",
                 Command::CopyAddress,
             ),
-            plain("Coller et aller", "", paste, Command::PasteAndGo),
+            plain("Paste and go", "", paste, Command::PasteAndGo),
             entry(
                 Icon::Pencil,
-                "Modifier l’adresse",
+                "Edit address",
                 "Ctrl+L",
                 Command::FocusAddress,
             ),
@@ -638,26 +596,26 @@ pub fn page_menu(state: &State, target: &PageTarget) -> Menu {
         let fix = |word: &String| act(word, "", true, PageAct::Correct(word.clone()));
         let mut rows: Vec<Row> = target.corrections.iter().take(4).map(fix).collect();
         let learn = PageAct::Learn(target.misspelled.clone());
-        rows.push(act("Ajouter au dictionnaire", "", true, learn));
+        rows.push(act("Add to dictionary", "", true, learn));
         blocks.push(rows);
     }
     if is_web(&target.link) {
         blocks.push(vec![
             entry(
                 Icon::Plus,
-                "Ouvrir dans un nouvel onglet",
+                "Open in new tab",
                 "",
                 Command::OpenLink(target.link.clone()),
             ),
             entry(
                 Icon::Copy,
-                "Copier l’adresse du lien",
+                "Copy link address",
                 "",
                 Command::CopyText(target.link.clone()),
             ),
             entry(
                 Icon::Download,
-                "Enregistrer la cible du lien",
+                "Save link target",
                 "",
                 Command::Page(PageAct::Save(target.link.clone())),
             ),
@@ -667,19 +625,19 @@ pub fn page_menu(state: &State, target: &PageTarget) -> Menu {
         blocks.push(vec![
             entry(
                 Icon::Plus,
-                "Ouvrir l’image dans un onglet",
+                "Open image in new tab",
                 "",
                 Command::OpenLink(target.image.clone()),
             ),
             entry(
                 Icon::Copy,
-                "Copier l’adresse de l’image",
+                "Copy image address",
                 "",
                 Command::CopyText(target.image.clone()),
             ),
             entry(
                 Icon::Download,
-                "Enregistrer l’image",
+                "Save image",
                 "",
                 Command::Page(PageAct::Save(target.image.clone())),
             ),
@@ -697,7 +655,7 @@ pub fn page_menu(state: &State, target: &PageTarget) -> Menu {
         }
         entry(
             Icon::Search,
-            &format!("Chercher « {short} » sur {}", engine().label()),
+            &format!("Search {} for “{short}”", engine().label()),
             "",
             Command::OpenInNewTab(search_url(&selected)),
         )
@@ -705,24 +663,19 @@ pub fn page_menu(state: &State, target: &PageTarget) -> Menu {
     if target.editable {
         let [undo, redo, cut, copy, paste, all] = target.can;
         blocks.push(vec![
-            act("Annuler", "Ctrl+Z", undo, PageAct::Undo),
-            act("Rétablir", "Ctrl+Y", redo, PageAct::Redo),
+            act("Undo", "Ctrl+Z", undo, PageAct::Undo),
+            act("Redo", "Ctrl+Y", redo, PageAct::Redo),
         ]);
         blocks.push(vec![
-            act("Couper", "Ctrl+X", cut, PageAct::Cut),
-            act("Copier", "Ctrl+C", copy, PageAct::Copy),
-            act("Coller", "Ctrl+V", paste, PageAct::Paste),
-            act(
-                "Coller sans la mise en forme",
-                "",
-                paste,
-                PageAct::PastePlain,
-            ),
-            act("Tout sélectionner", "Ctrl+A", all, PageAct::SelectAll),
+            act("Cut", "Ctrl+X", cut, PageAct::Cut),
+            act("Copy", "Ctrl+C", copy, PageAct::Copy),
+            act("Paste", "Ctrl+V", paste, PageAct::Paste),
+            act("Paste as plain text", "", paste, PageAct::PastePlain),
+            act("Select all", "Ctrl+A", all, PageAct::SelectAll),
         ]);
         blocks.extend(search.map(|row| vec![row]));
     } else if let Some(search) = search {
-        let copy = entry(Icon::Copy, "Copier", "Ctrl+C", Command::Page(PageAct::Copy));
+        let copy = entry(Icon::Copy, "Copy", "Ctrl+C", Command::Page(PageAct::Copy));
         blocks.push(vec![copy, search]);
     }
     if blocks.is_empty() {
@@ -737,21 +690,21 @@ pub fn page_menu(state: &State, target: &PageTarget) -> Menu {
         blocks.push(vec![
             nav(
                 Icon::ArrowLeft,
-                "Page précédente",
+                "Back",
                 "Alt+←",
                 tab.is_some_and(|t| t.can_back),
                 Command::Back,
             ),
             nav(
                 Icon::ArrowRight,
-                "Page suivante",
+                "Forward",
                 "Alt+→",
                 tab.is_some_and(|t| t.can_forward),
                 Command::Forward,
             ),
             entry(
                 Icon::RotateCw,
-                "Actualiser",
+                "Reload",
                 "F5",
                 Command::Reload { hard: false },
             ),
@@ -759,12 +712,12 @@ pub fn page_menu(state: &State, target: &PageTarget) -> Menu {
         blocks.push(vec![
             entry(
                 Icon::Copy,
-                "Copier l’adresse",
+                "Copy address",
                 "Ctrl+Shift+C",
                 Command::CopyAddress,
             ),
-            act("Tout sélectionner", "Ctrl+A", true, PageAct::SelectAll),
-            act("Imprimer…", "Ctrl+P", true, PageAct::Print),
+            act("Select all", "Ctrl+A", true, PageAct::SelectAll),
+            act("Print…", "Ctrl+P", true, PageAct::Print),
         ]);
     }
     let mut rows = Vec::new();
@@ -783,13 +736,13 @@ pub fn page_menu(state: &State, target: &PageTarget) -> Menu {
 
 /// Question d'une page qui retient des modifications. `site` est vide s'il est inconnu.
 pub fn question(site: &str, reload: bool) -> Menu {
-    let leave = if reload { "Actualiser" } else { "Quitter" };
-    let site = if site.is_empty() { "cette page" } else { site };
+    let leave = if reload { "Reload" } else { "Leave" };
+    let site = if site.is_empty() { "this page" } else { site };
     Menu {
         width: 384.0,
         compact: false,
         rows: vec![Row::Question {
-            title: format!("{leave} {site} ?"),
+            title: format!("{leave} {site}?"),
             leave,
         }],
     }
@@ -814,8 +767,8 @@ pub fn field_in(bar: Rect) -> Rect {
 /// Barre de commande qui demande un nom.
 pub fn naming_bar(named: Named, width: f32) -> Menu {
     let label = match named {
-        Named::Group(_) => "Nom du groupe",
-        Named::Space(_) => "Nom de l’espace",
+        Named::Group(_) => "Group name",
+        Named::Space(_) => "Space name",
     };
     Menu {
         width,

@@ -519,7 +519,7 @@ impl Popup {
         let (r, (x, y)) = (target.rect, self.origin.get());
         let mut name = target.name.clone();
         if target.command == Command::SetTheme(self.look.get().1) {
-            name += ", sélectionné";
+            name += ", selected";
         }
         Some(Node {
             name,

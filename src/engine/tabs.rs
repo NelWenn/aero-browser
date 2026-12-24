@@ -403,7 +403,7 @@ impl Tabs {
             self.live.borrow_mut().retain(|l| l.key != key);
             self.alive.set(self.alive.get() - 1);
             if self.alive.get() == 0 {
-                controller::abort("échec de la création du navigateur CEF.");
+                controller::abort("CEF could not create the browser.");
             }
             return false;
         }

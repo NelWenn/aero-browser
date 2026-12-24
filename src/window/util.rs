@@ -8,7 +8,9 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
-use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows_sys::Win32::System::Registry::{
+    HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_MULTI_SZ, RegGetValueW,
+};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
@@ -96,6 +98,34 @@ pub fn system_dark() -> bool {
         )
     };
     status == 0 && value == 0
+}
+
+/// Langues choisies dans Windows, dans l'ordre, telles que CEF les attend : « fr-FR,en-GB ».
+/// Vide si Windows n'en annonce aucune.
+pub fn languages() -> String {
+    let key = wide(r"Control Panel\International\User Profile");
+    let name = wide("Languages");
+    let mut list = [0u16; 512];
+    let mut size = size_of_val(&list) as u32;
+    // SAFETY: chaînes terminées par zéro, taille du tampon annoncée en octets.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_MULTI_SZ,
+            ptr::null_mut(),
+            list.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if status != 0 {
+        return String::new();
+    }
+    // Une valeur par langue, séparées par zéro.
+    let tag = |t: &&str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let list = String::from_utf16_lossy(&list);
+    list.split('\0').filter(tag).collect::<Vec<_>>().join(",")
 }
 
 /// Paramètre d'accessibilité Windows « Effets d'animation ».

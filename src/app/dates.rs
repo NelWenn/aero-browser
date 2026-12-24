@@ -1,4 +1,4 @@
-//! Dates en français, sans dépendance : jours comptés depuis le 1er janvier 1970.
+//! Dates en anglais, sans dépendance : jours comptés depuis le 1er janvier 1970.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -24,39 +24,40 @@ fn civil(day: i64) -> (i64, usize, i64) {
     (year, month as usize, doy - (153 * mp + 2) / 5 + 1)
 }
 
-/// « 22 décembre 2026 ».
+/// « 22 December 2026 ».
 pub fn date(day: i64) -> String {
     const MONTHS: [&str; 12] = [
-        "janvier",
-        "février",
-        "mars",
-        "avril",
-        "mai",
-        "juin",
-        "juillet",
-        "août",
-        "septembre",
-        "octobre",
-        "novembre",
-        "décembre",
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
     ];
     let (year, month, day) = civil(day);
-    let day = if day == 1 {
-        "1er".to_string()
-    } else {
-        day.to_string()
-    };
     format!("{day} {} {year}", MONTHS[month - 1])
 }
 
-/// « Aujourd’hui », « Hier », sinon « Mardi 22 décembre 2026 ».
+/// « Today », « Yesterday », sinon « Tuesday 22 December 2026 ».
 pub fn day_label(day: i64, today: i64) -> String {
     const WEEK: [&str; 7] = [
-        "Jeudi", "Vendredi", "Samedi", "Dimanche", "Lundi", "Mardi", "Mercredi",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
     ];
     match today - day {
-        0 => "Aujourd’hui".into(),
-        1 => "Hier".into(),
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
         _ => format!("{} {}", WEEK[day.rem_euclid(7) as usize], date(day)),
     }
 }
@@ -67,12 +68,12 @@ mod tests {
 
     #[test]
     fn names_known_days() {
-        assert_eq!(date(0), "1er janvier 1970");
-        assert_eq!(date(11_016), "29 février 2000");
-        assert_eq!(date(-1), "31 décembre 1969");
+        assert_eq!(date(0), "1 January 1970");
+        assert_eq!(date(11_016), "29 February 2000");
+        assert_eq!(date(-1), "31 December 1969");
         // Jeudi 24 décembre 2026.
-        assert_eq!(day_label(20_811, 20_813), "Jeudi 24 décembre 2026");
-        assert_eq!(day_label(20_812, 20_813), "Hier");
-        assert_eq!(day_label(20_813, 20_813), "Aujourd’hui");
+        assert_eq!(day_label(20_811, 20_813), "Thursday 24 December 2026");
+        assert_eq!(day_label(20_812, 20_813), "Yesterday");
+        assert_eq!(day_label(20_813, 20_813), "Today");
     }
 }

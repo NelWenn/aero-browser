@@ -174,7 +174,7 @@ impl Downloads {
         match handling {
             Handling::Open | Handling::Show if item.state != Fetch::Done => {}
             Handling::Open | Handling::Show if !Path::new(&item.path).exists() => {
-                win32::toast(app, "Ce fichier a été déplacé ou supprimé");
+                win32::toast(app, "This file was moved or deleted");
             }
             // Windows vérifie lui-même un programme venu d'Internet (marque `Zone.Identifier`).
             Handling::Open => shell_open(app, &item.path, None),
@@ -218,6 +218,6 @@ fn shell_open(app: &Shell, file: &str, arguments: Option<&str>) {
     };
     // Au-delà de 32, l'ouverture a réussi.
     if result as usize <= 32 {
-        win32::toast(app, "Windows n’a pas pu ouvrir ce fichier");
+        win32::toast(app, "Windows couldn’t open this file");
     }
 }

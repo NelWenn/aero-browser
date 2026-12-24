@@ -199,7 +199,7 @@ impl Painter<'_> {
                 if !self.rail() && state.space().favorites.is_empty() {
                     let hint = self.s.layout.favorites;
                     c.round(hint, 13.0, p.tile);
-                    let text = "Vos favoris apparaîtront ici";
+                    let text = "Favourites will appear here";
                     c.text(text, SMALL, hint, p.secondary, Align::Center);
                 }
                 self.space(item, glow);
@@ -361,7 +361,7 @@ impl Painter<'_> {
             c.icon(Icon::Plus, r.center(), 18.0, color);
         } else {
             c.icon(Icon::Plus, (r.x + 19.0, r.center().1), 16.0, color);
-            c.text("Nouvel onglet", TITLE, title(r, true), color, Align::Left);
+            c.text("New tab", TITLE, title(r, true), color, Align::Left);
         }
     }
 
@@ -508,7 +508,7 @@ impl Painter<'_> {
         c.icon(icon, (r.x + 17.0, r.center().1), 14.0, color);
         let area = self.s.layout.address_text;
         let Some(tab) = tab else {
-            c.text("Rechercher…", DOMAIN, area, p.secondary, Align::Left);
+            c.text("Search…", DOMAIN, area, p.secondary, Align::Left);
             return;
         };
         let (mut domain, _) = display_parts(tab.shown_url());

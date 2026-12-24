@@ -133,7 +133,7 @@ impl Tab {
     pub fn label(&self) -> &str {
         let unnamed = || self.page().is_none() && self.title == fallback_title(&self.url);
         if self.loading && unnamed() {
-            "Chargement…"
+            "Loading…"
         } else {
             &self.title
         }
@@ -701,14 +701,14 @@ pub struct State {
 
 impl State {
     pub fn new(warm_limit: usize) -> Self {
-        let mut personal = Space::new("Personnel", WorkspaceColor::Blue);
+        let mut personal = Space::new("Personal", WorkspaceColor::Blue);
         // Raccourcis de départ des maquettes, jusqu'à la première session enregistrée.
         personal.favorites = [
             ("GitHub", "https://github.com/"),
             ("Rust", "https://www.rust-lang.org/"),
             ("Figma", "https://www.figma.com/"),
             ("Notion", "https://www.notion.com/"),
-            ("MDN", "https://developer.mozilla.org/fr/"),
+            ("MDN", "https://developer.mozilla.org/en-US/"),
             ("Linear", "https://linear.app/"),
             ("Vercel", "https://vercel.com/"),
             ("Are.na", "https://www.are.na/"),
@@ -746,35 +746,31 @@ impl State {
         let space = &mut self.spaces[self.current];
         space.groups.push(Group {
             id: group,
-            name: "Recherche".into(),
+            name: "Research".into(),
             color: WorkspaceColor::Sage,
             collapsed: false,
         });
         for (title, url, grouped) in [
             ("AERO", "aero://about/", false),
             (
-                "Logiciels calmes",
+                "Calm software",
                 "https://en.wikipedia.org/wiki/Calm_technology",
                 true,
             ),
             (
-                "Rust 2026 · Nouveautés",
+                "Rust 2026 · What’s new",
                 "https://blog.rust-lang.org/",
                 true,
             ),
             (
                 "MDN — Fetch API",
-                "https://developer.mozilla.org/fr/docs/Web/API/Fetch_API",
+                "https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API",
                 true,
             ),
-            (
-                "Linear — Feuille de route",
-                "https://linear.app/roadmap",
-                false,
-            ),
+            ("Linear — Roadmap", "https://linear.app/roadmap", false),
             ("Figma — AERO UI", "https://www.figma.com/", false),
             ("GitHub — aero-browser", "https://github.com/", false),
-            ("Are.na — Références", "https://www.are.na/", false),
+            ("Are.na — References", "https://www.are.na/", false),
         ] {
             let mut tab = self.make_tab(url.to_string());
             tab.title = title.to_string();
@@ -1130,7 +1126,7 @@ impl State {
                     .filter(|t| !t.failed && is_web(&t.url))
                     .cloned()
                 else {
-                    fx.push(Effect::Toast("Cette page ne peut pas devenir un favori"));
+                    fx.push(Effect::Toast("This page can’t be a favourite"));
                     return;
                 };
                 // Un favori ne garde jamais le mot de passe contenu dans une adresse.
@@ -1138,14 +1134,14 @@ impl State {
                 let favorites = &mut self.spaces[self.current].favorites;
                 if let Some(at) = favorites.iter().position(|f| f.url == url) {
                     favorites.remove(at);
-                    fx.push(Effect::Toast("Retiré des favoris"));
+                    fx.push(Effect::Toast("Removed from favourites"));
                 } else {
                     favorites.push(Favorite {
                         title: tab.title,
                         url,
                         favicon: tab.favicon,
                     });
-                    fx.push(Effect::Toast("Ajouté aux favoris"));
+                    fx.push(Effect::Toast("Added to favourites"));
                 }
             }
             Command::TogglePin(id) => {
@@ -1234,7 +1230,7 @@ impl State {
                 if space.index(id).is_some() {
                     space.groups.push(Group {
                         id: group,
-                        name: "Nouveau groupe".into(),
+                        name: "New group".into(),
                         color,
                         collapsed: false,
                     });
@@ -1318,13 +1314,13 @@ impl State {
                 } else if self.current > index {
                     self.current -= 1;
                 }
-                fx.push(Effect::Toast("Ses onglets ont rejoint l’espace voisin"));
+                fx.push(Effect::Toast("Its tabs moved to the space next to it"));
             }
             Command::NewSpace => {
                 let count = self.spaces.len();
                 let color = WorkspaceColor::ALL[count % WorkspaceColor::ALL.len()];
                 self.spaces
-                    .push(Space::new(&format!("Espace {}", count + 1), color));
+                    .push(Space::new(&format!("Space {}", count + 1), color));
                 self.command(Command::SelectSpace(count), fx);
                 fx.push(Effect::AskName(Named::Space(count)));
             }
@@ -1403,7 +1399,7 @@ impl State {
                 let busy = self.downloads.iter().any(Download::active);
                 if busy && !std::mem::replace(&mut self.warned, true) {
                     fx.push(Effect::Toast(
-                        "Un téléchargement est en cours : fermez encore pour l’interrompre",
+                        "A download is running: close again to stop it",
                     ));
                 } else {
                     self.close_window(fx);
@@ -1477,9 +1473,9 @@ impl State {
         }
         if known != Some(state) {
             fx.extend(match (state, known) {
-                (Fetch::Running, None) => Some(Effect::Toast("Téléchargement commencé")),
-                (Fetch::Done, _) => Some(Effect::Toast("Téléchargement terminé")),
-                (Fetch::Failed, _) => Some(Effect::Toast("Téléchargement interrompu")),
+                (Fetch::Running, None) => Some(Effect::Toast("Download started")),
+                (Fetch::Done, _) => Some(Effect::Toast("Download finished")),
+                (Fetch::Failed, _) => Some(Effect::Toast("Download interrupted")),
                 _ => None,
             });
         }
@@ -2423,26 +2419,21 @@ mod tests {
             titles(&state)[..4],
             [
                 "AERO",
-                "[Recherche]",
-                "Logiciels calmes",
-                "Rust 2026 · Nouveautés"
+                "[Research]",
+                "Calm software",
+                "Rust 2026 · What’s new"
             ]
         );
         run(&mut state, Command::ActivateIndex(1));
-        assert_eq!(state.active().unwrap().title, "Logiciels calmes");
+        assert_eq!(state.active().unwrap().title, "Calm software");
         let group = state.space().groups[0].id;
         run(&mut state, Command::ToggleGroup(group));
         assert_eq!(
             titles(&state)[..4],
-            [
-                "AERO",
-                "[Recherche]",
-                "Logiciels calmes",
-                "Linear — Feuille de route"
-            ]
+            ["AERO", "[Research]", "Calm software", "Linear — Roadmap"]
         );
         run(&mut state, Command::ActivateLast);
-        assert_eq!(state.active().unwrap().title, "Are.na — Références");
+        assert_eq!(state.active().unwrap().title, "Are.na — References");
         run(&mut state, Command::Cycle { back: false });
         assert_eq!(state.active().unwrap().title, "AERO");
     }
@@ -2451,10 +2442,7 @@ mod tests {
     fn spaces_keep_their_own_tabs() {
         let (mut state, ids) = with_tabs(2);
         run(&mut state, Command::NewSpace);
-        assert_eq!(
-            (state.current, state.space().name.as_str()),
-            (1, "Espace 2")
-        );
+        assert_eq!((state.current, state.space().name.as_str()), (1, "Space 2"));
         assert_eq!(state.active().unwrap().page(), Some(Page::NewTab));
         run(&mut state, Command::SelectSpace(0));
         assert_eq!(state.active_id(), Some(ids[1]));
@@ -2470,7 +2458,7 @@ mod tests {
         let before = state.space().favorites.len();
         assert_eq!(
             run(&mut state, Command::ToggleFavorite),
-            vec![Effect::Toast("Ajouté aux favoris")]
+            vec![Effect::Toast("Added to favourites")]
         );
         assert!(state.is_favorite("https://site0.fr/"));
         run(&mut state, Command::ToggleFavorite);
@@ -2551,7 +2539,7 @@ mod tests {
             })
         };
         assert_eq!(send(&mut state, Fetch::Stopped), []);
-        let started = [Effect::Toast("Téléchargement commencé")];
+        let started = [Effect::Toast("Download started")];
         assert_eq!(send(&mut state, Fetch::Running), started);
         assert_eq!(send(&mut state, Fetch::Running), []);
         run(&mut state, Command::ClearDownloads);

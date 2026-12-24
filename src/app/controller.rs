@@ -331,7 +331,7 @@ impl App {
         match effect {
             Effect::Create { tab, url } => {
                 if !self.tabs.create(self, tab, &url, opened) {
-                    win32::toast(self, "L’onglet n’a pas pu être créé");
+                    win32::toast(self, "The tab couldn’t be created");
                 }
             }
             Effect::Show(tab) => {
