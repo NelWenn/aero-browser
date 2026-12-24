@@ -2,7 +2,7 @@
 
 Mis à jour : 24 décembre 2026
 
-AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et historique reviennent au redémarrage. Les onglets se déplacent à la souris, les téléchargements fonctionnent, la page Paramètres agit et le clic droit a les couleurs d'AERO. La fenêtre a les boutons de Windows 11, AERO a son logo et l'interface est en anglais. Prochain travail : les essais sur plusieurs écrans, puis un vrai PC x64.
+AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et historique reviennent au redémarrage. Les onglets se déplacent à la souris, les téléchargements fonctionnent, la page Paramètres agit et le clic droit a les couleurs d'AERO. La fenêtre a les boutons de Windows 11, AERO a son logo et l'interface est en anglais. La navigation et l'adresse sont maintenant en haut de la page, et la barre latérale a trois modes : dépliée, compacte et immersive. Prochain travail : les essais sur plusieurs écrans, puis un vrai PC x64.
 
 <!-- Lu par « AERO Suivi.exe ». [x] fait et vérifié, [~] en cours, [ ] à faire. -->
 
@@ -14,12 +14,12 @@ AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et hist
 
 ## Étape 1 : fenêtre et identité visuelle
 - [x] Fenêtre translucide et page flottante arrondie
-- [x] Navigation dans la barre latérale, boutons de fenêtre de Windows 11 en haut à droite
-- [x] Barre latérale développée, réduite et masquée
+- [x] Navigation et adresse en haut de la page, avec les boutons de Windows 11
+- [x] Barre latérale dépliée, compacte et immersive
 - [x] Thèmes clair, sombre et système
 - [x] Menus, ombres et animations
 - [x] Dessin par la carte graphique, au rythme de l'écran
-- [x] Barre latérale masquée qui revient au survol du bord
+- [x] Mode immersif : la barre latérale flotte au-dessus de la page au survol du bord
 - [x] Logo, identité visuelle et icône du programme
 - [ ] Essais sur plusieurs écrans et aux échelles 125 et 150 %
 

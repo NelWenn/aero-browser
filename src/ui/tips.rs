@@ -33,12 +33,14 @@ pub fn tip(state: &State, hit: Hit) -> Option<Tip> {
     match hit {
         Hit::Space if rail => beside(&state.space().name, "Space"),
         Hit::SpaceDot(index) => named(&state.spaces.get(index)?.name, "Space"),
-        Hit::SidebarToggle if state.sidebar == SidebarMode::Hidden => {
-            named("Keep the sidebar", "Ctrl+Shift+S")
+        Hit::SidebarToggle => {
+            let next = match state.sidebar {
+                SidebarMode::Expanded => "Compact sidebar",
+                SidebarMode::Rail => "Immersive mode",
+                SidebarMode::Hidden => "Show the sidebar",
+            };
+            named(next, "Ctrl+Shift+S")
         }
-        Hit::SidebarToggle if rail => beside("Hide the sidebar", "Ctrl+Shift+S"),
-        Hit::SidebarToggle => named("Compact sidebar", "Ctrl+Shift+S"),
-        Hit::ShowSidebar => named("Show the sidebar", "Ctrl+Shift+S"),
         Hit::Favorite(index) => {
             let favorite = state.space().favorites.get(index)?;
             named(&favorite.title, &display_parts(&favorite.url).0)
@@ -133,21 +135,21 @@ mod tests {
         let mut state = State::new(WARM_TABS);
         state.seed_demo();
         state.update(Event::Command(Command::ActivateIndex(1)));
-        for (mode, sidebar_w) in [
-            (SidebarMode::Expanded, state.sidebar_width),
-            (SidebarMode::Rail, RAIL),
-            (SidebarMode::Hidden, 0.0),
+        for (mode, fold, sidebar_w) in [
+            (SidebarMode::Expanded, 0.0, state.sidebar_width),
+            (SidebarMode::Rail, 1.0, RAIL),
+            (SidebarMode::Hidden, 0.0, 0.0),
         ] {
             state.sidebar = mode;
             let layout = compute(&Input {
                 state: &state,
                 size: DEFAULT_WINDOW,
-                mode,
+                fold,
                 sidebar_w,
-                strip: f32::from(mode != SidebarMode::Expanded),
+                floating: mode == SidebarMode::Hidden,
                 scroll: 0.0,
                 fullscreen: false,
-                peek: false,
+                address_w: 80.0,
             });
             let zones = layout.items.iter().map(|item| item.hit);
             for hit in zones.filter(|hit| hit.command().is_some()) {

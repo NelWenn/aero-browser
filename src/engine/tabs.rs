@@ -102,7 +102,7 @@ pub struct Tabs {
     parent: HWND,
     bounds: Cell<RECT>,
     /// Rayon des coins de la page, et ordonnée qui la met hors de la fenêtre, en pixels.
-    shape: Cell<(i32, i32)>,
+    shape: Cell<(i32, i32, i32)>,
     shown: Cell<Option<TabId>>,
     /// Instant où l'onglet affiché a été demandé, tant que sa page n'est pas à l'écran.
     awaited: Cell<Option<f64>>,
@@ -137,21 +137,23 @@ fn child(browser: &Browser) -> Option<HWND> {
     (!hwnd.is_null()).then_some(hwnd)
 }
 
-/// Arrondit la page. Sa région la suit : elle n'est refaite que si sa taille change.
-fn round_corners(hwnd: HWND, (width, height): (i32, i32), radius: i32) {
+/// Découpe la page à la forme de la carte : bas arrondi, haut contre la barre. Sa région la suit :
+/// elle n'est refaite que si sa taille change. `whole` : rien n'en dépasse.
+fn round_corners(hwnd: HWND, (width, height): (i32, i32), radius: i32, whole: bool) {
     let mut before = RECT::default();
     // SAFETY: fenêtre enfant CEF vivante ; Windows devient propriétaire de la région.
     unsafe {
         let rounded = GetWindowRgnBox(hwnd, &mut before) != 0;
-        let size = (before.right - before.left, before.bottom - before.top);
-        if rounded == (radius > 0) && (!rounded || size == (width, height)) {
+        if rounded == (radius > 0) && (!rounded || (before.right, before.bottom) == (width, height))
+        {
             return;
         }
         let region = match radius {
             0 => ptr::null_mut(),
-            r => CreateRoundRectRgn(0, 0, width + 1, height + 1, 2 * r, 2 * r),
+            r => CreateRoundRectRgn(0, -2 * r, width + 1, height + 1, 2 * r, 2 * r),
         };
-        SetWindowRgn(hwnd, region, 1);
+        // Pendant une animation, Windows compose la page déjà peinte : inutile de la redemander.
+        SetWindowRgn(hwnd, region, i32::from(whole));
     }
 }
 
@@ -247,7 +249,7 @@ impl Tabs {
         Self {
             parent,
             bounds: Cell::new(RECT::default()),
-            shape: Cell::new((0, 0)),
+            shape: Cell::new((0, 0, 0)),
             shown: Cell::new(None),
             awaited: Cell::new(None),
             leaving: Cell::new(None),
@@ -711,9 +713,10 @@ impl Tabs {
     fn put(&self, browser: &Browser, visible: bool, flags: SET_WINDOW_POS_FLAGS) {
         let Some(hwnd) = child(browser) else { return };
         let b = self.bounds.get();
-        let (radius, below) = self.shape.get();
+        let (radius, below, edge) = self.shape.get();
         let top = if visible { b.top } else { below };
-        round_corners(hwnd, (b.right - b.left, b.bottom - b.top), radius);
+        let size = (b.right.min(edge) - b.left, b.bottom - b.top);
+        round_corners(hwnd, size, radius, b.right <= edge);
         // SAFETY: fenêtre enfant CEF vivante, thread UI.
         unsafe {
             SetWindowPos(
@@ -807,7 +810,7 @@ impl Tabs {
     }
 
     /// Zone réservée à la page, en pixels de la fenêtre principale ; `shape` : voir ce champ.
-    pub fn place(&self, bounds: RECT, shape: (i32, i32)) {
+    pub fn place(&self, bounds: RECT, shape: (i32, i32, i32)) {
         let before = self.bounds.replace(bounds);
         self.shape.set(shape);
         let same = (before.left, before.top, before.right, before.bottom)

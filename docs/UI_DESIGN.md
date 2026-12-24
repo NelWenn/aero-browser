@@ -1,7 +1,7 @@
 # AERO Browser — Dossier de conception de l'interface
 
 > **Statut : version 2, validée. Étape UI 1 (coque visuelle) réalisée** sous Windows ARM64 ; écarts assumés dans l'ADR-016 de `docs/DECISIONS.md`, état et reste à faire dans `docs/CONTEXT.md`.
-> **Depuis le 24 décembre 2026, la fenêtre principale suit l'ADR-019** (mise en page d'Arc sur macOS) : ses cotes, ses couleurs et sa barre du haut remplacent celles décrites ici et dans les maquettes.
+> **Depuis le 24 décembre 2026, la fenêtre principale suit l'ADR-019** (mise en page d'Arc sur macOS) : ses cotes et ses couleurs remplacent celles décrites ici et dans les maquettes. La barre du haut et les trois modes de sidebar suivent l'ADR-025.
 > Le texte ci-dessous est la référence de conception : il décrit la cible, pas l'état du code.
 > Cette version intègre les compléments techniques (Direct2D, cycle de vie des onglets, sécurité du pont `aero://`, barre de titre), la bibliothèque d'icônes **Lucide** et les **maquettes graphiques** haute définition.
 

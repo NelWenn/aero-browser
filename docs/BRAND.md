@@ -68,7 +68,7 @@ The letters of the name are drawn for AERO and are not a font.
 
 ## Shape and layout
 
-- One continuous surface, with the page floating on it: 8 px margin, 12 px corners, a soft halo.
+- One continuous surface, with the page floating on it: 8 px margin, 12 px corners, a soft halo. Navigation and address sit at the top of the page card, as plain text rather than a field.
 - Rounded rows in the sidebar (11 px), square window buttons in the corner, because that is how Windows does it.
 - Icons are [Lucide](https://lucide.dev), stroke only, between 1.5 and 2 px. The window buttons use the icons supplied by Windows.
 
@@ -76,7 +76,7 @@ The letters of the name are drawn for AERO and are not a font.
 
 Movement explains where things go. It is never decoration.
 
-- The sidebar slides in 380 ms, list rows in 300 ms, both on a spring that does not bounce.
+- The sidebar folds in 380 ms, floats in over the page in 300 ms and leaves in 180 ms. List rows move in 300 ms. The springs do not bounce.
 - What you asked for appears first, then the movement finishes.
 - If Windows animations are turned off, nothing moves.
 

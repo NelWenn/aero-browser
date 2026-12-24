@@ -40,18 +40,20 @@ use crate::app::state::{Command, Event, Named, SIDEBAR_DEFAULT, SidebarMode, Sta
 use crate::app::suggest::suggest;
 use crate::logging::span;
 use crate::navigation::{Page, normalize_user_input, without_credentials};
-use crate::ui::layout::{self, BAR, DEFAULT_WINDOW, Hit, Input, Layout, MIN_WINDOW, Rect};
+use crate::ui::layout::{self, DEFAULT_WINDOW, Hit, Input, Layout, MIN_WINDOW, Rect};
 use crate::ui::menu::{self, Menu};
 use crate::ui::popup::Content;
-use crate::ui::render::Gfx;
+use crate::ui::render::{Canvas, Gfx};
 use crate::ui::shell::{self, Scene, title_is_cut};
 use crate::ui::tiles;
 use crate::ui::tips::{self, tip};
 use crate::ui::view::View;
 use crate::{log_debug, log_error, log_info, log_warn};
 
+mod float;
 mod gestures;
 
+use float::Float;
 use gestures::Grip;
 
 const CLASS: &str = "AeroBrowserMainWindow";
@@ -118,9 +120,9 @@ pub struct MainWindow {
     dragging: Cell<bool>,
     /// Onglet sous le bouton enfoncé.
     grip: Cell<Option<Grip>>,
-    /// La souris attend au bord que la sidebar masquée revienne, ou s'y trouve.
-    reaching: Cell<bool>,
-    /// Dernier instant où la souris était sur la sidebar revenue au survol.
+    /// Présente en mode immersif, où la sidebar flotte devant la page.
+    float: RefCell<Option<Rc<Float>>>,
+    /// Dernier instant où la souris était sur la sidebar flottante.
     near: Cell<f64>,
     /// Ce que le champ renomme, au lieu de chercher une adresse.
     naming: Cell<Option<Named>>,
@@ -166,7 +168,7 @@ impl MainWindow {
             animating: Cell::new(false),
             dragging: Cell::new(false),
             grip: Cell::new(None),
-            reaching: Cell::new(false),
+            float: RefCell::new(None),
             near: Cell::new(0.0),
             naming: Cell::new(None),
             windowed: Cell::new(None),
@@ -228,11 +230,13 @@ impl MainWindow {
         let area = self.px(r.inset(-6.0, -6.0));
         // SAFETY: fenêtre vivante, rectangle valide.
         unsafe { InvalidateRect(self.hwnd, &area, 0) };
+        float::invalidate(self, Some(r.inset(-6.0, -6.0)));
     }
 
     pub fn invalidate_all(&self) {
         // SAFETY: fenêtre vivante.
         unsafe { InvalidateRect(self.hwnd, ptr::null(), 0) };
+        float::invalidate(self, None);
     }
 
     pub fn invalidate_hit(&self, hit: Hit) {
@@ -504,27 +508,28 @@ pub fn relayout(app: &App) {
     let (layout, page, editing) = {
         let state = app.state.borrow();
         let view = w.view.borrow();
-        let (mode, sidebar_w, strip) = view.sidebar(&state, time);
+        let (fold, sidebar_w) = view.sidebar(&state, time);
         let size = (width as f32 / scale, height as f32 / scale);
         let layout = layout::compute(&Input {
             state: &state,
             size,
-            mode,
+            fold,
             sidebar_w,
-            strip,
+            floating: view.peek,
             scroll: view.scroll,
             fullscreen: view.fullscreen,
-            peek: view.peeking(),
+            address_w: shell::address_width(&w.gfx, &state),
         });
         let mut page = layout.content;
         if !view.fullscreen {
-            let (side, strip) = view.page_offset((sidebar_w, strip), time);
-            let settled = layout::page(size, side, strip);
+            let settled = layout::page(size, view.page_side(sidebar_w, time));
             (page.w, page.h) = (settled.w, settled.h);
         }
         (layout, page, view.editing)
     };
-    let shape = ((layout.radius * scale).round() as i32, height);
+    // Rayon de la carte, bord de la fenêtre et bord droit de la carte, en pixels.
+    let edge = w.px(layout.content).right;
+    let shape = ((layout.radius * scale).round() as i32, height, edge);
     let held = w.view.borrow().focus;
     let focus = held.and_then(|hit| layout.successor(&w.layout.borrow(), hit));
     {
@@ -542,6 +547,7 @@ pub fn relayout(app: &App) {
         }
     }
     app.tabs.place(w.px(page), shape);
+    float::follow(app);
     if editing {
         // Après la page, qui passe devant tout ce qui l'entoure.
         let bar = w.layout.borrow().command();
@@ -590,12 +596,33 @@ fn paint(app: &App) {
     if width == 0 || height == 0 {
         return;
     }
+    draw(
+        app,
+        w.hwnd,
+        &w.screen,
+        &ps.rcPaint,
+        |hwnd, size| Screen::new(&w.gfx, hwnd, size),
+        shell::paint,
+    );
+}
+
+/// Refait la zone `dirty` (pixels) d'une surface de la fenêtre, créée au besoin par `make`.
+fn draw(
+    app: &App,
+    hwnd: HWND,
+    slot: &RefCell<Option<Screen>>,
+    dirty: &RECT,
+    make: impl FnOnce(windows::Win32::Foundation::HWND, (u32, u32)) -> windows::core::Result<Screen>,
+    content: impl FnOnce(&Canvas, &Scene, Rect),
+) {
+    let w = &app.window;
+    let (width, height) = client_size(hwnd);
     let (size, scale) = ((width as u32, height as u32), w.scale.get());
     let area = windows::Win32::Foundation::RECT {
-        left: ps.rcPaint.left,
-        top: ps.rcPaint.top,
-        right: ps.rcPaint.right,
-        bottom: ps.rcPaint.bottom,
+        left: dirty.left,
+        top: dirty.top,
+        right: dirty.right,
+        bottom: dirty.bottom,
     };
     let (state, view, layout) = (app.state.borrow(), w.view.borrow(), w.layout.borrow());
     let scene = Scene {
@@ -605,31 +632,34 @@ fn paint(app: &App) {
         glass: w.glass,
         now: now(),
     };
-    let mut slot = w.screen.borrow_mut();
+    let mut slot = slot.borrow_mut();
     let fresh = slot.is_none();
     let drawn = match slot.take() {
         Some(screen) => Ok(screen),
-        None => Screen::new(&w.gfx, windows::Win32::Foundation::HWND(w.hwnd), size),
+        None => make(windows::Win32::Foundation::HWND(hwnd), size),
     }
     .and_then(|mut screen| {
         let sent = screen.paint(&w.gfx, size, area, scale, |c, dirty| {
-            shell::paint(c, &scene, dirty)
+            content(c, &scene, dirty)
         })?;
         *slot = Some(screen);
         Ok(sent)
     });
+    let again = |area: *const RECT| {
+        // SAFETY: fenêtre vivante, rectangle valide ou nul.
+        unsafe { InvalidateRect(hwnd, area, 0) };
+    };
     match drawn {
         Ok(true) => {}
         Ok(false) => {
-            // SAFETY: fenêtre vivante, rectangle valide.
-            unsafe { InvalidateRect(w.hwnd, &ps.rcPaint, 0) };
+            again(dirty);
             w.animate();
         }
         Err(error) => {
             log_warn!("paint_failed", code = error.code().0);
             // Carte graphique réinitialisée : tout est à refaire, une seule fois.
             if !fresh {
-                w.invalidate_all();
+                again(ptr::null());
             }
         }
     }
@@ -659,6 +689,7 @@ fn frame(app: &App) {
     for r in rects {
         w.invalidate(r);
     }
+    float::pose(app);
     if !more {
         w.animating.set(false);
         clock::stop(w.hwnd);
@@ -836,17 +867,16 @@ pub fn leave(app: &App, from: Option<Hit>, back: bool) {
 /// F6 : barre latérale, adresse, page.
 fn cycle_focus(app: &App, back: bool) {
     let w = &app.window;
-    let sidebar_edge = w.layout.borrow().sidebar.right();
     let first = {
         let layout = w.layout.borrow();
-        let in_sidebar = |h: Hit| layout.rect(h).is_some_and(|r| r.x < sidebar_edge);
         let active = app
             .state
             .borrow()
             .active_id()
             .map(Hit::Tab)
             .filter(|h| layout.rect(*h).is_some());
-        active.or_else(|| layout.next_focus(None, false).filter(|h| in_sidebar(*h)))
+        // Repliée ou masquée, elle garde au moins son bouton.
+        active.or_else(|| layout.next_focus(None, false))
     };
     let order = match (w.focus.get(), back) {
         (Focus::Page, false) | (Focus::Address, true) => first,
@@ -1224,7 +1254,8 @@ fn show_tip(app: &App) {
         return;
     };
     // Un titre déjà lisible en entier n'a pas besoin d'infobulle.
-    if let (Hit::Tab(id), Some(SidebarMode::Expanded)) = (hit, w.layout.borrow().mode) {
+    let folded = w.layout.borrow().fold > 0.0;
+    if let (Hit::Tab(id), false) = (hit, folded) {
         let state = app.state.borrow();
         if !state.tab(id).is_some_and(|t| title_is_cut(&w.gfx, t, r)) {
             return;
@@ -1727,7 +1758,7 @@ fn mouse_move(app: &App, at: (i32, i32)) {
     }
     gestures::reach_edge(app, at);
     hover(app, w.hit(at));
-    track_leave(w.hwnd, 0);
+    track_leave(float::under(app, at), 0);
 }
 
 fn wheel(app: &App, delta: i16, at: (i32, i32)) {
@@ -1897,7 +1928,7 @@ fn nc_hit_test(app: &App, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             Some(Hit::Close) => HTCLOSE,
             Some(Hit::Maximize) => HTMAXBUTTON,
             Some(Hit::Minimize) => HTMINBUTTON,
-            _ if y < BAR && layout.hit(x, y).is_none() => HTCAPTION,
+            _ if y < layout.content.y && layout.hit(x, y).is_none() => HTCAPTION,
             _ => HTCLIENT,
         }
     };
@@ -2027,6 +2058,7 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
             // `WM_PAINT` passe après tous les messages de CEF : l'image arriverait en retard.
             // SAFETY: fenêtre vivante.
             unsafe { UpdateWindow(hwnd) };
+            float::update(app);
             clock::drawn(hwnd);
         }
         WM_TIMER => match wparam {
@@ -2047,6 +2079,7 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
                 // SAFETY: minuterie à un coup.
                 unsafe { KillTimer(hwnd, TIMER_SPARE) };
                 app.tabs.prepare(app);
+                float::prepare(app);
                 if !w.rehearsed.replace(true) {
                     rehearse(app);
                 }
@@ -2075,9 +2108,9 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
             // SAFETY: structures valides.
             let over = unsafe {
                 GetCursorPos(&mut at);
-                let over = WindowFromPoint(at) == hwnd;
+                let over = WindowFromPoint(at);
                 ScreenToClient(hwnd, &mut at);
-                over
+                over == float::under(app, (at.x, at.y))
             };
             let (x, y) = w.dip((at.x, at.y));
             let under = {
@@ -2158,7 +2191,8 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
         // la touche suivante.
         WM_SYSCOMMAND if wparam as u32 & 0xFFF0 == SC_KEYMENU && lparam == 0 => {}
         WM_SYSCOMMAND if wparam as u32 & 0xFFF0 == SC_KEYMENU && lparam == ' ' as LPARAM => {
-            open_system_menu(hwnd, w.to_screen(layout::GAP, BAR));
+            let top = w.layout.borrow().content.y;
+            open_system_menu(hwnd, w.to_screen(layout::GAP, top));
         }
         WM_SYSCHAR => {
             // Un raccourci déjà traité ne doit pas émettre le bip des menus.
@@ -2248,6 +2282,7 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
         }
         WM_MOVE => {
             app.tabs.window_moved();
+            float::follow(app);
             hide_tip(app);
             hide_toast(app);
             follow_command_bar(app);

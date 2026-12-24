@@ -229,7 +229,7 @@ pub fn settings(data: &Snapshot) -> String {
                     data,
                     (
                         "Sidebar",
-                        "When hidden, it slides back when the pointer touches the left edge.",
+                        "In immersive mode, it floats over the page when the pointer touches the left edge.",
                     ),
                     "sidebar",
                     SIDEBARS.map(|(m, label)| (m.key(), label, m == data.sidebar)),

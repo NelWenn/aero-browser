@@ -58,7 +58,8 @@ AERO.exe (bootstrap.exe CEF)
 | `src/ui/{layout,view,anim,menu,tips,tiles,shadow,icons}.rs` | Géométrie, état d'affichage éphémère, animations, contenu des menus, infobulles, pastilles, ombres, icônes | pur |
 | `src/ui/{render,shell,popup}.rs` | Primitives Direct2D / DirectWrite ; dessin de la fenêtre et des surfaces flottantes | `windows` |
 | `src/window/win32.rs` | Fenêtre principale sans barre de titre native : cadre, souris, clavier, focus, DPI | `windows-sys` |
-| `src/window/win32/gestures.rs` | Glisser un onglet, barre masquée au survol | `windows-sys` |
+| `src/window/win32/gestures.rs` | Glisser un onglet, survol du bord en mode immersif | `windows-sys` |
+| `src/window/win32/float.rs` | Sidebar flottante du mode immersif | `windows-sys`, `windows` |
 | `src/window/clipboard.rs` | Texte du presse-papiers | `windows-sys` |
 | `src/window/screen.rs` | Image de la fenêtre principale : chaîne DXGI composée derrière la page (ADR-020) | `windows` |
 | `src/window/clock.rs` | Horloge des animations, au rythme de l'écran | `windows-sys` |

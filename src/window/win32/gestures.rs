@@ -1,4 +1,4 @@
-//! Gestes de la souris : glisser un onglet, faire revenir la sidebar masquée.
+//! Gestes de la souris : glisser un onglet, faire flotter la sidebar du mode immersif.
 
 use super::*;
 
@@ -8,10 +8,10 @@ const DRAG_START: f32 = 5.0;
 const SCROLL_EDGE: f32 = 20.0;
 const SCROLL_STEP: f32 = 6.0;
 const SCROLL_BEAT: u32 = 15;
-/// Temps passé au bord de la fenêtre avant que la sidebar masquée revienne (ms).
-const PEEK_BEAT: u32 = 120;
-/// Temps passé hors de la sidebar avant qu'elle reparte (ms).
-const PEEK_LEAVE: f64 = 250.0;
+/// Pendant que la sidebar flotte : intervalle entre deux regards à la souris, et temps passé
+/// hors d'elle avant qu'elle reparte (ms).
+const PEEK_BEAT: u32 = 50;
+const PEEK_LEAVE: f64 = 200.0;
 
 /// Onglet sous le bouton enfoncé.
 #[derive(Clone, Copy)]
@@ -124,12 +124,10 @@ pub(super) fn drop_tab(app: &App) -> bool {
     true
 }
 
-/// La souris atteint le bord de la page, sidebar masquée : elle revient si la souris y reste.
+/// La souris atteint le bord gauche en mode immersif : la sidebar vient aussitôt.
 pub(super) fn reach_edge(app: &App, at: (i32, i32)) {
-    let w = &app.window;
-    if at_edge(app, at) && !w.reaching.replace(true) {
-        // SAFETY: minuterie de cette fenêtre, arrêtée par `peek`.
-        unsafe { SetTimer(w.hwnd, TIMER_PEEK, PEEK_BEAT, None) };
+    if at_edge(app, at) {
+        peek(app);
     }
 }
 
@@ -137,40 +135,47 @@ fn at_edge(app: &App, at: (i32, i32)) -> bool {
     let w = &app.window;
     let hidden = app.state.borrow().sidebar == SidebarMode::Hidden;
     let ((x, y), view, layout) = (w.dip(at), w.view.borrow(), w.layout.borrow());
-    let inside = y > BAR && y < layout.window.h && x >= 0.0 && x < layout.content.x;
-    hidden && inside && !view.peek && !view.fullscreen
+    let (page, window) = (layout.content, layout.window);
+    let inside = y >= page.y && y < window.h && x >= 0.0 && x < page.x;
+    hidden && inside && !view.peek && !view.fullscreen && !view.panel_moving()
 }
 
-/// Battement du survol : ouvre la sidebar, puis la referme quand la souris l'a quittée.
+/// Fait flotter la sidebar, ou la renvoie quand la souris l'a quittée.
 pub(super) fn peek(app: &App) {
     let w = &app.window;
     let (at, time) = (w.pointer(), now());
     let open = w.view.borrow().peek;
     let next = if open {
         let (x, y) = w.dip(at);
-        let area = w.layout.borrow().sidebar;
-        let near = x >= 0.0 && x < area.right() + layout::GAP && area.contains(area.x, y);
+        let reach = w.layout.borrow().sidebar;
+        let near = reach.inset(-layout::GAP, -layout::GAP).contains(x, y);
         // Un menu, un nom en cours de saisie ou un onglet tenu la gardent ouverte.
         let held = w.menu.borrow().is_some() || w.grip.get().is_some();
         let view = w.view.borrow();
-        if near || held || view.pressed.is_some() || view.focus.is_some() {
+        let used = [view.pressed, view.focus].into_iter().flatten();
+        if near || held || used.into_iter().any(Hit::in_sidebar) {
             w.near.set(time);
         }
         !view.fullscreen && time - w.near.get() < PEEK_LEAVE
     } else {
         at_edge(app, at)
     };
-    w.reaching.set(next);
-    if !next {
+    if next {
         // SAFETY: minuterie de cette fenêtre.
+        unsafe { SetTimer(w.hwnd, TIMER_PEEK, PEEK_BEAT, None) };
+    } else {
+        // SAFETY: idem.
         unsafe { KillTimer(w.hwnd, TIMER_PEEK) };
     }
     if next != open {
         w.near.set(time);
-        let width = app.state.borrow().sidebar_width;
-        w.view.borrow_mut().start_peek(next, width, time);
+        float::prepare(app);
+        w.view.borrow_mut().start_peek(next, time);
+        // Hors de la fenêtre avant d'être montrée, puis dessinée avant de glisser.
+        float::pose(app);
         relayout(app);
-        w.invalidate_all();
+        float::invalidate(w, None);
+        float::update(app);
         w.animate();
     }
 }

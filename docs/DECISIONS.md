@@ -176,7 +176,7 @@
 - **Téléchargements** : CEF transfère, le modèle garde la liste. Un fichier n'en remplace jamais un autre (`nom (1).ext`), son nom est assaini, 20 transferts au plus en même temps. La marque Internet de Windows (`Zone.Identifier`, zone 3) est posée par Chromium, vérifié sur un disque NTFS. Un dossier réseau peut ne pas la conserver.
 - **Onglet fermé pendant un transfert** : CEF n'annonce plus rien d'un transfert dont le navigateur est détruit. La page fermée est donc gardée, cachée et muette, jusqu'à la fin, puis détruite. Un onglet ouvert seulement pour un téléchargement se ferme tout seul. Fermer AERO pendant un transfert demande un second essai.
 - **Menu du clic droit** : celui d'AERO remplace celui de Chromium dans les onglets ; une fenêtre indépendante garde celui de Chromium.
-- **Barre masquée au survol** : elle pousse la page au lieu de la couvrir, car la page est une fenêtre opaque posée devant la coque (ADR-012). La page n'est pas redimensionnée.
+- **Barre masquée au survol** : elle flotte au-dessus de la page depuis l'ADR-025.
 - **Vitesse** : un seul passage du parcours court de l'ADR-020, sans comparaison à la suite avec la version précédente. Écart entre deux images animées : 8 ms (médiane) ; première page au démarrage : 906 ms ; mémoire privée : 343 Mo en fin de parcours court.
 
 ## ADR-023 : Identité d'AERO
@@ -191,3 +191,15 @@
 - **Langue des sites** : elle ne suit plus l'interface. AERO annonce aux sites les langues choisies dans Windows (`util::languages`), au lieu d'une liste française fixe. Sans réponse de Windows, il annonce `en-GB`.
 - **Textes de Chromium** (boîtes de dialogue, champs de formulaire) : `en-GB`, fixé par `settings::LOCALE`.
 - **Noms déjà enregistrés** : un espace nommé « Personnel » garde son nom. AERO ne renomme rien dans une session existante.
+
+## ADR-025 : Barre dans la carte de la page et sidebar flottante
+- **Demande** : navigation et adresse en haut de la page comme dans Dia, et trois modes de sidebar : déplié, compact, immersif (24 décembre 2026). Remplace la bande de navigation et la sidebar réduite de l'ADR-019.
+- **Barre** : 44 DIP, dans la carte de la page, présente dans les trois modes. De gauche à droite : précédent, suivant, actualiser, domaine en texte simple, puis favori, menu et boutons de Windows. La zone de l'adresse a la largeur de son texte : le reste de la barre déplace la fenêtre. Le rouge de « Fermer » suit le coin de la carte.
+- **Bouton de la sidebar** : au même point de l'écran dans les trois modes, pour les parcourir sans bouger la souris.
+- **Compact** : 60 DIP, cellules de 40 DIP au même pas. Déplié et compact sont deux dispositions complètes ; pendant le repli, un élément commun glisse de l'une à l'autre et les autres fondent. Les textes gardent leur largeur et sont découpés : DirectWrite n'a rien à recomposer à chaque image.
+- **Immersif** : la sidebar flotte au-dessus de la page dès que la souris touche le bord gauche, et repart 200 ms après sa sortie. Un menu ouvert, un onglet tenu ou le clavier la retiennent. La page ne bouge pas.
+- **Fenêtre superposée** : la sidebar flottante est une fenêtre possédée (`WS_POPUP`) avec sa propre image DirectComposition. Une fenêtre enfant ne convient pas : Windows découpe la page autour d'elle, et l'ombre laisse voir un rectangle gris. Elle partage la carte graphique, la géométrie et le traitement de la souris de la fenêtre principale.
+- **Glisser sans redessiner** : la position et l'opacité sont confiées à Windows (`IDCompositionVisual`, `IDCompositionEffectGroup`). La fenêtre est créée d'avance en mode immersif : le premier survol n'attend rien.
+- **Page pendant le repli** : elle garde la plus grande de ses deux tailles et n'est redimensionnée qu'une fois ; sa région la coupe au bord de la carte entre-temps.
+- **Pièges évités** : `BeginPaint` rend toujours un rectangle vide pour une fenêtre `WS_EX_NOREDIRECTIONBITMAP` superposée, d'où `GetUpdateRect` avant lui. `Present1` refuse un rectangle vide (`DXGI_ERROR_INVALID_CALL`). Remonter la sidebar à chaque calcul la ferait passer devant ses propres menus : elle ne prend le premier plan qu'en arrivant.
+- **Mesures** (Windows ARM64, 2400 × 1560 px, écran à 120 Hz, sans carte graphique dédiée), écart entre deux images : sidebar flottante, 9 à 12 ms, 28 ms au pire, même sur une machine saturée ; repli, 12 à 15 ms, 29 ms au pire. Sur une machine saturée, le repli monte à 13–25 ms avec des pauses de 80 à plus de 300 ms : c'est le seul mouvement qui redessine la fenêtre et replace la page. À refaire sur un vrai PC.

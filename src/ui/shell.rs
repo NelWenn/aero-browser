@@ -1,15 +1,15 @@
-//! Dessin de la fenêtre principale (ADR-019) : fond translucide teinté, carte de la page,
-//! sidebar, bande du haut, boutons de fenêtre.
+//! Dessin de la fenêtre principale (ADR-025) : fond translucide teinté, carte de la page et sa
+//! barre, sidebar ancrée ou flottante, boutons de fenêtre.
 //!
 //! Lit le modèle et la géométrie, ne décide de rien : aucun état n'est modifié ici.
 
 use super::anim::LOADER_TURN;
 use super::icons::Icon;
-use super::layout::{DIVIDER, Hit, Item, Layout, Rect};
+use super::layout::{DIVIDER, Hit, INDENT, Item, Layout, PAD, PAGE_RADIUS, Rect};
 use super::render::{Align, Canvas, Font, Gfx, IconStyle};
 use super::theme::{CLOSE, Palette, Rgba, WorkspaceColor, backdrop, rgba};
 use super::view::View;
-use crate::app::state::{Download, SidebarMode, State, Tab, Trust};
+use crate::app::state::{Download, State, Tab, Trust};
 use crate::navigation::{display_parts, keep_end};
 
 const SPACE: Font = Font::new(12.5, 650).tracked(-3);
@@ -32,26 +32,44 @@ pub struct Scene<'a> {
 }
 
 /// Rayon des surfaces de survol et de focus de chaque zone.
-fn radius(hit: Hit, rail: bool) -> f32 {
+fn radius(hit: Hit) -> f32 {
     match hit {
-        Hit::Tab(_) if rail => 13.0,
-        Hit::Address | Hit::Tab(_) | Hit::NewTab | Hit::Group(_) => 11.0,
+        Hit::Tab(_) | Hit::NewTab | Hit::Group(_) => 11.0,
         Hit::Favorite(_) => 13.0,
         Hit::Minimize | Hit::Maximize | Hit::Close => 4.0,
         Hit::Space | Hit::AddTab | Hit::History | Hit::Downloads | Hit::Settings => 10.0,
-        _ => 8.0,
+        _ => 9.0,
     }
 }
+
+/// Milieu des icônes de la sidebar, depuis le bord de leur zone.
+const COLUMN: f32 = 20.0;
 
 /// Place du titre dans la ligne d'un onglet, entre l'icône et la croix.
 fn title(r: Rect, pinned: bool) -> Rect {
     let trailing = if pinned { 10.0 } else { 34.0 };
-    Rect::new(r.x + 37.0, r.y, r.w - 37.0 - trailing, r.h)
+    let width = r.w - COLUMN * 2.0 - trailing;
+    Rect::new(r.x + COLUMN * 2.0, r.y, width.max(0.0), r.h)
 }
 
 /// Vrai si le titre d'un onglet est coupé dans sa ligne `r`.
 pub fn title_is_cut(gfx: &Gfx, tab: &Tab, r: Rect) -> bool {
     gfx.measure(tab.label(), TITLE) > title(r, tab.pinned).w
+}
+
+/// Texte de la barre : le domaine seul. La saisie se fait dans la barre de commande.
+fn address(state: &State) -> Option<String> {
+    let tab = state.active().filter(|t| !t.is_blank())?;
+    Some(display_parts(tab.shown_url()).0)
+}
+
+const PROMPT: &str = "Search or enter an address";
+
+/// Largeur de ce texte.
+pub fn address_width(gfx: &Gfx, state: &State) -> f32 {
+    let text = address(state);
+    gfx.measure(text.as_deref().unwrap_or(PROMPT), DOMAIN)
+        .ceil()
 }
 
 struct Painter<'a> {
@@ -62,40 +80,42 @@ struct Painter<'a> {
     dirty: Rect,
 }
 
-/// Dessine toute la fenêtre dans la zone `dirty`.
+impl<'a> Painter<'a> {
+    fn new(c: &'a Canvas<'a>, scene: &'a Scene<'a>, dirty: Rect) -> Self {
+        let dark = scene.state.dark();
+        Self {
+            c,
+            s: scene,
+            p: scene.view.palette(dark, scene.now),
+            dark,
+            dirty,
+        }
+    }
+}
+
+/// Dessine la fenêtre dans la zone `dirty`, sans la sidebar flottante.
 pub fn paint(c: &Canvas, scene: &Scene, dirty: Rect) {
-    let dark = scene.state.dark();
-    let painter = Painter {
-        c,
-        s: scene,
-        p: scene.view.palette(dark, scene.now),
-        dark,
-        dirty,
-    };
+    let painter = Painter::new(c, scene, dirty);
     let layout = scene.layout;
     painter.page();
-    let in_sidebar = |i: &&Item| i.rect.x < layout.sidebar.right();
-    let fixed = || {
-        let items = layout
-            .items
-            .iter()
-            .filter(|i| !i.scrolls && !i.hit.window_button());
-        items.filter(|i| painter.visible(i.rect))
-    };
-    if painter.visible(layout.sidebar) {
-        c.clipped(layout.sidebar, |c| {
-            c.faded(scene.view.sidebar_opacity(scene.now), |_| {
-                fixed().filter(in_sidebar).for_each(|i| painter.item(i));
-                painter.list();
-            })
-        });
+    if !layout.floating && painter.visible(layout.sidebar) {
+        c.clipped(layout.sidebar, |_| painter.sidebar());
     }
-    fixed()
-        .filter(|i| !in_sidebar(i))
-        .for_each(|i| painter.item(i));
+    painter.fixed(false);
     painter.window_buttons();
     painter.loading_line();
-    painter.focus_ring();
+}
+
+/// Dessine la sidebar flottante, dans le repère de la fenêtre.
+pub fn paint_floating(c: &Canvas, scene: &Scene, dirty: Rect) {
+    let painter = Painter::new(c, scene, dirty);
+    let (p, r) = (&painter.p, scene.layout.sidebar);
+    painter.halo(r, PAGE_RADIUS, 18, p.page_shadow.fade(1.6));
+    // Posée sur la page, elle est opaque.
+    let [top, bottom] = painter.backdrop(false);
+    c.gradient(r, PAGE_RADIUS, 160.0, &[(0.0, top), (1.0, bottom)]);
+    c.ring(r, PAGE_RADIUS, 1.0, p.popover_border);
+    painter.sidebar();
 }
 
 impl Painter<'_> {
@@ -113,38 +133,80 @@ impl Painter<'_> {
         self.s.view.selection(tab.id, self.s.now)
     }
 
-    /// Fond teinté de la fenêtre et carte de la page, qui flotte dessus. La page la recouvre dès
-    /// qu'elle est dessinée ; ses bords restent ceux, lissés, de la carte.
+    /// Zones fixes de la sidebar ou de la barre.
+    fn fixed(&self, sidebar: bool) {
+        let items = self.s.layout.items.iter();
+        items
+            .filter(|i| !i.scrolls && !i.hit.window_button() && i.hit.in_sidebar() == sidebar)
+            .filter(|i| self.visible(i.rect))
+            .for_each(|i| self.item(i));
+        self.focus_ring(sidebar);
+    }
+
+    fn sidebar(&self) {
+        let fade = self.s.view.sidebar_opacity(self.s.now);
+        self.c.faded(fade, |_| {
+            self.list();
+            self.fixed(true);
+        });
+    }
+
+    /// Part visible de ce que la sidebar compacte n'a pas : textes, favoris, groupes.
+    fn unfolded(&self) -> f32 {
+        (1.0 - 2.0 * self.s.layout.fold).max(0.0)
+    }
+
+    /// Couleurs du fond, de haut en bas, teintées par l'espace.
+    fn backdrop(&self, glass: bool) -> [Rgba; 2] {
+        let color = self.s.state.space().color.color(self.dark);
+        let hue = self.s.view.hue(color, self.s.now);
+        backdrop(&self.p, hue, self.dark, glass)
+    }
+
+    /// Ombre d'un DIP par cercle : bien moins chère qu'un vrai flou sur toute la page.
+    fn halo(&self, r: Rect, radius: f32, reach: u8, ink: Rgba) {
+        for step in 0..reach {
+            let (grow, k) = (
+                f32::from(step) + 1.0,
+                1.0 - f32::from(step) / f32::from(reach),
+            );
+            let halo = Rect { y: r.y + 1.0, ..r }.inset(-grow, -grow);
+            self.c.ring(halo, radius + grow, 1.0, ink.fade(k * k));
+        }
+    }
+
+    /// Fond teinté de la fenêtre et carte de la page, qui flotte dessus avec sa barre. La page
+    /// en recouvre le bas dès qu'elle est dessinée ; ses bords restent ceux, lissés, de la carte.
     fn page(&self) {
-        let (c, p, layout, view) = (self.c, &self.p, self.s.layout, self.s.view);
-        let (r, radius) = (layout.content, layout.radius);
+        let (c, p, layout) = (self.c, &self.p, self.s.layout);
+        let (r, radius) = (layout.card(), layout.radius);
         if radius <= 0.0 {
-            c.fill(r, p.content);
+            c.fill(layout.content, p.content);
             return;
         }
-        let hue = view.hue(self.s.state.space().color.color(self.dark), self.s.now);
-        let [top, bottom] = backdrop(p, hue, self.dark, self.s.glass);
+        let [top, bottom] = self.backdrop(self.s.glass);
         c.gradient(layout.window, 0.0, 160.0, &[(0.0, top), (1.0, bottom)]);
         if !self.visible(r) {
             return;
         }
-        // Halo d'un DIP par cercle : bien moins cher qu'un vrai flou sur toute la page.
-        for step in 0..7 {
-            let (grow, k) = (step as f32 + 1.0, 1.0 - step as f32 / 7.0);
-            let halo = Rect { y: r.y + 1.0, ..r }.inset(-grow, -grow);
-            c.ring(halo, radius + grow, 1.0, p.page_shadow.fade(k * k));
-        }
+        self.halo(r, radius, 7, p.page_shadow);
         c.round(r, radius, p.content);
+        if self.visible(layout.bar) {
+            // La barre prolonge la page : même blanc en thème clair, un ton au-dessus en sombre.
+            let tone = p.content.lerp(p.raised, 0.6);
+            c.clipped(layout.bar, |c| c.round(r, radius, tone));
+            let line = layout.line();
+            c.fill(
+                Rect::new(line.x, line.y + 1.0, line.w, 1.0),
+                p.border_subtle,
+            );
+        }
     }
 
     /// Couleur d'accent des indicateurs, atténuée quand la fenêtre est inactive.
     fn indicator(&self) -> Rgba {
         let (p, active) = (&self.p, self.s.view.active_window);
         p.indicator.lerp(p.tertiary, if active { 0.0 } else { 0.5 })
-    }
-
-    fn rail(&self) -> bool {
-        self.s.layout.mode == Some(SidebarMode::Rail)
     }
 
     /// Fond de survol ; un appui le renforce.
@@ -155,8 +217,7 @@ impl Painter<'_> {
         } else {
             self.p.hover
         };
-        self.c
-            .round(r, radius(hit, self.rail()), color.fade(amount));
+        self.c.round(r, radius(hit), color.fade(amount));
     }
 
     fn icon_button(&self, item: &Item, icon: Icon, size: f32, rest: Rgba) {
@@ -196,11 +257,13 @@ impl Painter<'_> {
         let tab = state.active();
         match item.hit {
             Hit::Space => {
-                if !self.rail() && state.space().favorites.is_empty() {
-                    let hint = self.s.layout.favorites;
-                    c.round(hint, 13.0, p.tile);
-                    let text = "Favourites will appear here";
-                    c.text(text, SMALL, hint, p.secondary, Align::Center);
+                if state.space().favorites.is_empty() {
+                    c.faded(self.unfolded(), |c| {
+                        let hint = self.s.layout.favorites;
+                        c.round(hint, 13.0, p.tile);
+                        let text = "Favourites will appear here";
+                        c.text(text, SMALL, hint, p.secondary, Align::Center);
+                    });
                 }
                 self.space(item, glow);
             }
@@ -209,18 +272,22 @@ impl Painter<'_> {
                     return;
                 };
                 let color = space.color.color(self.dark);
-                if index == state.current {
-                    c.dot(r.center(), 4.0, color);
-                } else {
-                    let rest = p.tertiary.fade(0.5);
-                    c.dot(r.center(), 3.0 + glow, rest.lerp(color, glow));
-                }
+                c.faded(self.unfolded(), |c| {
+                    if index == state.current {
+                        c.dot(r.center(), 4.0, color);
+                    } else {
+                        let rest = p.tertiary.fade(0.5);
+                        c.dot(r.center(), 3.0 + glow, rest.lerp(color, glow));
+                    }
+                });
             }
-            Hit::SidebarToggle | Hit::ShowSidebar => {
-                self.icon_button(item, Icon::PanelLeft, 17.0, p.secondary)
+            Hit::SidebarToggle => self.icon_button(item, Icon::PanelLeft, 17.0, p.secondary),
+            Hit::Favorite(index) => {
+                c.faded(self.unfolded(), |_| self.favorite(item, index, glow));
             }
-            Hit::Favorite(index) => self.favorite(item, index, glow),
-            Hit::AddTab => self.icon_button(item, Icon::Plus, 17.0, p.secondary),
+            Hit::AddTab => c.faded(self.unfolded(), |_| {
+                self.icon_button(item, Icon::Plus, 17.0, p.secondary);
+            }),
             Hit::History => self.icon_button(item, Icon::History, 17.0, p.secondary),
             Hit::Downloads => self.downloads(item),
             Hit::Settings => self.icon_button(item, Icon::Settings, 17.0, p.secondary),
@@ -267,17 +334,15 @@ impl Painter<'_> {
         let space = self.s.state.space();
         let color = space.color.color(self.dark);
         self.hover(item.hit, r, glow);
-        if self.rail() {
-            c.dot(r.center(), 5.0, color);
-            return;
-        }
         let y = r.center().1;
-        c.dot((r.x + 18.0, y), 4.0, color);
-        let name = Rect::new(r.x + 34.0, r.y, r.w - 34.0 - 32.0, r.h);
-        let ink = p.secondary.lerp(p.text, glow);
-        c.text(&space.name, SPACE, name, ink, Align::Left);
-        let chevron = p.secondary.fade(glow);
-        c.icon(Icon::ChevronDown, (r.right() - 18.0, y), 16.0, chevron);
+        c.dot((r.x + COLUMN, y), 4.0 + self.s.layout.fold, color);
+        c.faded(self.unfolded(), |c| {
+            let name = Rect::new(r.x + 34.0, r.y, (r.w - 66.0).max(0.0), r.h);
+            let ink = p.secondary.lerp(p.text, glow);
+            c.text(&space.name, SPACE, name, ink, Align::Left);
+            let chevron = p.secondary.fade(glow);
+            c.icon(Icon::ChevronDown, (r.right() - 18.0, y), 16.0, chevron);
+        });
     }
 
     /// Tuile d'un favori, éclairée quand sa page est affichée.
@@ -286,7 +351,7 @@ impl Painter<'_> {
         let Some(favorite) = state.space().favorites.get(index) else {
             return;
         };
-        let radius = radius(item.hit, false);
+        let radius = radius(item.hit);
         let shown = state.active().is_some_and(|t| t.url == favorite.url);
         if shown {
             c.soft_shadow(r, radius, 1.0, p.tab_shadow);
@@ -316,11 +381,7 @@ impl Painter<'_> {
             Hit::NewTab => self.new_tab(item),
             Hit::Tab(id) => {
                 let Some(tab) = state.tab(id) else { return };
-                if self.rail() {
-                    self.rail_tab(item, tab)
-                } else {
-                    self.tab(item, tab)
-                }
+                self.tab(item, tab);
             }
             Hit::CloseTab(id) => {
                 let over = (self.glow(Hit::Tab(id)) + self.glow(item.hit)).min(1.0);
@@ -328,16 +389,15 @@ impl Painter<'_> {
                     return;
                 }
                 let glow = self.glow(item.hit);
+                // Sidebar compacte : une pastille au coin de la case.
+                let badge = self.s.layout.fold >= 1.0;
+                let radius = if badge { 9.0 } else { 7.0 };
                 self.c.faded(over, |c| {
-                    if self.rail() {
-                        c.round(item.rect, 9.0, self.p.raised);
-                        c.ring(item.rect, 9.0, 1.0, self.p.border_strong);
+                    if badge {
+                        c.round(item.rect, radius, self.p.raised);
+                        c.ring(item.rect, radius, 1.0, self.p.border_strong);
                     }
-                    c.round(
-                        item.rect,
-                        if self.rail() { 9.0 } else { 7.0 },
-                        self.p.hover_strong.fade(glow),
-                    );
+                    c.round(item.rect, radius, self.p.hover_strong.fade(glow));
                     let color = self.p.tertiary.lerp(self.p.text, glow);
                     c.icon(Icon::X, item.rect.center(), 16.0, color);
                 });
@@ -357,12 +417,9 @@ impl Painter<'_> {
         }
         self.hover(item.hit, r, glow);
         let color = p.secondary.lerp(p.text, glow);
-        if self.rail() {
-            c.icon(Icon::Plus, r.center(), 18.0, color);
-        } else {
-            c.icon(Icon::Plus, (r.x + 19.0, r.center().1), 16.0, color);
-            c.text("New tab", TITLE, title(r, true), color, Align::Left);
-        }
+        let size = 16.0 + 2.0 * self.s.layout.fold;
+        c.icon(Icon::Plus, (r.x + COLUMN, r.center().1), size, color);
+        self.label("New tab", TITLE, r, (false, true), color);
     }
 
     fn group(&self, item: &Item, name: &str, color: WorkspaceColor, collapsed: bool) {
@@ -370,11 +427,11 @@ impl Painter<'_> {
         let glow = self.glow(item.hit);
         self.hover(item.hit, r, glow);
         c.round(
-            Rect::new(r.x + 12.0, y - 7.0, 14.0, 14.0),
+            Rect::new(r.x + COLUMN - 7.0, y - 7.0, 14.0, 14.0),
             4.5,
             color.color(self.dark),
         );
-        c.text(name, GROUP, title(r, false), p.text, Align::Left);
+        self.label(name, GROUP, r, (false, false), p.text);
         let chevron = if collapsed {
             Icon::ChevronRight
         } else {
@@ -384,11 +441,30 @@ impl Painter<'_> {
         c.icon(chevron, (r.right() - 18.0, y), 16.0, ink);
     }
 
+    /// Texte d'une ligne. Quand la sidebar se replie, il garde sa largeur et la ligne le découpe :
+    /// DirectWrite n'a rien à recomposer à chaque image.
+    fn label(&self, text: &str, font: Font, r: Rect, (grouped, pinned): (bool, bool), ink: Rgba) {
+        let (c, visible) = (self.c, self.unfolded());
+        if visible <= 0.0 {
+            return;
+        }
+        let indent = if grouped { INDENT } else { 0.0 };
+        let row = Rect {
+            w: self.s.state.sidebar_width - 2.0 * PAD - indent,
+            ..r
+        };
+        let area = title(row, pinned);
+        c.faded(visible, |c| match self.s.layout.fold {
+            0.0 => c.text(text, font, area, ink, Align::Left),
+            _ => c.clipped(r, |c| c.text(text, font, area, ink, Align::Left)),
+        });
+    }
+
     /// Fond d'un onglet : survol, et par-dessus la sélection (0–1) avec son ombre.
     fn tab_surface(&self, r: Rect, hit: Hit, on: f32, over: f32) {
         self.hover(hit, r, over * (1.0 - on));
         if on > 0.0 {
-            let radius = radius(hit, self.rail());
+            let radius = radius(hit);
             self.c
                 .soft_shadow(r, radius, 1.0, self.p.tab_shadow.fade(on));
             self.c.round(r, radius, self.p.selected.fade(on));
@@ -409,20 +485,17 @@ impl Painter<'_> {
     }
 
     fn tab(&self, item: &Item, tab: &Tab) {
-        let (c, p, r) = (self.c, &self.p, item.rect);
+        let (p, r) = (&self.p, item.rect);
         let on = self.raised(tab);
         let over = (self.glow(item.hit) + self.glow(Hit::CloseTab(tab.id))).min(1.0);
         self.tab_surface(r, item.hit, on, over);
-        let icon = Rect::new(r.x + 10.0, r.center().1 - 9.0, 18.0, 18.0);
-        self.tab_icon(tab, icon, 5.0, 9.0);
+        // L'icône grandit un peu quand elle reste seule.
+        let fold = self.s.layout.fold;
+        let icon = Rect::new(r.x, r.y, COLUMN * 2.0, r.h).centered(18.0 + 4.0 * fold);
+        self.tab_icon(tab, icon, 5.0 + 1.5 * fold, 9.0 + 2.0 * fold);
         let color = p.secondary.lerp(p.text, over.max(on));
-        c.text(tab.label(), TITLE, title(r, tab.pinned), color, Align::Left);
-    }
-
-    fn rail_tab(&self, item: &Item, tab: &Tab) {
-        let over = (self.glow(item.hit) + self.glow(Hit::CloseTab(tab.id))).min(1.0);
-        self.tab_surface(item.rect, item.hit, self.raised(tab), over);
-        self.tab_icon(tab, item.rect.centered(22.0), 6.5, 11.0);
+        let grouped = tab.group.is_some() && !tab.pinned;
+        self.label(tab.label(), TITLE, r, (grouped, tab.pinned), color);
     }
 
     fn tab_icon(&self, tab: &Tab, r: Rect, radius: f32, font: f32) {
@@ -467,7 +540,7 @@ impl Painter<'_> {
             let line = self.s.layout.line();
             let (from, to) = self.s.view.line_span(self.s.now);
             let part = Rect::new(line.x + line.w * from, line.y, line.w * (to - from), line.h);
-            self.c.round(part, 1.0, self.p.indicator.fade(opacity));
+            self.c.fill(part, self.p.indicator.fade(opacity));
         }
     }
 
@@ -490,11 +563,11 @@ impl Painter<'_> {
         self.c.icon(Icon::X, center, 17.0, ink.fade(stop));
     }
 
-    /// Pastille d'adresse : le domaine seul. La saisie se fait dans la barre de commande.
+    /// Adresse : le domaine seul, posé sur la barre ; un fond n'apparaît qu'au survol.
     fn address(&self, item: &Item, tab: Option<&Tab>) {
         let (c, p, r) = (self.c, &self.p, item.rect);
-        let fill = p.tile.lerp(p.tile_hover, self.glow(item.hit));
-        c.round(r, radius(item.hit, false), fill);
+        let glow = self.glow(item.hit);
+        self.hover(item.hit, r, glow);
         let tab = tab.filter(|t| !t.is_blank());
         let (icon, color) = match tab.map(Tab::trust) {
             None => (Icon::Search, p.secondary),
@@ -505,13 +578,13 @@ impl Painter<'_> {
             Some(Trust::File) => (Icon::FileText, p.secondary),
             Some(Trust::Unknown) => (Icon::Globe, p.secondary),
         };
-        c.icon(icon, (r.x + 17.0, r.center().1), 14.0, color);
+        c.icon(icon, (r.x + 14.0, r.center().1), 14.0, color);
         let area = self.s.layout.address_text;
-        let Some(tab) = tab else {
-            c.text("Search…", DOMAIN, area, p.secondary, Align::Left);
+        let Some(mut domain) = address(self.s.state) else {
+            let ink = p.secondary.lerp(p.text, glow);
+            c.text(PROMPT, DOMAIN, area, ink, Align::Left);
             return;
         };
-        let (mut domain, _) = display_parts(tab.shown_url());
         let mut used = c.measure(&domain, DOMAIN);
         // Un domaine trop long perd son début, jamais sa fin.
         let mut kept = domain.chars().count();
@@ -557,18 +630,25 @@ impl Painter<'_> {
                 _ => ("\u{E922}", p.hover, p.text),
             };
             let ink = ink.fade(if pressed { 0.7 } else { 1.0 });
-            self.c.fill(item.rect, fill.fade(over));
+            // « Fermer » épouse le coin de la carte.
+            let r = item.rect;
+            let corner = Rect::new(r.x - PAGE_RADIUS, r.y, r.w + PAGE_RADIUS, r.h + PAGE_RADIUS);
+            self.c.clipped(r, |c| match item.hit {
+                Hit::Close => c.round(corner, PAGE_RADIUS, fill.fade(over)),
+                _ => c.fill(r, fill.fade(over)),
+            });
             let ink = rest.lerp(ink, over);
             self.c.text(symbol, GLYPH, item.rect, ink, Align::Center);
         }
     }
 
-    fn focus_ring(&self) {
-        let Some(hit) = self.s.view.focus else { return };
+    fn focus_ring(&self, sidebar: bool) {
+        let focus = self.s.view.focus.filter(|h| h.in_sidebar() == sidebar);
+        let Some(hit) = focus else { return };
         let Some(item) = self.s.layout.items.iter().find(|i| i.hit == hit) else {
             return;
         };
-        let ring = |c: &Canvas| c.ring(item.rect, radius(hit, self.rail()), 2.0, self.p.focus);
+        let ring = |c: &Canvas| c.ring(item.rect, radius(hit), 2.0, self.p.focus);
         if item.scrolls {
             self.c.clipped(self.s.layout.list, ring)
         } else {

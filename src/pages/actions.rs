@@ -66,7 +66,7 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
 pub const SIDEBARS: [(SidebarMode, &str); 3] = [
     (SidebarMode::Expanded, "Full"),
     (SidebarMode::Rail, "Compact"),
-    (SidebarMode::Hidden, "Hidden"),
+    (SidebarMode::Hidden, "Immersive"),
 ];
 
 #[cfg(test)]

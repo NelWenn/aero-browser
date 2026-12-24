@@ -1,7 +1,7 @@
 //! État d'affichage éphémère de la coque : survol, focus, défilement, animations.
 
 use super::anim::{self, Anim};
-use super::layout::{Hit, Item, Layout, RAIL, Rect};
+use super::layout::{Hit, Item, Layout, Rect, folded};
 use super::theme::{Palette, Rgba, palette};
 use crate::app::state::{SidebarMode, State, TabId};
 
@@ -13,22 +13,22 @@ const LINE_SWEEP: f64 = 1200.0;
 const LINE_PART: f32 = 0.3;
 const SCROLLBAR_HOLD: f64 = 800.0;
 
+/// Sidebar qui se replie, se masque ou revient.
 struct Panel {
-    from: SidebarMode,
-    to: SidebarMode,
-    width: Anim,
-    /// Bande du haut, 0–1.
-    strip: Anim,
-    /// Elle vient ou repart au survol.
-    peek: bool,
+    /// 0 : dépliée, 1 : compacte.
+    fold: Anim,
+    /// 0 : masquée, 1 : à côté de la page.
+    shown: Anim,
+    /// Plus petite largeur, au départ ou à l'arrivée.
+    low: f32,
 }
 
-/// `(largeur de la sidebar, part de la bande du haut)` au repos.
-fn resting(mode: SidebarMode, expanded_width: f32) -> (f32, f32) {
+/// `(repli, présence)` au repos.
+fn resting(mode: SidebarMode) -> (f32, f32) {
     match mode {
-        SidebarMode::Expanded => (expanded_width, 0.0),
-        SidebarMode::Rail => (RAIL, 1.0),
-        SidebarMode::Hidden => (0.0, 1.0),
+        SidebarMode::Expanded => (0.0, 1.0),
+        SidebarMode::Rail => (1.0, 1.0),
+        SidebarMode::Hidden => (0.0, 0.0),
     }
 }
 
@@ -77,8 +77,12 @@ pub struct View {
     pub typed: bool,
     pub maximized: bool,
     pub fullscreen: bool,
-    /// La sidebar masquée est revenue le temps d'un survol, posée devant la page.
+    /// La sidebar masquée flotte devant la page, le temps d'un survol.
     pub peek: bool,
+    /// Trajet de cette sidebar : 0, hors de la fenêtre ; 1, en place.
+    float: Anim,
+    /// Elle vient d'être ancrée : elle s'efface sur place au lieu de repartir.
+    docked: bool,
     /// Onglet glissé à la souris, et hauteur voulue de sa ligne.
     pub drag: Option<(TabId, f32)>,
     pub active_window: bool,
@@ -123,6 +127,8 @@ impl View {
             maximized: false,
             fullscreen: false,
             peek: false,
+            float: Anim::fixed(0.0),
+            docked: false,
             drag: None,
             active_window: true,
             motion,
@@ -210,95 +216,65 @@ impl View {
         }
     }
 
-    pub fn start_panel(
-        &mut self,
-        from: SidebarMode,
-        to_mode: SidebarMode,
-        expanded_width: f32,
-        now: f64,
-    ) {
-        let (width, strip) = match &self.panel {
-            Some(p) => (p.width.value(now), p.strip.value(now)),
-            None if self.peek => (expanded_width, 1.0),
-            None => resting(from, expanded_width),
+    pub fn start_panel(&mut self, from: SidebarMode, to: SidebarMode, full: f32, now: f64) {
+        if self.peek {
+            self.start_peek(false, now);
+            self.docked = true;
+        }
+        let (mut fold, shown) = match &self.panel {
+            Some(p) => (p.fold.value(now), p.shown.value(now)),
+            None => resting(from),
         };
-        self.peek = false;
-        let to = resting(to_mode, expanded_width);
-        self.slide((from, to_mode), (width, strip), to, false, now);
-    }
-
-    /// Fait revenir la sidebar masquée, ou la renvoie.
-    pub fn start_peek(&mut self, on: bool, expanded_width: f32, now: f64) {
-        let width = match &self.panel {
-            Some(p) => p.width.value(now),
-            None => f32::from(self.peek) * expanded_width,
-        };
-        self.peek = on;
-        let (from, to) = match on {
-            true => (SidebarMode::Hidden, SidebarMode::Expanded),
-            false => (SidebarMode::Expanded, SidebarMode::Hidden),
-        };
-        let target = (f32::from(on) * expanded_width, 1.0);
-        self.slide((from, to), (width, 1.0), target, true, now);
-    }
-
-    fn slide(
-        &mut self,
-        (from, to): (SidebarMode, SidebarMode),
-        (width, strip): (f32, f32),
-        (to_width, to_strip): (f32, f32),
-        peek: bool,
-        now: f64,
-    ) {
+        let (mut to_fold, to_shown) = resting(to);
+        // Une sidebar qui se masque garde sa forme ; absente, elle revient dans la nouvelle.
+        if to_shown == 0.0 {
+            to_fold = fold;
+        } else if shown == 0.0 {
+            fold = to_fold;
+        }
         let duration = self.ms(anim::PANEL);
         let slide = |from, to| Anim::new(from, to, now, duration).along(anim::SPRING);
+        let width = |fold, shown| folded(full, fold) * shown;
         self.panel = Some(Panel {
-            from,
-            to,
-            width: slide(width, to_width),
-            strip: slide(strip, to_strip),
-            peek,
+            fold: slide(fold, to_fold),
+            shown: slide(shown, to_shown),
+            low: width(fold, shown).min(width(to_fold, to_shown)),
         });
     }
 
-    /// `(contenu affiché, largeur visible, part de la bande du haut)` à cet instant.
-    pub fn sidebar(&self, state: &State, now: f64) -> (SidebarMode, f32, f32) {
-        match &self.panel {
-            Some(p) if !p.width.done(now) => {
-                // Un panneau qui se masque garde son contenu et glisse hors de la fenêtre.
-                let mode = if p.to == SidebarMode::Hidden {
-                    p.from
-                } else {
-                    p.to
-                };
-                (mode, p.width.value(now), p.strip.value(now))
-            }
-            _ if self.peek => (SidebarMode::Expanded, state.sidebar_width, 1.0),
-            _ => {
-                let (width, strip) = resting(state.sidebar, state.sidebar_width);
-                (state.sidebar, width, strip)
-            }
+    /// Fait flotter la sidebar masquée devant la page, ou la renvoie.
+    pub fn start_peek(&mut self, on: bool, now: f64) {
+        let (duration, curve) = match on {
+            true => (anim::FLOW, anim::SPRING),
+            false => (anim::STATE, anim::STANDARD),
+        };
+        (self.peek, self.docked) = (on, false);
+        let from = self.float.value(now);
+        self.float = Anim::new(from, f32::from(on), now, self.ms(duration)).along(curve);
+    }
+
+    /// Sidebar flottante : part encore hors de la fenêtre, et opacité.
+    pub fn floating(&self, now: f64) -> (f32, f32) {
+        let at = self.float.value(now);
+        if self.docked {
+            (0.0, at)
+        } else {
+            (1.0 - at, 1.0)
         }
     }
 
-    /// La sidebar visible n'est là que pour un survol, jusqu'à ce qu'elle ait disparu.
-    pub fn peeking(&self) -> bool {
-        self.panel.as_ref().map_or(self.peek, |p| p.peek)
+    /// `(repli, largeur visible à côté de la page)` à cet instant.
+    pub fn sidebar(&self, state: &State, now: f64) -> (f32, f32) {
+        let (fold, shown) = match &self.panel {
+            Some(p) if !p.fold.done(now) => (p.fold.value(now), p.shown.value(now)),
+            _ => resting(state.sidebar),
+        };
+        (fold, folded(state.sidebar_width, fold) * shown)
     }
 
-    /// Fondu du contenu de la sidebar quand elle change de forme.
+    /// Fondu du contenu de la sidebar quand l'espace change.
     pub fn sidebar_opacity(&self, now: f64) -> f32 {
-        let panel = match &self.panel {
-            Some(p)
-                if !p.width.done(now)
-                    && p.to != SidebarMode::Hidden
-                    && p.from != SidebarMode::Hidden =>
-            {
-                anim::ease(p.width.progress(now))
-            }
-            _ => 1.0,
-        };
-        panel * self.space.value(now)
+        self.space.value(now)
     }
 
     /// Vrai jusqu'à l'image qui suit la fin de l'animation : la page y prend sa taille définitive.
@@ -306,14 +282,12 @@ impl View {
         self.panel.is_some()
     }
 
-    /// Sidebar et bande à réserver pour la page. Pendant l'animation, la page garde la plus
+    /// Largeur de sidebar à réserver pour la page. Pendant l'animation, la page garde la plus
     /// grande de ses deux tailles : elle glisse et ne se recompose qu'une fois.
-    pub fn page_offset(&self, (sidebar_w, strip): (f32, f32), now: f64) -> (f32, f32) {
+    pub fn page_side(&self, sidebar_w: f32, now: f64) -> f32 {
         match &self.panel {
-            // Le survol pousse la page sans la recomposer.
-            _ if self.peek => (0.0, strip),
-            Some(p) if !p.width.done(now) => (p.width.low(), p.strip.low()),
-            _ => (sidebar_w, strip),
+            Some(p) if !p.fold.done(now) => p.low,
+            _ => sidebar_w,
         }
     }
 
@@ -333,7 +307,10 @@ impl View {
     /// Fait glisser les lignes de la liste vers leur nouvelle place quand un onglet s'ouvre, se
     /// ferme ou se range. Un changement d'espace ou de forme a déjà son propre fondu.
     pub fn flow(&mut self, before: &Layout, after: &Layout, now: f64) {
-        let other = before.mode != after.mode || !self.space.done(now) || self.panel.is_some();
+        let other = (before.floating, before.sidebar.w > 0.0)
+            != (after.floating, after.sidebar.w > 0.0)
+            || !self.space.done(now)
+            || self.panel.is_some();
         if other || !self.motion || before.items.is_empty() {
             self.moves.clear();
             self.fresh.clear();
@@ -500,7 +477,7 @@ impl View {
         {
             self.line.retarget(1.0, now, self.ms(anim::OVERLAY_IN));
         }
-        if self.panel.as_ref().is_some_and(|p| p.width.done(now)) {
+        if self.panel.as_ref().is_some_and(|p| p.fold.done(now)) {
             self.panel = None;
         }
         if self.theme.as_ref().is_some_and(|(_, fade)| fade.done(now)) {
@@ -514,7 +491,7 @@ impl View {
             || !self.moves.is_empty()
             || !self.fresh.is_empty()
             || self.fades().any(|(_, a)| !a.done(now))
-            || [&self.stop, &self.star, &self.space, &self.line]
+            || [&self.stop, &self.star, &self.space, &self.line, &self.float]
                 .iter()
                 .any(|a| !a.done(now))
             || self.scrollbar_opacity(now) > 0.0
@@ -533,6 +510,7 @@ mod tests {
         }
     }
     use crate::app::state::WARM_TABS;
+    use crate::ui::layout::RAIL;
 
     #[test]
     fn a_hover_repaints_only_its_own_zone_and_ends_with_a_last_image() {
@@ -560,22 +538,38 @@ mod tests {
     fn the_page_is_resized_once_per_sidebar_change() {
         let mut view = View::new(true);
         view.start_panel(SidebarMode::Expanded, SidebarMode::Rail, 264.0, 0.0);
-        let size = |view: &View, at| {
-            let (_, width, strip) = view.sidebar(&State::new(WARM_TABS), at);
-            view.page_offset((width, strip), at)
+        let mut state = State::new(WARM_TABS);
+        let size = |view: &View, state: &State, at| {
+            let (_, width) = view.sidebar(state, at);
+            view.page_side(width, at)
         };
         assert_eq!(
-            (size(&view, 0.0), size(&view, 110.0)),
-            ((RAIL, 0.0), (RAIL, 0.0)),
+            (size(&view, &state, 0.0), size(&view, &state, 110.0)),
+            (RAIL, RAIL),
             "la page prend d'emblée sa plus grande taille"
         );
         view.start_panel(SidebarMode::Rail, SidebarMode::Expanded, 264.0, 1000.0);
-        assert_eq!(size(&view, 1100.0).0, RAIL, "et ne rétrécit qu'à la fin");
+        assert!(
+            size(&view, &state, 1100.0) < 264.0,
+            "et ne rétrécit qu'à la fin"
+        );
         // Même si un onglet qui charge demande d'autres images ensuite.
         assert!(view.panel_moving(), "dernier recalage");
-        assert_eq!(size(&view, 1400.0), (264.0, 0.0));
+        assert_eq!(size(&view, &state, 1400.0), 264.0);
         view.frame(&Layout::default(), &[1], 1400.0);
         assert!(!view.panel_moving());
+
+        // Le survol en mode immersif ne touche jamais à la page.
+        state.sidebar = SidebarMode::Hidden;
+        view.start_peek(true, 2000.0);
+        assert_eq!(view.floating(2000.0), (1.0, 1.0));
+        assert_eq!(size(&view, &state, 2100.0), 0.0);
+        assert!(view.tick(2100.0) && !view.tick(2400.0));
+        assert_eq!(view.floating(2400.0), (0.0, 1.0));
+        // Ancrée, elle s'efface sur place pendant que la vraie arrive.
+        view.start_panel(SidebarMode::Hidden, SidebarMode::Expanded, 264.0, 3000.0);
+        let (out, opacity) = view.floating(3060.0);
+        assert!(!view.peek && out == 0.0 && opacity > 0.0 && opacity < 1.0);
     }
 
     #[test]
@@ -592,8 +586,8 @@ mod tests {
         assert!(!view.tick(240.0) && view.glow(Hit::Back, 240.0) == 0.0);
 
         view.start_panel(SidebarMode::Expanded, SidebarMode::Hidden, 264.0, 1000.0);
-        let (mode, width, _) = view.sidebar(&state, 1050.0);
-        assert!(mode == SidebarMode::Expanded && width > 0.0 && width < 264.0);
+        let (fold, width) = view.sidebar(&state, 1050.0);
+        assert!(fold == 0.0 && width > 0.0 && width < 264.0);
         assert!(!view.tick(1380.0));
     }
 

@@ -1,5 +1,5 @@
-//! Image de la fenêtre principale (ADR-020) : dessinée par la carte graphique dans une chaîne
-//! d'images que Windows compose derrière la page, avec son opacité.
+//! Image d'une fenêtre d'AERO (ADR-020) : dessinée par la carte graphique dans une chaîne
+//! d'images que Windows compose derrière ses fenêtres enfants, avec son opacité.
 //!
 //! Aucun appel n'attend l'écran ni Chromium : une image qui ne peut pas partir est refaite au
 //! battement suivant.
@@ -21,7 +21,16 @@ use windows::core::{Interface, Result};
 use crate::ui::layout::Rect;
 use crate::ui::render::{Canvas, Gfx, Kit};
 
+/// Carte graphique, commune aux surfaces de la fenêtre.
+#[derive(Clone)]
+struct Card {
+    d3d: ID3D11Device,
+    d2d: ID2D1Device,
+    composition: IDCompositionDevice,
+}
+
 pub struct Screen {
+    card: Card,
     swap: IDXGISwapChain1,
     context: ID2D1DeviceContext,
     kit: Kit,
@@ -31,12 +40,10 @@ pub struct Screen {
     room: (u32, u32),
     /// Zone de l'image précédente, absente du tampon qui revient.
     last: RECT,
-    /// La composition cesse avec eux.
-    _composition: (
-        IDCompositionDevice,
-        IDCompositionTarget,
-        IDCompositionVisual,
-    ),
+    visual: IDCompositionVisual,
+    effect: IDCompositionEffectGroup,
+    /// La composition cesse avec elle.
+    _target: IDCompositionTarget,
 }
 
 fn device(kind: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
@@ -85,7 +92,6 @@ fn union(a: RECT, b: RECT) -> RECT {
 
 impl Screen {
     pub fn new(gfx: &Gfx, hwnd: HWND, size: (u32, u32)) -> Result<Self> {
-        let room = (fit(size.0, 0), fit(size.1, 0));
         let kinds = match std::env::var("AERO_GPU").as_deref() {
             Ok("warp") => [D3D_DRIVER_TYPE_WARP; 2],
             _ => [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP],
@@ -93,15 +99,32 @@ impl Screen {
         let d3d = device(kinds[0]).or_else(|_| device(kinds[1]))?;
         let dxgi: IDXGIDevice1 = d3d.cast()?;
         // SAFETY: appels COM sur le thread UI, structures valides pendant chaque appel.
+        let card = unsafe {
+            Card {
+                d2d: gfx.factory.cast::<ID2D1Factory1>()?.CreateDevice(&dxgi)?,
+                composition: DCompositionCreateDevice(&dxgi)?,
+                d3d,
+            }
+        };
+        Self::on(card, hwnd, size)
+    }
+
+    /// Surface d'une autre fenêtre, sur la même carte graphique.
+    pub fn beside(&self, hwnd: HWND, size: (u32, u32)) -> Result<Self> {
+        Self::on(self.card.clone(), hwnd, size)
+    }
+
+    fn on(card: Card, hwnd: HWND, size: (u32, u32)) -> Result<Self> {
+        let room = (fit(size.0, 0), fit(size.1, 0));
+        // SAFETY: appels COM sur le thread UI, structures valides pendant chaque appel.
         unsafe {
-            let context = gfx
-                .factory
-                .cast::<ID2D1Factory1>()?
-                .CreateDevice(&dxgi)?
+            let context = card
+                .d2d
                 .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let dxgi: IDXGIDevice1 = card.d3d.cast()?;
             let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
             let swap = factory.CreateSwapChainForComposition(
-                &d3d,
+                &card.d3d,
                 &DXGI_SWAP_CHAIN_DESC1 {
                     Width: room.0,
                     Height: room.1,
@@ -119,11 +142,13 @@ impl Screen {
                 },
                 None,
             )?;
-            let composition: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
+            let composition = &card.composition;
             // Derrière les fenêtres enfants : la page et le champ d'adresse.
             let target = composition.CreateTargetForHwnd(hwnd, false)?;
             let visual = composition.CreateVisual()?;
             visual.SetContent(&swap)?;
+            let effect = composition.CreateEffectGroup()?;
+            visual.SetEffect(&effect)?;
             target.SetRoot(&visual)?;
             composition.Commit()?;
             let screen = Self {
@@ -133,7 +158,10 @@ impl Screen {
                 size: (0, 0),
                 room,
                 last: RECT::default(),
-                _composition: (composition, target, visual),
+                visual,
+                effect,
+                _target: target,
+                card,
             };
             screen.bind()?;
             Ok(screen)
@@ -161,6 +189,16 @@ impl Screen {
             self.context.SetTarget(&bitmap);
         }
         Ok(())
+    }
+
+    /// Décale l'image, en pixels, et règle son opacité : rien n'est redessiné.
+    pub fn pose(&self, x: f32, opacity: f32) -> Result<()> {
+        // SAFETY: objets de composition vivants, thread UI.
+        unsafe {
+            self.visual.SetOffsetX2(x.round())?;
+            self.effect.SetOpacity2(opacity)?;
+            self.card.composition.Commit()
+        }
     }
 
     /// Refait `dirty` (pixels). `draw` reçoit la zone à couvrir, en DIP. Faux si l'image n'a pas
@@ -203,6 +241,10 @@ impl Screen {
         let mut area = union(dirty, self.last);
         area.right = area.right.min(whole.right);
         area.bottom = area.bottom.min(whole.bottom);
+        // La page couvrait tout ce qui était à refaire ; une zone vide est une erreur pour DXGI.
+        if area.right <= area.left || area.bottom <= area.top {
+            return Ok(true);
+        }
         let dip = |v: i32| v as f32 / scale;
         let clip = D2D_RECT_F {
             left: dip(area.left),

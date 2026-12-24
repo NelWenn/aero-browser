@@ -1,20 +1,27 @@
-//! Géométrie de la coque en DIP (ADR-019) : une surface continue où la page flotte. Une seule
-//! liste de zones sert au dessin, au test de clic et au parcours clavier.
+//! Géométrie de la coque en DIP (ADR-025) : une surface continue où flotte la carte de la page,
+//! avec sa barre. Une seule liste de zones sert au dessin, au test de clic et au parcours clavier.
 
-use crate::app::state::{Command, ListRow, Place, SidebarMode, State, TabId, VISIBLE_FAVORITES};
+use crate::app::state::{Command, ListRow, Place, State, TabId, VISIBLE_FAVORITES};
 use crate::navigation::Page;
 
-/// Hauteur commune de l'en-tête de sidebar et de la bande du haut.
+/// Barre en haut de la carte de la page.
 pub const BAR: f32 = 44.0;
-/// Barre de titre de Windows 11 au-dessus de la page, et largeur de chacun de ses boutons.
-const TITLE: f32 = 32.0;
+/// Largeur d'un bouton de fenêtre de Windows 11.
 const BUTTON: f32 = 46.0;
-pub const RAIL: f32 = 72.0;
-/// Marge autour de la page flottante et dans la sidebar.
+/// Marge autour de la carte et de la sidebar flottante.
 pub const GAP: f32 = 8.0;
+/// Milieu de la barre et de l'en-tête de sidebar, alignés.
+const LINE: f32 = GAP + BAR / 2.0;
+/// Marge intérieure de la sidebar et côté d'une case. Toutes les icônes tombent au milieu de cette
+/// première colonne : repliée, la sidebar ne garde qu'elle.
+pub const PAD: f32 = 10.0;
+const CELL: f32 = 40.0;
+pub const RAIL: f32 = CELL + 2.0 * PAD;
 pub const PAGE_RADIUS: f32 = 12.0;
 /// Marge entre les onglets épinglés et « Nouvel onglet ».
 pub const DIVIDER: f32 = 13.0;
+/// Retrait d'un onglet dans son groupe.
+pub const INDENT: f32 = 12.0;
 /// Côté vertical d'un favori, et écart entre deux.
 const TILE: f32 = 46.0;
 const TILE_GAP: f32 = 6.0;
@@ -127,7 +134,6 @@ pub enum Hit {
     Downloads,
     Settings,
     ResizeSidebar,
-    ShowSidebar,
     Back,
     Forward,
     Reload,
@@ -152,11 +158,27 @@ impl Hit {
         BUTTONS.contains(&self)
     }
 
+    /// Posé sur la sidebar, et non sur la barre. Son bouton reste en place quand elle s'en va.
+    pub fn in_sidebar(self) -> bool {
+        let bar = matches!(
+            self,
+            Hit::SidebarToggle
+                | Hit::Back
+                | Hit::Forward
+                | Hit::Reload
+                | Hit::Address
+                | Hit::Site
+                | Hit::Star
+                | Hit::Menu
+        );
+        !bar && !self.window_button()
+    }
+
     /// Action d'un clic ou de la touche Entrée.
     pub fn command(self) -> Option<Command> {
         Some(match self {
             Hit::Space => Command::OpenSpaceMenu,
-            Hit::SidebarToggle | Hit::ShowSidebar => Command::CycleSidebar,
+            Hit::SidebarToggle => Command::CycleSidebar,
             Hit::SpaceDot(index) => Command::SelectSpace(index),
             Hit::Favorite(index) => Command::OpenFavorite(index),
             Hit::AddTab | Hit::NewTab => Command::NewTab,
@@ -194,18 +216,20 @@ pub struct Layout {
     /// Zone client entière.
     pub window: Rect,
     pub sidebar: Rect,
-    /// Contenu de sidebar réellement posé (décalé pendant un masquage).
-    pub mode: Option<SidebarMode>,
-    /// Navigation et adresse, à redessiner quand la page change d'état.
+    /// 0 : sidebar dépliée, 1 : compacte ; entre les deux, elle se replie.
+    pub fold: f32,
+    /// La sidebar est posée devant la page, le temps d'un survol.
+    pub floating: bool,
+    /// Barre de la carte : navigation, adresse, boutons de fenêtre.
     pub bar: Rect,
-    /// Carte flottante de la page.
+    /// Page, sous la barre.
     pub content: Rect,
-    /// Rayon de cette carte ; nul en plein écran.
+    /// Rayon de la carte ; nul en plein écran.
     pub radius: f32,
-    /// Les trois boutons de fenêtre, dans le coin haut-droit.
+    /// Les trois boutons de fenêtre, jusqu'au coin de l'écran.
     pub buttons: Rect,
     pub address: Rect,
-    /// Texte de l'adresse, entre l'icône de sécurité et les actions de droite.
+    /// Texte de l'adresse, après l'icône de sécurité.
     pub address_text: Rect,
     /// Rangée des favoris, pour la ligne d'aide quand il n'y en a pas.
     pub favorites: Rect,
@@ -218,23 +242,28 @@ pub struct Layout {
 pub struct Input<'a> {
     pub state: &'a State,
     pub size: (f32, f32),
-    /// Contenu de sidebar à poser ; diffère de `state.sidebar` pendant un masquage.
-    pub mode: SidebarMode,
-    /// Largeur visible, animée.
+    /// 0 : dépliée, 1 : compacte, animé.
+    pub fold: f32,
+    /// Largeur visible à côté de la page, animée.
     pub sidebar_w: f32,
-    /// Part visible de la bande du haut, 0–1, animée.
-    pub strip: f32,
+    /// La sidebar masquée est revenue devant la page, le temps d'un survol.
+    pub floating: bool,
     pub scroll: f32,
     pub fullscreen: bool,
-    /// La sidebar masquée est revenue le temps d'un survol.
-    pub peek: bool,
+    /// Largeur du texte de l'adresse.
+    pub address_w: f32,
 }
 
-/// Carte de la page pour cette largeur de sidebar et cette part de bande.
-pub fn page((width, height): (f32, f32), sidebar_w: f32, strip: f32) -> Rect {
-    let (left, top) = (sidebar_w.max(GAP), TITLE + (BAR - TITLE) * strip);
+/// Place de la page, sous la barre, pour cette largeur de sidebar.
+pub fn page((width, height): (f32, f32), sidebar_w: f32) -> Rect {
+    let (left, top) = (sidebar_w.max(GAP), GAP + BAR);
     let (w, h) = (width - left - GAP, height - top - GAP);
     Rect::new(left, top, w.max(0.0), h.max(0.0))
+}
+
+/// Largeur d'une sidebar plus ou moins repliée.
+pub fn folded(full: f32, fold: f32) -> f32 {
+    full + (RAIL - full) * fold
 }
 
 pub fn compute(input: &Input) -> Layout {
@@ -250,65 +279,89 @@ pub fn compute(input: &Input) -> Layout {
             ..Layout::default()
         };
     }
-    let side = input.sidebar_w;
+    let (side, full) = (input.sidebar_w, input.state.sidebar_width);
     let mut out = Layout {
         window,
         sidebar: Rect::new(0.0, 0.0, side, height),
-        content: page(input.size, side, input.strip),
+        fold: input.fold,
+        floating: input.floating,
+        content: page(input.size, side),
         radius: PAGE_RADIUS,
         scroll,
         ..Layout::default()
     };
-    if side > 0.0 {
-        out.mode = Some(input.mode);
-        match input.mode {
-            SidebarMode::Rail => rail(input, &mut out),
-            _ => expanded(input, &mut out),
+    // Au même endroit dans tous les modes.
+    out.add(
+        Hit::SidebarToggle,
+        Rect::new(PAD, LINE - CELL / 2.0, CELL, CELL).centered(32.0),
+    );
+    // Pendant un masquage, le panneau glisse vers la gauche sans se recomposer.
+    let panel = folded(full, input.fold);
+    let x = (side - panel).min(0.0);
+    let unfolded = Rect::new(x, 0.0, full, height);
+    if input.floating {
+        let page = out.content;
+        out.sidebar = Rect::new(GAP, page.y + GAP, full, page.h - 2.0 * GAP);
+        let area = out.sidebar;
+        expanded(input, &mut out, area);
+    } else if side > 0.0 {
+        match input.fold {
+            0.0 => expanded(input, &mut out, unfolded),
+            1.0 => rail(input, &mut out, x),
+            fold => {
+                let (mut from, mut to) = (Layout::default(), Layout::default());
+                expanded(input, &mut from, unfolded);
+                rail(input, &mut to, x);
+                blend(&mut out, from, &to, fold);
+            }
+        }
+        // La poignée ne couvre pas l'en-tête, réservé au déplacement de la fenêtre.
+        if side >= full {
+            let top = out.content.y;
+            let handle = Rect::new(full - 5.0, top, 5.0, height - top);
+            out.add(Hit::ResizeSidebar, handle);
         }
     }
-    if input.state.sidebar != SidebarMode::Expanded {
-        strip(input, &mut out);
-    }
-    // Collés au coin, de la hauteur de la bande, et derniers au clavier.
-    let (x, h) = (buttons_left(width), out.content.y);
-    for (i, hit) in BUTTONS.into_iter().enumerate() {
-        out.add(hit, Rect::new(x + BUTTON * i as f32, 0.0, BUTTON, h));
-    }
-    out.buttons = Rect::new(x, 0.0, width - x, h);
+    bar(input, &mut out, 1.0 - side / panel);
     out
 }
 
-fn buttons_left(width: f32) -> f32 {
-    width - BUTTON * BUTTONS.len() as f32
+/// Sidebar qui se replie : une zone présente dans les deux formes va de l'une à l'autre. Les
+/// autres restent en place et s'effacent au dessin.
+fn blend(out: &mut Layout, full: Layout, rail: &Layout, fold: f32) {
+    let mix = |a: Rect, b: Rect| {
+        let at = |a: f32, b: f32| a + (b - a) * fold;
+        Rect::new(at(a.x, b.x), at(a.y, b.y), at(a.w, b.w), at(a.h, b.h))
+    };
+    out.favorites = full.favorites;
+    out.list = mix(full.list, rail.list);
+    out.scroll = full.scroll.max(rail.scroll);
+    out.scroll_max = full.scroll_max.max(rail.scroll_max);
+    out.items.extend(full.items.into_iter().map(|item| {
+        Item {
+            rect: rail
+                .rect(item.hit)
+                .map_or(item.rect, |to| mix(item.rect, to)),
+            ..item
+        }
+    }));
 }
 
-fn expanded(input: &Input, out: &mut Layout) {
-    let full = input.state.sidebar_width;
-    // Pendant un masquage, le panneau glisse vers la gauche sans se recomposer.
-    let x0 = (input.sidebar_w - full).min(0.0);
-    let (left, width) = (x0 + GAP, full - 2.0 * GAP);
-    let right = left + width;
-    let (height, state) = (input.size.1, input.state);
+/// Sidebar dépliée dans `area` : espace, favoris, onglets, outils.
+fn expanded(input: &Input, out: &mut Layout, area: Rect) {
+    let (left, width) = (area.x + PAD, area.w - 2.0 * PAD);
+    let (right, state) = (left + width, input.state);
 
-    // Masquée ou revenue au survol, elle laisse son bouton à la bande, à la même place.
-    if state.sidebar != SidebarMode::Hidden {
-        out.add(Hit::SidebarToggle, Rect::new(left, 8.0, 28.0, 28.0));
-    }
-    // En se masquant, la sidebar a déjà cédé la navigation et l'adresse à la bande du haut.
-    if state.sidebar == SidebarMode::Expanded {
-        for (i, hit) in [Hit::Back, Hit::Forward, Hit::Reload]
-            .into_iter()
-            .enumerate()
-        {
-            let x = right - 88.0 + 30.0 * i as f32;
-            out.add(hit, Rect::new(x, 8.0, 28.0, 28.0));
-        }
-        pill(out, Rect::new(left, BAR, width, 36.0));
-        out.bar = Rect::new(0.0, 0.0, full, BAR + 36.0);
-    }
+    // À côté du bouton de la sidebar, qui reste sur la barre quand elle flotte.
+    let (head, beside) = if input.floating {
+        (area.y + PAD, 0.0)
+    } else {
+        (LINE - 16.0, CELL)
+    };
+    let space = Rect::new(left + beside, head, width - beside, 32.0);
+    out.add(Hit::Space, space);
 
-    // Revenue au survol, elle n'a pas l'adresse : ses favoris prennent la place.
-    let mut y = BAR + if input.peek { GAP / 2.0 } else { 36.0 + GAP };
+    let mut y = space.bottom() + GAP;
     let count = state.space().favorites.len().min(VISIBLE_FAVORITES);
     let column = (width - 3.0 * TILE_GAP) / 4.0;
     out.favorites = Rect::new(left, y, width, TILE);
@@ -319,17 +372,17 @@ fn expanded(input: &Input, out: &mut Layout) {
         out.add(Hit::Favorite(index), cell);
     }
     // Sans favori, une ligne d'aide occupe la place d'une rangée.
-    y += count.div_ceil(4).max(1) as f32 * (TILE + TILE_GAP) + 6.0;
-    out.add(Hit::Space, Rect::new(left, y, width, 30.0));
-    y += 34.0;
+    y += count.div_ceil(4).max(1) as f32 * (TILE + TILE_GAP) + 4.0;
 
-    let foot = height - GAP - 32.0;
-    list(input, out, Rect::new(left, y, width, foot - y - 6.0));
+    let foot = area.bottom() - GAP - 32.0;
+    list(input, out, Rect::new(left, y, width, foot - y - GAP), false);
+    let tool = |i: usize| Rect::new(left + 4.0 + 34.0 * i as f32, foot, 32.0, 32.0);
     for (i, hit) in TOOLS.into_iter().enumerate() {
-        out.add(hit, Rect::new(left + 32.0 * i as f32, foot, 32.0, 32.0));
+        out.add(hit, tool(i));
     }
+    let add = Rect::new(right - 36.0, foot, 32.0, 32.0);
     // Une pastille par espace, au milieu de la place qui reste ; le menu les donne tous.
-    let (from, to) = (left + 96.0, right - 32.0);
+    let (from, to) = (tool(TOOLS.len()).x, add.x);
     let dots = state.spaces.len().min(((to - from) / DOT) as usize);
     if dots > 1 {
         let start = (from + to - dots as f32 * DOT) / 2.0;
@@ -338,39 +391,38 @@ fn expanded(input: &Input, out: &mut Layout) {
             out.add(Hit::SpaceDot(index), Rect::new(x, foot + 4.0, DOT, 24.0));
         }
     }
-    out.add(Hit::AddTab, Rect::new(right - 32.0, foot, 32.0, 32.0));
-    // La poignée ne couvre pas l'en-tête, réservé au déplacement de la fenêtre.
-    if x0 == 0.0 && input.sidebar_w >= full && !input.peek {
-        let handle = Rect::new(full - 5.0, BAR, 5.0, height - BAR);
-        out.add(Hit::ResizeSidebar, handle);
-    }
+    out.add(Hit::AddTab, add);
 }
 
-fn rail(input: &Input, out: &mut Layout) {
-    let x0 = (input.sidebar_w - RAIL).min(0.0);
-    let button = |y: f32| Rect::new(x0 + (RAIL - 36.0) / 2.0, y, 36.0, 36.0);
-    out.add(Hit::SidebarToggle, button((BAR - 36.0) / 2.0));
-    out.add(Hit::Space, button(BAR));
-    let (y, foot) = (BAR + 44.0, input.size.1 - GAP - 116.0);
-    let area = Rect::new(x0 + (RAIL - 44.0) / 2.0, y, 44.0, foot - y - 8.0);
-    list(input, out, area);
+/// Sidebar compacte : une colonne de cases égales, dans l'ordre de la sidebar dépliée.
+fn rail(input: &Input, out: &mut Layout, x: f32) {
+    const STEP: f32 = CELL + 4.0;
+    let cell = |y: f32| Rect::new(x + PAD, y, CELL, CELL);
+    let space = cell(GAP + BAR + 2.0);
+    out.add(Hit::Space, space);
+    let foot = input.size.1 - GAP - STEP * TOOLS.len() as f32 + 4.0;
+    let y = space.bottom() + GAP;
+    let area = Rect {
+        h: foot - y - GAP,
+        ..cell(y)
+    };
+    list(input, out, area, true);
     for (i, hit) in TOOLS.into_iter().enumerate() {
-        out.add(hit, button(foot + 40.0 * i as f32));
+        out.add(hit, cell(foot + STEP * i as f32));
     }
 }
 
 /// Onglets défilants : épinglés, « Nouvel onglet », puis les autres.
-fn list(input: &Input, out: &mut Layout, area: Rect) {
+fn list(input: &Input, out: &mut Layout, area: Rect, rail: bool) {
     let state = input.state;
-    let rail = input.mode == SidebarMode::Rail;
-    let (tab_h, gap) = if rail { (44.0, 4.0) } else { (36.0, 2.0) };
+    let (tab_h, gap) = if rail { (CELL, 4.0) } else { (36.0, 2.0) };
     let mut rows: Vec<(Hit, Rect)> = Vec::new();
     let mut at = 0.0;
     let new_tab = |rows: &mut Vec<(Hit, Rect)>, at: &mut f32| {
         // Le filet qui la sépare des épinglés est dessiné dans cette marge.
         *at += if rows.is_empty() { 0.0 } else { DIVIDER };
-        rows.push((Hit::NewTab, Rect::new(area.x, *at, area.w, 36.0)));
-        *at += 36.0 + gap;
+        rows.push((Hit::NewTab, Rect::new(area.x, *at, area.w, tab_h)));
+        *at += tab_h + gap;
     };
     let mut placed = false;
     for row in state.space().rows() {
@@ -390,7 +442,7 @@ fn list(input: &Input, out: &mut Layout, area: Rect) {
             }
             ListRow::Tab(id) => {
                 let grouped = !rail && !pinned && tab.is_some_and(|t| t.group.is_some());
-                let indent = if grouped { 12.0 } else { 0.0 };
+                let indent = if grouped { INDENT } else { 0.0 };
                 let r = Rect::new(area.x + indent, at, area.w - indent, tab_h);
                 rows.push((Hit::Tab(id), r));
                 if !pinned && !rail {
@@ -423,39 +475,42 @@ fn list(input: &Input, out: &mut Layout, area: Rect) {
     }));
 }
 
-/// Bande au-dessus de la page, quand la sidebar n'a pas la place de la navigation.
-fn strip(input: &Input, out: &mut Layout) {
-    let y = (input.strip - 1.0) * BAR;
-    let mut x = input.sidebar_w + GAP;
-    if input.state.sidebar == SidebarMode::Hidden {
-        out.add(Hit::ShowSidebar, Rect::new(GAP, 8.0, 28.0, 28.0));
-        x = x.max(GAP + 30.0);
-    }
+/// Barre de la carte : navigation, adresse, actions de la page, boutons de Windows. `hidden` :
+/// part de la sidebar qui a disparu ; la navigation laisse alors la place à son bouton.
+fn bar(input: &Input, out: &mut Layout, hidden: f32) {
+    let page = out.content;
+    out.bar = Rect::new(page.x, GAP, page.w, BAR);
+    let button = |x: f32| Rect::new(x, LINE - 15.0, 30.0, 30.0);
+    let mut x = page.x + 7.0 + 36.0 * hidden;
     for hit in [Hit::Back, Hit::Forward, Hit::Reload] {
-        out.add(hit, Rect::new(x, y + 8.0, 28.0, 28.0));
-        x += 30.0;
+        out.add(hit, button(x));
+        x += 32.0;
     }
-    let (from, to) = (x + GAP, buttons_left(input.size.0) - GAP);
-    let width = (to - from).clamp(80.0, 640.0);
-    let start = from + (to - from - width) / 2.0;
-    pill(out, Rect::new(start, y + 6.0, width, 32.0));
-    out.bar = Rect::new(0.0, 0.0, input.size.0, BAR);
-}
-
-/// Adresse, étoile et menu dans une même pastille.
-fn pill(out: &mut Layout, r: Rect) {
-    let y = r.y + (r.h - 26.0) / 2.0;
-    let menu = Rect::new(r.right() - 5.0 - 26.0, y, 26.0, 26.0);
-    let star = Rect {
-        x: menu.x - 26.0,
-        ..menu
+    let edge = page.right() - BUTTON * BUTTONS.len() as f32;
+    let menu = button(edge - GAP - 30.0);
+    let star = button(menu.x - 32.0);
+    // Pas plus large que son texte : le reste de la barre déplace la fenêtre.
+    let (start, side) = (x + 4.0, (28.0, 12.0));
+    let width = (side.0 + input.address_w + side.1).min(star.x - GAP - start);
+    let address = Rect {
+        w: width,
+        ..button(start)
     };
-    out.add(Hit::Address, r);
-    out.add(Hit::Site, Rect::new(r.x + 4.0, y, 26.0, 26.0));
+    out.address = address;
+    out.address_text = Rect {
+        x: address.x + side.0,
+        w: width - side.0 - side.1,
+        ..address
+    };
+    out.add(Hit::Address, address);
+    out.add(Hit::Site, Rect { w: 28.0, ..address });
     out.add(Hit::Star, star);
     out.add(Hit::Menu, menu);
-    out.address = r;
-    out.address_text = Rect::new(r.x + 32.0, r.y, star.x - 4.0 - r.x - 32.0, r.h);
+    // Derniers au clavier. La souris les atteint jusqu'au coin de la fenêtre.
+    for (i, hit) in BUTTONS.into_iter().enumerate() {
+        out.add(hit, Rect::new(edge + BUTTON * i as f32, GAP, BUTTON, BAR));
+    }
+    out.buttons = Rect::new(edge, 0.0, input.size.0 - edge, page.y);
 }
 
 impl Layout {
@@ -467,10 +522,21 @@ impl Layout {
         });
     }
 
-    /// Ligne de chargement, au bas de la pastille d'adresse.
+    /// Carte de la page, barre comprise.
+    pub fn card(&self) -> Rect {
+        Rect {
+            h: self.bar.h + self.content.h,
+            ..self.bar
+        }
+    }
+
+    /// Ligne de chargement, entre la barre et la page.
     pub fn line(&self) -> Rect {
-        let r = self.address;
-        Rect::new(r.x + 12.0, r.bottom() - 3.0, r.w - 24.0, 2.0)
+        Rect {
+            y: self.bar.bottom() - 2.0,
+            h: 2.0,
+            ..self.bar
+        }
     }
 
     /// Coin haut-gauche et largeur de la barre de commande, au-dessus de la page.
@@ -573,7 +639,8 @@ impl Layout {
     pub fn caption(&self, x: f32, y: f32) -> Option<Hit> {
         let r = self.buttons;
         let index = ((x - r.x) / BUTTON) as usize;
-        BUTTONS.get(index).copied().filter(|_| r.contains(x, y))
+        r.contains(x, y)
+            .then(|| BUTTONS[index.min(BUTTONS.len() - 1)])
     }
 
     fn focus_order(&self) -> Vec<Hit> {
@@ -581,17 +648,16 @@ impl Layout {
         hits.filter(|h| h.focusable()).collect()
     }
 
-    /// Zone qui reprend le clavier de `hit` : elle-même si elle existe encore, le bouton qui
-    /// rouvre la sidebar si elle vient de se fermer, sinon celle qui a pris sa place. Le dernier
+    /// Zone qui reprend le clavier de `hit` : elle-même si elle existe encore, le bouton de la
+    /// sidebar si elle vient de se fermer, sinon celle qui a pris sa place. Le dernier
     /// onglet de la liste le laisse au précédent.
     pub fn successor(&self, before: &Layout, hit: Hit) -> Option<Hit> {
         let order = self.focus_order();
-        let twin = match hit {
-            Hit::ShowSidebar => Hit::SidebarToggle,
-            _ => Hit::ShowSidebar,
-        };
-        if let Some(found) = [hit, twin].into_iter().find(|h| order.contains(h)) {
-            return Some(found);
+        if order.contains(&hit) {
+            return Some(hit);
+        }
+        if self.sidebar.w <= 0.0 && !order.is_empty() {
+            return Some(Hit::SidebarToggle);
         }
         let at = before.focus_order().iter().position(|h| *h == hit)?;
         let tab = |h: Option<&Hit>| matches!(h, Some(Hit::Tab(_)));
@@ -689,15 +755,11 @@ mod tests {
         state.sidebar = SidebarMode::Hidden;
         let hidden = compute(&input(&state, size));
         for hit in [next, Hit::SidebarToggle] {
-            assert_eq!(hidden.successor(&shorter, hit), Some(Hit::ShowSidebar));
+            assert_eq!(hidden.successor(&shorter, hit), Some(Hit::SidebarToggle));
         }
-        assert_eq!(
-            shorter.successor(&hidden, Hit::ShowSidebar),
-            Some(Hit::SidebarToggle)
-        );
     }
 
-    use crate::app::state::{Event, WARM_TABS};
+    use crate::app::state::{Event, SidebarMode, WARM_TABS};
 
     fn demo() -> State {
         let mut state = State::new(WARM_TABS);
@@ -707,66 +769,103 @@ mod tests {
     }
 
     fn input(state: &State, size: (f32, f32)) -> Input<'_> {
-        let sidebar_w = match state.sidebar {
-            SidebarMode::Expanded => state.sidebar_width,
-            SidebarMode::Rail => RAIL,
-            SidebarMode::Hidden => 0.0,
+        let (fold, sidebar_w) = match state.sidebar {
+            SidebarMode::Expanded => (0.0, state.sidebar_width),
+            SidebarMode::Rail => (1.0, RAIL),
+            SidebarMode::Hidden => (0.0, 0.0),
         };
         Input {
             state,
             size,
-            mode: state.sidebar,
+            fold,
             sidebar_w,
-            strip: f32::from(state.sidebar != SidebarMode::Expanded),
+            floating: false,
             scroll: 0.0,
             fullscreen: false,
-            peek: false,
+            address_w: 80.0,
         }
     }
 
     #[test]
-    fn the_page_floats_and_the_sidebar_holds_everything_else() {
-        let state = demo();
+    fn the_card_holds_the_navigation_and_the_sidebar_everything_else() {
+        let mut state = demo();
         let l = compute(&input(&state, DEFAULT_WINDOW));
         let at = |hit| l.rect(hit).unwrap_or_else(|| panic!("{hit:?} absent"));
-        assert_eq!(l.content, Rect::new(264.0, 32.0, 1088.0, 820.0));
-        assert_eq!(at(Hit::Address), Rect::new(8.0, 44.0, 248.0, 36.0));
-        assert_eq!(at(Hit::Reload).right(), 256.0);
-        assert_eq!(at(Hit::Favorite(0)), Rect::new(8.0, 88.0, 57.5, 46.0));
-        assert_eq!(at(Hit::Favorite(4)).y, 140.0);
-        assert_eq!(at(Hit::Settings).bottom(), 852.0);
+        assert_eq!(l.card(), Rect::new(264.0, 8.0, 1088.0, 844.0));
+        assert_eq!(l.content, Rect::new(264.0, 52.0, 1088.0, 800.0));
         // Épinglés, puis « Nouvel onglet », puis les autres.
         let ids: Vec<_> = state.space().tabs.iter().map(|t| t.id).collect();
         let (pinned, new, other) = (at(Hit::Tab(ids[0])), at(Hit::NewTab), at(Hit::Tab(ids[1])));
         assert!(pinned.bottom() < new.y && new.bottom() < other.y);
-        // Les boutons de Windows : collés au coin, au ras de la page.
-        assert_eq!(at(Hit::Minimize), Rect::new(1222.0, 0.0, 46.0, 32.0));
-        assert_eq!(at(Hit::Close), Rect::new(1314.0, 0.0, 46.0, 32.0));
-        // Tout le reste tient dans la sidebar, sans recouvrir la page.
-        let others = |i: &&Item| i.hit != Hit::ResizeSidebar && !i.hit.window_button();
-        for item in l.items.iter().filter(others) {
-            assert!(item.rect.x >= 6.0 && item.rect.right() <= 256.0, "{item:?}");
+
+        for mode in [
+            SidebarMode::Expanded,
+            SidebarMode::Rail,
+            SidebarMode::Hidden,
+        ] {
+            state.sidebar = mode;
+            let l = compute(&input(&state, MIN_WINDOW));
+            let line = |hit| l.rect(hit).unwrap().center().1;
+            for item in l.items.iter().filter(|i| i.hit != Hit::ResizeSidebar) {
+                let r = item.rect;
+                if item.hit.in_sidebar() {
+                    let edge = l.sidebar.right() - 6.0;
+                    assert!(r.x >= PAD && r.right() <= edge, "{mode:?} {item:?}");
+                } else {
+                    // La barre est alignée, sans rien qui se recouvre.
+                    assert_eq!(line(item.hit), LINE, "{mode:?} {item:?}");
+                    let inside = |hit| hit == Hit::Site;
+                    let clash = |o: &&Item| {
+                        let (a, b) = (r, o.rect);
+                        let across = a.x < b.right() && b.x < a.right();
+                        o.hit != item.hit && !o.hit.in_sidebar() && !inside(o.hit) && across
+                    };
+                    if !inside(item.hit) {
+                        assert_eq!(l.items.iter().find(clash), None, "{mode:?} {item:?}");
+                    }
+                }
+            }
+            assert_eq!(l.rect(Hit::SidebarToggle).unwrap().center().0, 30.0);
+            assert_eq!(l.rect(Hit::Close).unwrap().right(), MIN_WINDOW.0 - GAP);
         }
     }
 
     #[test]
-    fn without_a_full_sidebar_a_strip_holds_the_navigation() {
+    fn a_folding_sidebar_keeps_its_icons_in_their_column() {
         let mut state = demo();
-        for (mode, left) in [(SidebarMode::Rail, RAIL), (SidebarMode::Hidden, GAP)] {
-            state.sidebar = mode;
-            let l = compute(&input(&state, MIN_WINDOW));
-            assert_eq!((l.content.x, l.content.y), (left, BAR));
-            assert!(l.address.w >= 280.0 && l.address.bottom() <= BAR);
-            let back = l.rect(Hit::Back).unwrap();
-            assert!(back.x >= left && back.right() < l.address.x);
-            assert!(l.address.right() <= l.buttons.x && l.buttons.h == BAR);
-            let first = Hit::Tab(state.space().tabs[0].id);
-            assert_eq!(l.rect(first).is_some(), mode == SidebarMode::Rail);
-            assert_eq!(
-                l.rect(Hit::ShowSidebar).is_some(),
-                mode == SidebarMode::Hidden
-            );
+        let first = Hit::Tab(state.space().tabs[0].id);
+        for fold in [0.0, 0.5, 1.0] {
+            state.sidebar = SidebarMode::Rail;
+            let l = compute(&Input {
+                fold,
+                sidebar_w: folded(state.sidebar_width, fold),
+                ..input(&state, DEFAULT_WINDOW)
+            });
+            for hit in [first, Hit::NewTab] {
+                let r = l.rect(hit).unwrap();
+                assert_eq!(r.x + CELL / 2.0, 30.0, "{hit:?} {fold}");
+                assert!((r.right() - (l.sidebar.right() - PAD)).abs() < 1e-3);
+            }
+            assert_eq!(l.rect(Hit::History).unwrap().center().0, 30.0);
         }
+    }
+
+    #[test]
+    fn a_floating_sidebar_covers_the_page_without_moving_it() {
+        let mut state = demo();
+        state.sidebar = SidebarMode::Hidden;
+        let rest = compute(&input(&state, MIN_WINDOW));
+        let over = compute(&Input {
+            floating: true,
+            ..input(&state, MIN_WINDOW)
+        });
+        assert_eq!(rest.content, over.content);
+        assert_eq!(rest.rect(Hit::Back), over.rect(Hit::Back));
+        for item in over.items.iter().filter(|i| i.hit.in_sidebar()) {
+            let (x, y) = item.rect.center();
+            assert!(item.scrolls || over.sidebar.contains(x, y), "{item:?}");
+        }
+        assert!(over.rect(Hit::Space).is_some() && rest.rect(Hit::Space).is_none());
     }
 
     #[test]
@@ -806,11 +905,12 @@ mod tests {
         let star = l.rect(Hit::Star).unwrap().center();
         assert_eq!(l.hit(star.0, star.1), Some(Hit::Star));
         assert_eq!(l.hit(700.0, 500.0), None);
+        // Jusqu'au coin de l'écran quand la fenêtre est agrandie.
         assert_eq!(l.caption(1359.0, 0.0), Some(Hit::Close));
         assert_eq!(l.caption(1300.0, 31.0), Some(Hit::Maximize));
-        assert_eq!(l.caption(1222.0, 0.0), Some(Hit::Minimize));
-        assert_eq!(l.caption(1221.0, 0.0), None);
-        assert_eq!(l.caption(1359.0, 32.0), None);
+        assert_eq!(l.caption(1214.0, 0.0), Some(Hit::Minimize));
+        assert_eq!(l.caption(1213.0, 0.0), None);
+        assert_eq!(l.caption(1359.0, 52.0), None);
         let first = l.next_focus(None, false).unwrap();
         assert_eq!(first, Hit::SidebarToggle);
         assert_eq!(l.next_focus(Some(first), true), Some(Hit::Close));

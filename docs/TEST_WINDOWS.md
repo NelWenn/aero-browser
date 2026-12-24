@@ -82,7 +82,7 @@ L'interface est en anglais (ADR-024). Les sites, eux, s'affichent dans la premi�
 Comparer chaque point aux maquettes `docs/mockups/png/01` à `08`.
 
 1. **Thèmes** : clair et sombre depuis le menu ⋯ ; « System » suit le réglage de Windows sans redémarrage, page interne et barre de titre comprises.
-2. **Sidebar** : `Ctrl+Shift+S` passe de développée à réduite puis masquée ; glisser le bord entre 240 et 320 px, double-cliquer rétablit 264 px ; l'état revient au lancement suivant.
+2. **Sidebar** : `Ctrl+Shift+S`, ou le bouton qui ne change pas de place, passe de dépliée à compacte puis immersive ; glisser le bord entre 240 et 320 px, double-cliquer rétablit 264 px ; l'état revient au lancement suivant.
 3. **Onglets** : fermer (croix, clic du milieu, `Ctrl+W`), rouvrir (`Ctrl+Shift+T`), parcourir (`Ctrl+Tab`, `Ctrl+1` à `9`), épingler, dupliquer, déplacer vers un autre espace, fermer les autres ou ceux de droite ; replier un groupe. Un titre coupé s'affiche en entier dans une infobulle ; pendant un chargement, l'icône tourne et une ligne défile sous la barre de navigation.
 4. **Menus** : principal, espaces, onglet, partie vide de la sidebar (clic droit), suggestions — au-dessus de la page, un seul à la fois ; flèches, `Entrée` et `Échap` ; un clic dehors les ferme. La ligne choisie au clavier a un anneau, celle de la souris une simple teinte.
 5. **Fenêtre** : glisser par la zone vide, double-cliquer pour agrandir, survoler Agrandir pour Snap Layouts, `Win+flèches`, `Win+Z`, `Alt+Espace`, clic droit sur la barre ; taille minimale 980 × 640. Une fenêtre ancrée à gauche reprend sa moitié d'écran après `F11` deux fois ; position et taille reviennent au lancement suivant.
@@ -91,6 +91,6 @@ Comparer chaque point aux maquettes `docs/mockups/png/01` à `08`.
 8. **DPI** : 100, 125, 150 et 200 % ; texte net, traits de 1 px, fenêtre déplacée entre deux écrans.
 9. **Accessibilité** : désactiver les effets d'animation de Windows supprime les transitions. Avec le Narrateur (`Ctrl+Win+Entrée`), la sidebar, un menu, les suggestions et le contenu de la page sont lus avec leur nom, leur rôle et leur état.
 10. **Reprise** : fermer puis rouvrir AERO rend espaces, groupes, favoris et onglets ; seul le dernier onglet utilisé se recharge. Couper « Reopen my tabs » dans « Settings » ne garde que les onglets épinglés.
-11. **Rangement** : glisser un onglet dans un groupe, hors d'un groupe, tout en haut (épinglé) et sur la pastille d'un autre espace ; `Ctrl+Maj+Page préc.` et `Page suiv.` font de même au clavier. Barre masquée : la souris au bord gauche la ramène.
+11. **Rangement** : glisser un onglet dans un groupe, hors d'un groupe, tout en haut (épinglé) et sur la pastille d'un autre espace ; `Ctrl+Maj+Page préc.` et `Page suiv.` font de même au clavier. En mode immersif, la souris au bord gauche fait flotter la sidebar au-dessus de la page ; elle repart quand la souris la quitte, sauf menu ouvert ou onglet tenu.
 12. **Téléchargements** : pause, reprise, annulation ; un lien qui s'ouvre dans un nouvel onglet referme cet onglet et le transfert va au bout ; un programme téléchargé déclenche l'avertissement de Windows à l'ouverture.
 13. **Clic droit** : page, lien, image, texte sélectionné, champ de saisie et mot mal orthographié ; « Paste and go » dans la barre d'adresse.

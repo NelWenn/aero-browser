@@ -34,7 +34,7 @@ The window, sidebar, menus and command bar are drawn natively with Direct2D, wit
 | | |
 | --- | --- |
 | **Spaces** | Separate sets of tabs, groups and favourites. The whole window takes the colour of the space you are in. |
-| **Sidebar** | Full, compact or hidden. When hidden, touch the left edge and it slides back. |
+| **Sidebar** | Full, compact or immersive. In immersive mode the page takes the full width: touch the left edge and the sidebar floats in over it. |
 | **Tabs** | Pin, group, fold, and drag them where you want. Everything returns after a restart. |
 | **Command bar** | <kbd>Ctrl</kbd>+<kbd>L</kbd> to search, open an address or jump to an open tab. |
 | **Downloads** | Pause, resume, cancel, and a file never overwrites another. |
@@ -42,7 +42,7 @@ The window, sidebar, menus and command bar are drawn natively with Direct2D, wit
 
 <p align="center">
   <img src="docs/images/command-bar.jpg" alt="The command bar open above the page, in the dark theme" width="49%">
-  <img src="docs/images/compact.jpg" alt="The compact sidebar, with navigation above the page" width="49%">
+  <img src="docs/images/immersive.jpg" alt="Immersive mode, with the sidebar floating over the page" width="49%">
 </p>
 
 ## Speed
@@ -112,7 +112,7 @@ cargo test --bin aero
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | Command bar |
 | <kbd>Ctrl</kbd>+<kbd>T</kbd>, <kbd>Ctrl</kbd>+<kbd>W</kbd> | New tab, close tab |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | Reopen the last closed tab |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Sidebar: full, compact, hidden |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Sidebar: full, compact, immersive |
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>8</kbd>, <kbd>9</kbd> | Go to a tab, go to the last one |
 | <kbd>Ctrl</kbd>+<kbd>D</kbd> | Add to favourites |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Copy the page address |

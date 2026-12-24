@@ -20,11 +20,6 @@ pub const SPRING: Curve = [0.32, 0.72, 0.0, 1.0];
 pub const ENTER: Curve = [0.16, 1.0, 0.3, 1.0];
 pub const LEAVE: Curve = [0.4, 0.0, 1.0, 1.0];
 
-/// Courbe standard AERO.
-pub fn ease(t: f32) -> f32 {
-    bezier(STANDARD, t)
-}
-
 /// Évalue une courbe (dichotomie sur x, monotone).
 fn bezier([x1, y1, x2, y2]: Curve, x: f32) -> f32 {
     if x <= 0.0 {
@@ -101,11 +96,6 @@ impl Anim {
         self.to
     }
 
-    /// Plus petite valeur traversée.
-    pub fn low(&self) -> f32 {
-        self.from.min(self.to)
-    }
-
     pub fn done(&self, now: f64) -> bool {
         self.progress(now) >= 1.0
     }
@@ -117,6 +107,7 @@ mod tests {
 
     #[test]
     fn eases_monotonically_and_retargets_without_jump() {
+        let ease = |t| bezier(STANDARD, t);
         let mut last = 0.0;
         for i in 0..=100 {
             let v = ease(i as f32 / 100.0);
