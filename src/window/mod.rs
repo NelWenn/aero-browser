@@ -7,6 +7,7 @@ mod accessibility;
 mod address;
 mod clipboard;
 mod clock;
+mod loading;
 pub mod popup;
 mod screen;
 pub mod util;

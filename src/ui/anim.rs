@@ -9,7 +9,11 @@ pub const OVERLAY_IN: f32 = 220.0;
 pub const OVERLAY_OUT: f32 = 120.0;
 pub const PANEL: f32 = 380.0;
 pub const THEME: f32 = 200.0;
+/// Un tour de l'anneau d'un onglet qui se charge.
 pub const LOADER_TURN: f32 = 800.0;
+/// Un passage du segment de la ligne de chargement, et sa part de la barre.
+pub const LINE_SWEEP: f32 = 1200.0;
+pub const LINE_PART: f32 = 0.3;
 
 /// Courbe `cubic-bezier` CSS : x1, y1, x2, y2.
 pub type Curve = [f32; 4];

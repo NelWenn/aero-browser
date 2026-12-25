@@ -233,7 +233,10 @@ mod tests {
         state.options.restore = false;
         assert!(back.restore(&state.session()));
         assert_eq!(back.spaces[0].tabs.len(), 1);
-        assert_eq!(back.spaces[0].favorites.len(), VISIBLE_FAVORITES);
+        assert_eq!(
+            back.spaces[0].favorites.len(),
+            state.spaces[0].favorites.len()
+        );
         assert_eq!(back.active_id(), None);
     }
 

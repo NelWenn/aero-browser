@@ -3,7 +3,8 @@
 use cef::*;
 
 use crate::app::controller;
-use crate::app::state::Event;
+use crate::app::prefs::Prefs;
+use crate::app::state::{Event, Flight};
 use crate::navigation::normalize_user_input;
 use crate::settings::AeroSettings;
 use crate::{log_error, log_info};
@@ -39,6 +40,17 @@ wrap_app! {
             set("disable-features", "RootScrollbarFollowsBrowserTheme");
             if let Some(url) = url {
                 set("url", url);
+            }
+            // Lue ici aussi : Chromium ne prend ces réglages qu'à son démarrage.
+            let file = self.settings.as_ref().map(|s| &s.shell_file);
+            if file.is_some_and(|file| Prefs::load(file).options.flight == Flight::Glide) {
+                // Le mode des petites machines : moins de caches, aucun processus d'avance.
+                set("enable-low-end-device-mode", "");
+                set("force-prefers-reduced-motion", "");
+                // V8 compile moins et plus compact ; ses compilateurs restent.
+                set("js-flags", "--optimize-for-size");
+                // Tuiles des pages gardées par la carte graphique.
+                set("force-gpu-mem-available-mb", "128");
             }
         }
 

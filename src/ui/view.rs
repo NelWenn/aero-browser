@@ -3,14 +3,10 @@
 use super::anim::{self, Anim};
 use super::layout::{Hit, Item, Layout, Rect, folded};
 use super::theme::{Palette, Rgba, palette};
-use crate::app::state::{SidebarMode, State, TabId};
+use crate::app::state::{Favorite, SidebarMode, State, TabId};
 
 /// Délai avant d'afficher la ligne de chargement : une page rapide ne clignote pas.
 pub const LINE_DELAY: f64 = 150.0;
-/// Le segment de la ligne de chargement traverse la barre en ce temps (ms).
-const LINE_SWEEP: f64 = 1200.0;
-/// Longueur du segment, en fraction de la barre.
-const LINE_PART: f32 = 0.3;
 const SCROLLBAR_HOLD: f64 = 800.0;
 
 /// Sidebar qui se replie, se masque ou revient.
@@ -64,6 +60,11 @@ impl Fades {
     }
 }
 
+/// Reste d'un trajet, de 1 à 0.
+fn settle(now: f64) -> Anim {
+    Anim::new(1.0, 0.0, now, anim::FLOW).along(anim::SPRING)
+}
+
 pub struct View {
     pub hover: Option<Hit>,
     pub pressed: Option<Hit>,
@@ -85,6 +86,10 @@ pub struct View {
     docked: bool,
     /// Onglet glissé à la souris, et hauteur voulue de sa ligne.
     pub drag: Option<(TabId, f32)>,
+    /// Onglet glissé au-dessus des favoris, où le lâcher l'ajoute, et centre de sa tuile.
+    pub adding: Option<(TabId, (f32, f32))>,
+    /// Favori glissé à la souris : son adresse, et le coin voulu de sa tuile.
+    pub held: Option<(String, (f32, f32))>,
     pub active_window: bool,
     /// Animations autorisées par Windows (`SPI_GETCLIENTAREAANIMATION`).
     pub motion: bool,
@@ -103,12 +108,14 @@ pub struct View {
     hue: Option<Rgba>,
     /// Lignes de la liste en route vers leur nouvelle place : écart restant, en DIP.
     moves: Vec<(Hit, Anim)>,
-    /// Onglets qui viennent d'apparaître.
+    /// Onglets et favoris qui viennent d'apparaître.
     fresh: Vec<(Hit, Anim)>,
+    /// Adresses des favoris affichés : chaque tuile est suivie quand leur ordre change.
+    favorites: Vec<String>,
+    /// Tuiles en route vers leur place : écart de départ en DIP, et part qui en reste.
+    tiles: Vec<(usize, (f32, f32), Anim)>,
     line: Anim,
     loading_since: Option<f64>,
-    /// Instant où le segment de la ligne de chargement part de la gauche.
-    line_start: f64,
     scrolled_at: f64,
     /// Instant de la dernière image calculée par `frame`.
     drawn: f64,
@@ -130,6 +137,8 @@ impl View {
             float: Anim::fixed(0.0),
             docked: false,
             drag: None,
+            adding: None,
+            held: None,
             active_window: true,
             motion,
             glows: Fades::default(),
@@ -144,9 +153,10 @@ impl View {
             hue: None,
             moves: Vec::new(),
             fresh: Vec::new(),
+            favorites: Vec::new(),
+            tiles: Vec::new(),
             line: Anim::fixed(0.0),
             loading_since: None,
-            line_start: 0.0,
             scrolled_at: f64::MIN,
             drawn: 0.0,
         }
@@ -306,7 +316,14 @@ impl View {
 
     /// Fait glisser les lignes de la liste vers leur nouvelle place quand un onglet s'ouvre, se
     /// ferme ou se range. Un changement d'espace ou de forme a déjà son propre fondu.
-    pub fn flow(&mut self, before: &Layout, after: &Layout, now: f64) {
+    pub fn flow(&mut self, before: &Layout, after: &Layout, favorites: &[Favorite], now: f64) {
+        let shown = || favorites.iter().map(|f| &f.url);
+        let sorted = !shown().eq(&self.favorites);
+        let old = if sorted {
+            std::mem::replace(&mut self.favorites, shown().cloned().collect())
+        } else {
+            Vec::new()
+        };
         let other = (before.floating, before.sidebar.w > 0.0)
             != (after.floating, after.sidebar.w > 0.0)
             || !self.space.done(now)
@@ -314,10 +331,14 @@ impl View {
         if other || !self.motion || before.items.is_empty() {
             self.moves.clear();
             self.fresh.clear();
+            self.tiles.clear();
             return;
         }
-        // Le défilement ne déplace pas les lignes.
-        let place = |l: &Layout, y: f32| y - l.list.y + l.scroll;
+        if sorted {
+            self.flow_tiles(before, after, &old, now);
+        }
+        // Le défilement ne déplace pas les lignes ; une rangée de favoris en plus ou en moins, si.
+        let place = |l: &Layout, y: f32| y + l.scroll - if sorted { 0.0 } else { l.list.y };
         for item in after.items.iter().filter(|i| i.scrolls) {
             if matches!(item.hit, Hit::CloseTab(_)) {
                 continue;
@@ -335,6 +356,64 @@ impl View {
                 self.moves.retain(|(hit, _)| *hit != item.hit);
                 self.moves.push((item.hit, slide));
             }
+        }
+    }
+
+    /// Fait glisser les favoris de leur ancienne place, dans l'ordre `old`, vers la nouvelle.
+    fn flow_tiles(&mut self, before: &Layout, after: &Layout, old: &[String], now: f64) {
+        let mut tiles = Vec::new();
+        for (index, url) in self.favorites.iter().enumerate() {
+            let hit = Hit::Favorite(index);
+            let Some(to) = after.rect(hit) else { break };
+            let at = old.iter().position(|o| o == url);
+            let from = at.and_then(|at| Some((at, before.rect(Hit::Favorite(at))?)));
+            let Some((at, from)) = from else {
+                self.fresh.push((hit, Anim::new(0.0, 1.0, now, anim::FLOW)));
+                continue;
+            };
+            let (dx, dy) = self.offset(at, now);
+            let gap = (from.x + dx - to.x, from.y + dy - to.y);
+            if gap.0.hypot(gap.1) > 0.5 {
+                tiles.push((index, gap, settle(now)));
+            }
+        }
+        self.tiles = tiles;
+    }
+
+    fn offset(&self, index: usize, now: f64) -> (f32, f32) {
+        let tile = self.tiles.iter().find(|(at, ..)| *at == index);
+        tile.map_or((0.0, 0.0), |(_, (x, y), left)| {
+            let left = left.value(now);
+            (x * left, y * left)
+        })
+    }
+
+    /// Vrai pour le favori tenu par la souris.
+    pub fn holds(&self, index: usize) -> bool {
+        let held = self.held.as_ref().map(|(url, _)| url);
+        held.is_some() && held == self.favorites.get(index)
+    }
+
+    /// Écart d'une tuile avec sa place `r`, et son opacité.
+    pub fn tile(&self, index: usize, r: Rect, now: f64) -> ((f32, f32), f32) {
+        if let Some((_, (x, y))) = self.held.as_ref().filter(|_| self.holds(index)) {
+            return ((x - r.x, y - r.y), 1.0);
+        }
+        (
+            self.offset(index, now),
+            self.arrival(Hit::Favorite(index), now),
+        )
+    }
+
+    /// Le favori glissé est lâché : il rejoint sa place.
+    pub fn drop_tile(&mut self, layout: &Layout, now: f64) {
+        let index = (0..self.favorites.len()).find(|&index| self.holds(index));
+        let (Some((_, (x, y))), Some(index)) = (self.held.take(), index) else {
+            return;
+        };
+        self.tiles.retain(|(at, ..)| *at != index);
+        if let Some(r) = layout.rect(Hit::Favorite(index)).filter(|_| self.motion) {
+            self.tiles.push((index, (x - r.x, y - r.y), settle(now)));
         }
     }
 
@@ -360,9 +439,13 @@ impl View {
         if let Some((_, top)) = self.drag.filter(|(tab, _)| hit == Hit::Tab(*tab)) {
             return (top - item.rect.y, 1.0);
         }
+        (self.shift(hit, now), self.arrival(hit, now))
+    }
+
+    /// Opacité d'une zone qui vient d'apparaître.
+    fn arrival(&self, hit: Hit, now: f64) -> f32 {
         let fade = self.fresh.iter().find(|(h, _)| *h == hit);
-        let opacity = fade.map_or(1.0, |(_, a)| a.value(now));
-        (self.shift(hit, now), opacity)
+        fade.map_or(1.0, |(_, a)| a.value(now))
     }
 
     fn shift(&self, hit: Hit, now: f64) -> f32 {
@@ -383,10 +466,7 @@ impl View {
         self.stop
             .retarget(f32::from(loading), now, self.ms(anim::MICRO));
         match (loading, self.loading_since) {
-            (true, None) => {
-                self.loading_since = Some(now);
-                self.line_start = now + LINE_DELAY;
-            }
+            (true, None) => self.loading_since = Some(now),
             (false, Some(_)) => {
                 self.loading_since = None;
                 self.line.retarget(0.0, now, self.ms(anim::STATE));
@@ -406,17 +486,6 @@ impl View {
         self.stop.value(now)
     }
 
-    /// Partie éclairée de la ligne de chargement, en fractions de la barre : un segment qui
-    /// glisse vers la droite, ou toute la ligne sans animation.
-    pub fn line_span(&self, now: f64) -> (f32, f32) {
-        if !self.motion {
-            return (0.0, 1.0);
-        }
-        let at = ((now - self.line_start) / LINE_SWEEP).rem_euclid(1.0) as f32;
-        let end = at * (1.0 + LINE_PART);
-        ((end - LINE_PART).max(0.0), end.min(1.0))
-    }
-
     pub fn line_opacity(&self, now: f64) -> f32 {
         self.line.value(now)
     }
@@ -433,8 +502,8 @@ impl View {
     }
 
     /// Calcule une image : zones à redessiner, et vrai s'il en faut une autre ensuite.
-    /// `loading` : onglets visibles dont l'indicateur tourne.
-    pub fn frame(&mut self, layout: &Layout, loading: &[TabId], now: f64) -> (Vec<Rect>, bool) {
+    /// Les indicateurs de chargement n'en font pas partie : Windows les anime (`window::loading`).
+    pub fn frame(&mut self, layout: &Layout, now: f64) -> (Vec<Rect>, bool) {
         // Une transition finie depuis la dernière image doit encore être dessinée une fois.
         let moved = |a: &Anim| !a.done(self.drawn);
         let mut rects = Vec::new();
@@ -443,6 +512,14 @@ impl View {
         } else {
             if self.moves.iter().chain(&self.fresh).any(|(_, a)| moved(a)) {
                 rects.push(layout.list);
+            }
+            let tiles = self.tiles.iter().map(|(.., a)| a);
+            let new = self
+                .fresh
+                .iter()
+                .filter(|(hit, _)| matches!(hit, Hit::Favorite(_)));
+            if tiles.chain(new.map(|(_, a)| a)).any(moved) {
+                rects.push(layout.favorites);
             }
             let fading = self
                 .fades()
@@ -453,28 +530,21 @@ impl View {
                     hit => hit,
                 });
             let hits = fading
-                .chain(loading.iter().map(|&id| Hit::Tab(id)))
                 .chain(moved(&self.stop).then_some(Hit::Reload))
                 .chain(moved(&self.star).then_some(Hit::Star));
             rects.extend(hits.filter_map(|hit| layout.rect(hit)));
-            if self.loading_since.is_some() || moved(&self.line) {
-                rects.push(layout.line());
-            }
             if self.scrollbar_opacity(self.drawn) > 0.0 {
                 rects.push(layout.list);
             }
         }
         self.drawn = now;
-        let more = self.tick(now);
-        (rects, more || !loading.is_empty())
+        (rects, self.tick(now))
     }
 
     /// Avance les transitions différées et indique si une image suivante est nécessaire.
     pub fn tick(&mut self, now: f64) -> bool {
-        if self
-            .loading_since
-            .is_some_and(|since| now - since >= LINE_DELAY)
-        {
+        let waited = self.loading_since.map(|since| now - since >= LINE_DELAY);
+        if waited == Some(true) {
             self.line.retarget(1.0, now, self.ms(anim::OVERLAY_IN));
         }
         if self.panel.as_ref().is_some_and(|p| p.fold.done(now)) {
@@ -485,11 +555,13 @@ impl View {
         }
         self.moves.retain(|(_, a)| !a.done(now));
         self.fresh.retain(|(_, a)| !a.done(now));
+        self.tiles.retain(|(.., a)| !a.done(now));
         self.panel.is_some()
             || self.theme.is_some()
-            || self.loading_since.is_some()
+            || waited == Some(false)
             || !self.moves.is_empty()
             || !self.fresh.is_empty()
+            || !self.tiles.is_empty()
             || self.fades().any(|(_, a)| !a.done(now))
             || [&self.stop, &self.star, &self.space, &self.line, &self.float]
                 .iter()
@@ -525,13 +597,13 @@ mod tests {
         let mut view = View::new(true);
         view.set_hover(Some(Hit::Back), 1000.0);
         let back = vec![Rect::new(274.0, 9.0, 30.0, 30.0)];
-        assert_eq!(view.frame(&layout, &[], 1050.0), (back.clone(), true));
+        assert_eq!(view.frame(&layout, 1050.0), (back.clone(), true));
         assert_eq!(
-            view.frame(&layout, &[], 1130.0),
+            view.frame(&layout, 1130.0),
             (back, false),
             "image finale à 100 %"
         );
-        assert_eq!(view.frame(&layout, &[], 1146.0), (vec![], false));
+        assert_eq!(view.frame(&layout, 1146.0), (vec![], false));
     }
 
     #[test]
@@ -556,7 +628,7 @@ mod tests {
         // Même si un onglet qui charge demande d'autres images ensuite.
         assert!(view.panel_moving(), "dernier recalage");
         assert_eq!(size(&view, &state, 1400.0), 264.0);
-        view.frame(&Layout::default(), &[1], 1400.0);
+        view.frame(&Layout::default(), 1400.0);
         assert!(!view.panel_moving());
 
         // Le survol en mode immersif ne touche jamais à la page.
@@ -599,14 +671,11 @@ mod tests {
         view.set_loading(false, 120.0);
         assert_eq!(view.line_opacity(130.0), 0.0);
         view.set_loading(true, 1000.0);
-        view.tick(1150.0);
-        assert_eq!(view.line_span(1150.0), (0.0, 0.0), "part de la gauche");
-        assert!(view.tick(1400.0) && view.line_opacity(1400.0) == 1.0);
-        let (from, to) = view.line_span(1150.0 + LINE_SWEEP / 2.0);
-        assert!(from > 0.3 && to < 0.7, "au milieu : {from} à {to}");
+        assert!(view.tick(1100.0) && view.tick(1150.0));
+        // Une fois la ligne en place, une page lente ne coûte plus une seule image.
+        assert!(!view.tick(1400.0) && view.line_opacity(1400.0) == 1.0);
         view.set_loading(false, 1400.0);
         assert!(!view.tick(1600.0));
-        assert_eq!(View::new(false).line_span(1.0), (0.0, 1.0));
     }
 
     #[test]
@@ -623,7 +692,7 @@ mod tests {
         let buttons = |back| [(Hit::Back, back), (Hit::Forward, false), (Hit::Star, true)];
         let mut view = View::new(true);
         view.follow(Some(1), buttons(false), 0.0);
-        view.frame(&layout, &[], 500.0);
+        view.frame(&layout, 500.0);
         assert_eq!(
             (view.selection(1, 500.0), view.selection(2, 500.0)),
             (1.0, 0.0)
@@ -632,7 +701,7 @@ mod tests {
         let (left, reached) = (view.selection(1, 1040.0), view.selection(2, 1040.0));
         assert!(left > 0.0 && left < 1.0 && (left + reached - 1.0).abs() < 1e-4);
         assert!((0.0..1.0).contains(&view.usable(Hit::Back, 1040.0)));
-        let (rects, more) = view.frame(&layout, &[], 1180.0);
+        let (rects, more) = view.frame(&layout, 1180.0);
         assert!(
             rects.len() == 2 && !more,
             "les deux lignes, une dernière fois"
@@ -644,7 +713,7 @@ mod tests {
         assert_eq!(view.usable(Hit::Forward, 1180.0), 0.0);
         // Répéter le même état ne relance rien.
         view.follow(Some(2), buttons(true), 2000.0);
-        assert_eq!(view.frame(&layout, &[], 2000.0), (vec![], false));
+        assert_eq!(view.frame(&layout, 2000.0), (vec![], false));
     }
 
     #[test]
@@ -662,8 +731,8 @@ mod tests {
         for (hover, at) in [(Some(Hit::Menu), 5.0), (None, 50.0)] {
             view.set_hover(hover, at);
             assert_eq!(view.glow(Hit::Menu, at), f32::from(hover.is_some()));
-            assert_eq!(view.frame(&layout, &[], at + 15.0).0.len(), 1);
-            assert_eq!(view.frame(&layout, &[], at + 30.0), (vec![], false));
+            assert_eq!(view.frame(&layout, at + 15.0).0.len(), 1);
+            assert_eq!(view.frame(&layout, at + 30.0), (vec![], false));
         }
     }
 
@@ -686,11 +755,11 @@ mod tests {
         for motion in [false, true] {
             let mut view = View::new(motion);
             view.set_hover(Some(Hit::Back), 1000.0);
-            view.frame(&layout, &[], 1200.0);
+            view.frame(&layout, 1200.0);
             // La souris traverse deux zones avant l'image suivante, en retard.
             view.set_hover(Some(Hit::Star), 1210.0);
             view.set_hover(Some(Hit::Menu), 1400.0);
-            let (rects, _) = view.frame(&layout, &[], 1600.0);
+            let (rects, _) = view.frame(&layout, 1600.0);
             assert!(rects.contains(&rect(0.0)), "animations : {motion}");
         }
     }
@@ -710,12 +779,12 @@ mod tests {
         };
         let (one, two) = (list(&[(1, 0.0)]), list(&[(2, 0.0), (1, 38.0)]));
         let mut view = View::new(true);
-        view.flow(&one, &two, 0.0);
+        view.flow(&one, &two, &[], 0.0);
         assert_eq!(view.row(&row(Hit::Tab(1)), 0.0), (-38.0, 1.0));
         assert_eq!(view.row(&row(Hit::CloseTab(2)), 0.0), (0.0, 0.0));
         // Refermé en cours de route : la ligne repart d'où elle est, sans saut.
         let midway = 38.0 + view.row(&row(Hit::Tab(1)), 80.0).0;
-        view.flow(&two, &one, 80.0);
+        view.flow(&two, &one, &[], 80.0);
         assert!((view.row(&row(Hit::Tab(1)), 80.0).0 - midway).abs() < 1e-3);
         assert!(view.tick(200.0) && !view.tick(400.0));
         assert_eq!(view.row(&row(Hit::Tab(1)), 400.0), (0.0, 1.0));

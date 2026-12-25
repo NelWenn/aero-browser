@@ -4,7 +4,7 @@
 //! le change en commande et met la page à jour. La clé, tirée au démarrage, n'est connue que des
 //! pages servies par AERO.
 
-use crate::app::state::{Command, Handling, Options, SidebarMode};
+use crate::app::state::{Command, Flight, Handling, Named, Options, SidebarMode};
 use crate::navigation::{Engine, percent_encode, query_param};
 use crate::ui::theme::ThemeMode;
 
@@ -40,6 +40,10 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
             let engine = Engine::ALL.into_iter().find(|e| e.label() == value)?;
             Some(Command::SetOptions(Options { engine, ..options }))
         }
+        "flight" => {
+            let flight = Flight::ALL.into_iter().find(|f| f.key() == value)?;
+            Some(Command::SetOptions(Options { flight, ..options }))
+        }
         "restore" => Some(Command::SetOptions(Options {
             restore: on,
             ..options
@@ -52,6 +56,12 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
         "forget" => Some(Command::ForgetVisit(value)),
         "clear" => Some(Command::ClearHistory),
         "unstar" => Some(Command::RemoveFavorite(value)),
+        "place" => {
+            let (to, url) = value.split_once(' ')?;
+            Some(Command::MoveFavorite(url.into(), to.parse().ok()?))
+        }
+        "rename" => Some(Command::AskName(Named::Favorite(value.parse().ok()?))),
+        "address" => Some(Command::AskName(Named::Address(value.parse().ok()?))),
         "open" => handle(Handling::Open),
         "show" => handle(Handling::Show),
         "pause" => handle(Handling::Pause),
@@ -93,6 +103,11 @@ mod tests {
                 ..options
             }))
         );
+        assert_eq!(
+            run("place", "2 https://a.fr/é b"),
+            Some(Command::MoveFavorite("https://a.fr/é b".into(), 2))
+        );
+        assert_eq!((run("place", "x y"), run("rename", "-1")), (None, None));
         assert_eq!((run("open", "x"), run("inconnu", "1")), (None, None));
         for (query, key) in [
             ("do=clear&key=faux", "abc"),

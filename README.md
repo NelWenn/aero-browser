@@ -37,6 +37,7 @@ The window, sidebar, menus and command bar are drawn natively with Direct2D, wit
 | **Sidebar** | Full, compact or immersive. In immersive mode the page takes the full width: touch the left edge and the sidebar floats in over it. |
 | **Tabs** | Pin, group, fold, and drag them where you want. Everything returns after a restart. |
 | **Command bar** | <kbd>Ctrl</kbd>+<kbd>L</kbd> to search, open an address or jump to an open tab. |
+| **Cruise and Glide** | Cruise is AERO as designed: animated, translucent, recent tabs back at once. Glide is for when you play: no animation, no transparency, and a tab left for a minute gives its memory back. |
 | **Downloads** | Pause, resume, cancel, and a file never overwrites another. |
 | **Windows 11** | Snap Layouts, translucent backdrop, light and dark themes, and window buttons where you expect them. |
 
@@ -52,6 +53,7 @@ Three choices do most of the work:
 - **The next tab is already open.** While you read, AERO prepares a new tab out of sight. Opening one only moves it into place.
 - **The shell never waits for the page.** It has its own GPU surface and draws at the pace of your display, even while Chromium is busy.
 - **Memory decides how many pages stay awake.** Recent tabs return at once, older ones sleep until you need them.
+- **Glide gives the rest back.** Fifteen sites opened in a row, then left for a minute with YouTube on screen: 1,308 MB in Cruise, **583 MB** in Glide.
 
 Measured before and after the rendering rewrite, same steps, back to back:
 
@@ -113,6 +115,7 @@ cargo test --bin aero
 | <kbd>Ctrl</kbd>+<kbd>T</kbd>, <kbd>Ctrl</kbd>+<kbd>W</kbd> | New tab, close tab |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | Reopen the last closed tab |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Sidebar: full, compact, immersive |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> | Cruise or Glide |
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>8</kbd>, <kbd>9</kbd> | Go to a tab, go to the last one |
 | <kbd>Ctrl</kbd>+<kbd>D</kbd> | Add to favourites |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Copy the page address |

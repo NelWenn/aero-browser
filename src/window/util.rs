@@ -150,15 +150,24 @@ pub fn utc_offset() -> i64 {
     -60 * i64::from(zone.Bias + extra)
 }
 
-/// Mémoire vive de la machine, en Go arrondis.
-pub fn memory_gb() -> usize {
+fn memory() -> MEMORYSTATUSEX {
     let mut status = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
     };
     // SAFETY: `dwLength` renseigné ; un échec laisse zéro.
     unsafe { GlobalMemoryStatusEx(&mut status) };
-    ((status.ullTotalPhys + (1 << 29)) >> 30) as usize
+    status
+}
+
+/// Mémoire vive de la machine, en Go arrondis.
+pub fn memory_gb() -> usize {
+    ((memory().ullTotalPhys + (1 << 29)) >> 30) as usize
+}
+
+/// Part de la mémoire vive déjà prise, en pour cent.
+pub fn memory_load() -> u32 {
+    memory().dwMemoryLoad
 }
 
 /// `(écran entier, zone de travail)` du moniteur où se trouve une fenêtre.

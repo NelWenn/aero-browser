@@ -3,13 +3,12 @@
 //!
 //! Lit le modèle et la géométrie, ne décide de rien : aucun état n'est modifié ici.
 
-use super::anim::LOADER_TURN;
 use super::icons::Icon;
 use super::layout::{DIVIDER, Hit, INDENT, Item, Layout, PAD, PAGE_RADIUS, Rect};
 use super::render::{Align, Canvas, Font, Gfx, IconStyle};
 use super::theme::{CLOSE, Palette, Rgba, WorkspaceColor, backdrop, rgba};
 use super::view::View;
-use crate::app::state::{Download, State, Tab, Trust};
+use crate::app::state::{Download, Flight, Life, State, Tab, TabId, Trust};
 use crate::navigation::{display_parts, keep_end};
 
 const SPACE: Font = Font::new(12.5, 650).tracked(-3);
@@ -37,7 +36,8 @@ fn radius(hit: Hit) -> f32 {
         Hit::Tab(_) | Hit::NewTab | Hit::Group(_) => 11.0,
         Hit::Favorite(_) => 13.0,
         Hit::Minimize | Hit::Maximize | Hit::Close => 4.0,
-        Hit::Space | Hit::AddTab | Hit::History | Hit::Downloads | Hit::Settings => 10.0,
+        Hit::Space | Hit::AddTab => 10.0,
+        Hit::History | Hit::Downloads | Hit::Settings | Hit::Flight => 10.0,
         _ => 9.0,
     }
 }
@@ -72,6 +72,49 @@ pub fn address_width(gfx: &Gfx, state: &State) -> f32 {
         .ceil()
 }
 
+/// Indicateurs de chargement du moment, en DIP. Ils ne sont pas dessinés avec le reste : Windows
+/// les anime (`window::loading`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Loading {
+    /// Centre et opacité de l'anneau de chaque onglet qui se charge.
+    pub rings: Vec<((f32, f32), f32)>,
+    /// Liste des onglets, qui les limite.
+    pub list: Rect,
+    /// Ligne sous la barre, et son opacité.
+    pub line: Option<(Rect, f32)>,
+    pub ink: Rgba,
+    pub motion: bool,
+}
+
+/// Indicateurs de la fenêtre, ou de la sidebar flottante dans le repère de celle-ci.
+pub fn loading(scene: &Scene, floating: bool) -> Loading {
+    let (state, view, layout) = (scene.state, scene.view, scene.layout);
+    let top = if floating { layout.content.y } else { 0.0 };
+    let fade = view.sidebar_opacity(scene.now);
+    let ring = |item: &Item| {
+        let Hit::Tab(id) = item.hit else { return None };
+        state.tab(id).filter(|tab| tab.busy())?;
+        let (dy, opacity) = view.row(item, scene.now);
+        let at = (item.rect.x + COLUMN, item.rect.center().1 + dy - top);
+        Some((at, opacity * fade))
+    };
+    let line = view.line_opacity(scene.now);
+    Loading {
+        // Les onglets sont dans une seule des deux fenêtres.
+        rings: match layout.floating == floating {
+            true => layout.items.iter().filter_map(ring).collect(),
+            false => Vec::new(),
+        },
+        list: Rect {
+            y: layout.list.y - top,
+            ..layout.list
+        },
+        line: (line > 0.0 && !floating && layout.radius > 0.0).then(|| (layout.line(), line)),
+        ink: view.palette(state.dark(), scene.now).indicator,
+        motion: view.motion,
+    }
+}
+
 struct Painter<'a> {
     c: &'a Canvas<'a>,
     s: &'a Scene<'a>,
@@ -103,7 +146,6 @@ pub fn paint(c: &Canvas, scene: &Scene, dirty: Rect) {
     }
     painter.fixed(false);
     painter.window_buttons();
-    painter.loading_line();
 }
 
 /// Dessine la sidebar flottante, dans le repère de la fenêtre.
@@ -135,11 +177,26 @@ impl Painter<'_> {
 
     /// Zones fixes de la sidebar ou de la barre.
     fn fixed(&self, sidebar: bool) {
-        let items = self.s.layout.items.iter();
-        items
-            .filter(|i| !i.scrolls && !i.hit.window_button() && i.hit.in_sidebar() == sidebar)
-            .filter(|i| self.visible(i.rect))
-            .for_each(|i| self.item(i));
+        let items = || {
+            (self.s.layout.items.iter())
+                .filter(|i| !i.scrolls && !i.hit.window_button() && i.hit.in_sidebar() == sidebar)
+        };
+        // Le favori glissé passe devant les autres.
+        let held = |i: &&Item| self.held(i.hit);
+        for item in items().filter(|i| !held(i)).chain(items().filter(held)) {
+            let (mut item, mut opacity) = (*item, 1.0);
+            if let Hit::Favorite(index) = item.hit {
+                let ((dx, dy), fade) = self.s.view.tile(index, item.rect, self.s.now);
+                (item.rect.x, item.rect.y) = (item.rect.x + dx, item.rect.y + dy);
+                opacity = fade;
+            }
+            if self.visible(item.rect) {
+                self.c.faded(opacity, |_| self.item(&item));
+            }
+        }
+        if let Some((tab, at)) = self.s.view.adding.filter(|_| sidebar) {
+            self.arriving(tab, at);
+        }
         self.focus_ring(sidebar);
     }
 
@@ -149,6 +206,30 @@ impl Painter<'_> {
             self.list();
             self.fixed(true);
         });
+    }
+
+    fn held(&self, hit: Hit) -> bool {
+        matches!(hit, Hit::Favorite(index) if self.s.view.holds(index))
+    }
+
+    /// Onglet sur le point de devenir un favori : sa tuile suit la souris dans la grille.
+    fn arriving(&self, tab: TabId, (x, y): (f32, f32)) {
+        let (c, p, grid) = (self.c, &self.p, self.s.layout.favorites);
+        let Some(tab) = self.s.state.tab(tab) else {
+            return;
+        };
+        c.ring(grid.inset(-3.0, -3.0), 16.0, 2.0, p.accent);
+        let (w, h) = (54.0, 46.0);
+        let r = Rect::new(
+            (x - w / 2.0).min(grid.right() - w).max(grid.x),
+            (y - h / 2.0).min(grid.bottom() - h).max(grid.y),
+            w,
+            h,
+        );
+        c.soft_shadow(r, 13.0, 2.0, p.tab_shadow);
+        c.round(r, 13.0, p.raised);
+        c.ring(r, 13.0, 1.0, p.popover_border);
+        self.tab_icon(tab, r.centered(20.0), 6.0, 10.0);
     }
 
     /// Part visible de ce que la sidebar compacte n'a pas : textes, favoris, groupes.
@@ -261,7 +342,7 @@ impl Painter<'_> {
                     c.faded(self.unfolded(), |c| {
                         let hint = self.s.layout.favorites;
                         c.round(hint, 13.0, p.tile);
-                        let text = "Favourites will appear here";
+                        let text = "Drop a tab here to keep it";
                         c.text(text, SMALL, hint, p.secondary, Align::Center);
                     });
                 }
@@ -291,6 +372,7 @@ impl Painter<'_> {
             Hit::History => self.icon_button(item, Icon::History, 17.0, p.secondary),
             Hit::Downloads => self.downloads(item),
             Hit::Settings => self.icon_button(item, Icon::Settings, 17.0, p.secondary),
+            Hit::Flight => self.flight(item),
             Hit::Back => self.nav_button(item, Icon::ArrowLeft),
             Hit::Forward => self.nav_button(item, Icon::ArrowRight),
             Hit::Reload => self.reload_button(item),
@@ -300,6 +382,22 @@ impl Painter<'_> {
             Hit::Menu => self.icon_button(item, Icon::Ellipsis, 16.0, p.secondary),
             _ => {}
         }
+    }
+
+    /// Planeur, posé sur une pastille quand AERO plane.
+    fn flight(&self, item: &Item) {
+        let ink = if self.gliding() {
+            let r = item.rect;
+            self.c.round(r, radius(item.hit), self.p.accent.fade(0.16));
+            self.indicator()
+        } else {
+            self.p.secondary
+        };
+        self.icon_button(item, Icon::Glider, 17.0, ink);
+    }
+
+    fn gliding(&self) -> bool {
+        self.s.state.options.flight == Flight::Glide
     }
 
     /// Une barre sous l'icône suit les téléchargements en cours.
@@ -353,7 +451,7 @@ impl Painter<'_> {
         };
         let radius = radius(item.hit);
         let shown = state.active().is_some_and(|t| t.url == favorite.url);
-        if shown {
+        if shown || self.held(item.hit) {
             c.soft_shadow(r, radius, 1.0, p.tab_shadow);
             c.round(r, radius, p.selected);
         } else {
@@ -492,26 +590,22 @@ impl Painter<'_> {
         // L'icône grandit un peu quand elle reste seule.
         let fold = self.s.layout.fold;
         let icon = Rect::new(r.x, r.y, COLUMN * 2.0, r.h).centered(18.0 + 4.0 * fold);
-        self.tab_icon(tab, icon, 5.0 + 1.5 * fold, 9.0 + 2.0 * fold);
+        if !tab.busy() {
+            // En vol plané, on voit quels onglets ne coûtent plus rien.
+            let asleep = self.gliding() && tab.life != Life::Live;
+            self.c.faded(if asleep { 0.5 } else { 1.0 }, |_| {
+                self.tab_icon(tab, icon, 5.0 + 1.5 * fold, 9.0 + 2.0 * fold);
+            });
+        }
         let color = p.secondary.lerp(p.text, over.max(on));
         let grouped = tab.group.is_some() && !tab.pinned;
         self.label(tab.label(), TITLE, r, (grouped, tab.pinned), color);
     }
 
     fn tab_icon(&self, tab: &Tab, r: Rect, radius: f32, font: f32) {
-        if tab.loading {
-            let turn = (self.s.now / LOADER_TURN as f64).fract() as f32;
-            let style = IconStyle {
-                turn,
-                ..IconStyle::default()
-            };
-            self.c.icon_with(
-                Icon::LoaderCircle,
-                r.center(),
-                16.0,
-                self.p.indicator,
-                style,
-            );
+        if tab.busy() {
+            self.c
+                .icon(Icon::LoaderCircle, r.center(), 16.0, self.p.indicator);
         } else if tab.failed {
             self.c
                 .icon(Icon::CircleAlert, r.center(), 16.0, self.p.warning);
@@ -532,16 +626,6 @@ impl Painter<'_> {
         let thumb = Rect::new(list.right() - 6.0, y, 3.0, height);
         self.c
             .round(thumb, 1.5, self.p.tertiary.fade(0.5 * opacity));
-    }
-
-    fn loading_line(&self) {
-        let opacity = self.s.view.line_opacity(self.s.now);
-        if opacity > 0.0 {
-            let line = self.s.layout.line();
-            let (from, to) = self.s.view.line_span(self.s.now);
-            let part = Rect::new(line.x + line.w * from, line.y, line.w * (to - from), line.h);
-            self.c.fill(part, self.p.indicator.fade(opacity));
-        }
     }
 
     fn nav_button(&self, item: &Item, icon: Icon) {

@@ -191,20 +191,20 @@ fn tile(url: &str, tiles: &mut Vec<String>) -> String {
     format!("<span class=\"tile t{index}\" aria-hidden=\"true\">{letter}</span>")
 }
 
-/// Liste de pages. `class` choisit la présentation : `grid`, `rows` ou `cards`.
+/// Liste de pages. `class` choisit la présentation : `grid`, `rows`, et `edit` pour des lignes à boutons.
 ///
 /// Seules une adresse http(s) et une page interne sont cliquables ; `javascript:` et les
 /// autres schémas restent du texte.
 ///
-/// `remove` : clé, action et nom de la liste, pour un bouton qui retire la ligne.
+/// `tools` : boutons d'une ligne, d'après son rang, son adresse et son titre déjà échappé.
 fn links(
     class: &str,
     links: &[Link],
     tiles: &mut Vec<String>,
-    remove: Option<(&str, &str, &str)>,
+    tools: impl Fn(usize, &str, &str) -> String,
 ) -> String {
     let mut out = format!("<ul class=\"{class}\">");
-    for Link { title, url, .. } in links {
+    for (index, Link { title, url, .. }) in links.iter().enumerate() {
         // `host_of` retire les identifiants : `https://banque.fr@pirate.fr/` affiche `pirate.fr`.
         let host = if is_web(url) {
             host_of(url).to_string()
@@ -229,19 +229,17 @@ fn links(
             ("<span class=\"item\">".to_string(), "</span>")
         };
         let tile = tile(url, tiles);
-        let remove = remove.map_or_else(String::new, |(key, action, list)| {
-            format!(
-                "<a class=\"remove\" role=\"button\" aria-label=\"Remove {title} {list}\" href=\"{}\">{}</a>",
-                actions::href(key, action, url),
-                Icon::X.svg(16)
-            )
-        });
+        let tools = tools(index, url, &title);
         let _ = write!(
             out,
-            "<li>{open}{tile}<span class=\"title\">{title}</span><span class=\"host\">{host}</span>{close}{remove}</li>"
+            "<li>{open}{tile}<span class=\"title\">{title}</span><span class=\"host\">{host}</span>{close}{tools}</li>"
         );
     }
     out + "</ul>"
+}
+
+fn no_tools(_: usize, _: &str, _: &str) -> String {
+    String::new()
 }
 
 fn newtab(data: &Snapshot, tiles: &mut Vec<String>) -> String {
@@ -251,14 +249,19 @@ fn newtab(data: &Snapshot, tiles: &mut Vec<String>) -> String {
             "grid",
             &all[..all.len().min(VISIBLE_FAVORITES)],
             tiles,
-            None,
+            no_tools,
         ),
     };
     let recents = match &data.history[..] {
         [] => String::new(),
         all => format!(
             "<section aria-labelledby=\"recents\"><div class=\"head\"><h2 id=\"recents\">Recent pages</h2></div>{}</section>",
-            links("rows", &all[..all.len().min(VISIBLE_RECENTS)], tiles, None)
+            links(
+                "rows",
+                &all[..all.len().min(VISIBLE_RECENTS)],
+                tiles,
+                no_tools
+            )
         ),
     };
     format!(

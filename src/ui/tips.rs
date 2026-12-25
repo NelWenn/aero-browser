@@ -2,7 +2,7 @@
 //! par les lecteurs d'écran.
 
 use super::layout::Hit;
-use crate::app::state::{SidebarMode, State, Trust};
+use crate::app::state::{Flight, SidebarMode, State, Trust};
 use crate::navigation::{Page, display_parts};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -11,6 +11,13 @@ pub struct Tip {
     pub sub: String,
     /// Posée à droite de la sidebar, avec une pointe.
     pub side: bool,
+}
+
+fn flight(state: &State) -> &'static str {
+    match state.options.flight {
+        Flight::Cruise => "Glide: use as little memory as possible",
+        Flight::Glide => "Cruise: animated and instant",
+    }
 }
 
 pub fn tip(state: &State, hit: Hit) -> Option<Tip> {
@@ -50,6 +57,8 @@ pub fn tip(state: &State, hit: Hit) -> Option<Tip> {
         Hit::History if rail => beside("History", "Ctrl+H"),
         Hit::Downloads if rail => beside("Downloads", "Ctrl+J"),
         Hit::Settings if rail => beside("Settings", "Ctrl+,"),
+        Hit::Flight if rail => beside(flight(state), "Ctrl+Shift+G"),
+        Hit::Flight => named(flight(state), "Ctrl+Shift+G"),
         Hit::History => named("History", "Ctrl+H"),
         Hit::Downloads => named("Downloads", "Ctrl+J"),
         Hit::Settings => named("Settings", "Ctrl+,"),
@@ -176,6 +185,7 @@ mod tests {
             Hit::History,
             Hit::Downloads,
             Hit::Settings,
+            Hit::Flight,
             Hit::Back,
             Hit::Forward,
             Hit::Reload,
@@ -194,6 +204,7 @@ mod tests {
             Hit::History,
             Hit::Downloads,
             Hit::Settings,
+            Hit::Flight,
         ] {
             assert!(tip(&state, hit).is_some_and(|t| t.side), "{hit:?}");
         }

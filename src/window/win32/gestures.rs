@@ -1,8 +1,8 @@
-//! Gestes de la souris : glisser un onglet, faire flotter la sidebar du mode immersif.
+//! Gestes de la souris : glisser un onglet ou un favori, faire flotter la sidebar du mode immersif.
 
 use super::*;
 
-/// Mouvement qui distingue un onglet glissé d'un clic, en DIP.
+/// Mouvement qui distingue un glisser d'un clic, en DIP.
 const DRAG_START: f32 = 5.0;
 /// Bord de la liste qui la fait défiler, et sa vitesse par battement, en DIP.
 const SCROLL_EDGE: f32 = 20.0;
@@ -13,68 +13,143 @@ const SCROLL_BEAT: u32 = 15;
 const PEEK_BEAT: u32 = 50;
 const PEEK_LEAVE: f64 = 200.0;
 
-/// Onglet sous le bouton enfoncé.
+/// Onglet ou favori sous le bouton enfoncé.
 #[derive(Clone, Copy)]
 pub(super) struct Grip {
-    tab: TabId,
+    hit: Hit,
     from: (f32, f32),
-    /// Du haut de la ligne au pointeur.
-    within: f32,
+    /// Du coin de la zone au pointeur.
+    within: (f32, f32),
+    /// Place de l'onglet dans la liste : il la retrouve s'il part vers les favoris.
+    home: Option<Place>,
 }
 
-pub(super) fn grip(app: &App, tab: TabId, at: (i32, i32)) {
+pub(super) fn grip(app: &App, hit: Hit, at: (i32, i32)) {
     let w = &app.window;
     let from = w.dip(at);
-    let row = w.layout.borrow().rect(Hit::Tab(tab));
-    w.grip.set(row.map(|r| Grip {
-        tab,
+    let home = match hit {
+        Hit::Tab(tab) => app.state.borrow().space().place(tab),
+        _ => None,
+    };
+    let zone = w.layout.borrow().rect(hit);
+    w.grip.set(zone.map(|r| Grip {
+        hit,
         from,
-        within: from.1 - r.y,
+        within: (from.0 - r.x, from.1 - r.y),
+        home,
     }));
 }
 
-/// Déplace l'onglet tenu. Faux si la souris n'en tient pas.
+/// Déplace ce que la souris tient. Faux si elle ne tient rien.
 pub(super) fn drag(app: &App, at: (i32, i32)) -> bool {
     let w = &app.window;
-    let Some(Grip { tab, from, within }) = w.grip.get() else {
+    let Some(grip) = w.grip.get() else {
         return false;
     };
     let (x, y) = w.dip(at);
-    if w.view.borrow().drag.is_none() {
-        if (x - from.0).hypot(y - from.1) < DRAG_START {
+    let started = {
+        let view = w.view.borrow();
+        view.drag.is_some() || view.held.is_some() || view.adding.is_some()
+    };
+    if !started {
+        if (x - grip.from.0).hypot(y - grip.from.1) < DRAG_START {
             return true;
         }
         press(app, None);
-        // SAFETY: minuterie de cette fenêtre, arrêtée par `drop_tab`.
-        unsafe { SetTimer(w.hwnd, TIMER_DRAG, SCROLL_BEAT, None) };
     }
-    let (row, over, list) = {
+    match grip.hit {
+        Hit::Tab(tab) => {
+            if !started {
+                // SAFETY: minuterie de cette fenêtre, arrêtée par `release`.
+                unsafe { SetTimer(w.hwnd, TIMER_DRAG, SCROLL_BEAT, None) };
+            }
+            drag_tab(app, tab, grip, (x, y));
+        }
+        Hit::Favorite(index) => {
+            drag_favorite(app, index, (x - grip.within.0, y - grip.within.1));
+        }
+        _ => {}
+    }
+    true
+}
+
+fn drag_tab(app: &App, tab: TabId, grip: Grip, (x, y): (f32, f32)) {
+    let w = &app.window;
+    let (row, over, list, favorites) = {
         let layout = w.layout.borrow();
-        let over = layout.hit(x, y);
-        (layout.rect(Hit::Tab(tab)), over, layout.list)
+        let row = layout.rect(Hit::Tab(tab));
+        (row, layout.hit(x, y), layout.list, layout.favorites)
     };
     let Some(row) = row else {
         // Fermé par sa page, ou l'espace affiché a changé.
-        drop_tab(app);
-        return true;
+        release(app);
+        return;
     };
-    let top = (y - within).min(list.bottom() - row.h).max(list.y);
-    w.view.borrow_mut().drag = Some((tab, top));
-    // Au-dessus d'une pastille, l'onglet vise cet espace et garde sa place ici.
-    let dot = over.filter(|hit| matches!(hit, Hit::SpaceDot(_)));
-    hover(app, dot);
-    if dot.is_none() {
-        let (place, now) = {
-            let state = app.state.borrow();
-            let place = (w.layout.borrow()).drop_at(&state, tab, top + row.h / 2.0);
-            (place, state.space().place(tab))
-        };
-        if Some(place) != now {
-            controller::command(Command::PlaceTab(tab, place));
+    let top = (y - grip.within.1).min(list.bottom() - row.h).max(list.y);
+    let adding = favorites.contains(x, y);
+    let was = {
+        let mut view = w.view.borrow_mut();
+        let was = view.adding.take().is_some();
+        if adding {
+            // Sa ligne retourne à sa place, une tuile prend le relais sous la souris.
+            view.drop_tab(Some(row.y), now());
+            view.adding = Some((tab, (x, y)));
+        } else {
+            view.drag = Some((tab, top));
         }
+        was
+    };
+    if adding || was {
+        w.invalidate(favorites);
+        w.animate();
+    }
+    // Au-dessus d'une pastille ou des favoris, l'onglet vise cet endroit et garde sa place ici.
+    let aim = over.filter(|hit| matches!(hit, Hit::SpaceDot(_) | Hit::Favorite(_)));
+    hover(app, aim);
+    let (place, now) = {
+        let state = app.state.borrow();
+        let now = state.space().place(tab);
+        let place = match aim {
+            _ if adding => grip.home,
+            Some(_) => now,
+            None => Some((w.layout.borrow()).drop_at(&state, tab, top + row.h / 2.0)),
+        };
+        (place, now)
+    };
+    if let Some(place) = place.filter(|_| place != now) {
+        controller::command(Command::PlaceTab(tab, place));
     }
     w.invalidate(list);
-    true
+}
+
+/// Déplace un favori dans la grille : les autres s'écartent aussitôt.
+fn drag_favorite(app: &App, index: usize, (x, y): (f32, f32)) {
+    let w = &app.window;
+    let held = w.view.borrow().held.as_ref().map(|(url, _)| url.clone());
+    let Some(url) = held.or_else(|| favorite_url(app, index)) else {
+        return;
+    };
+    let at = (app.state.borrow().space().favorites.iter()).position(|f| f.url == url);
+    let (grid, tile) = {
+        let layout = w.layout.borrow();
+        let tile = at.and_then(|at| layout.rect(Hit::Favorite(at)));
+        (layout.favorites, tile)
+    };
+    let Some(tile) = tile else {
+        release(app);
+        return;
+    };
+    let corner = (
+        x.min(grid.right() - tile.w).max(grid.x),
+        y.min(grid.bottom() - tile.h).max(grid.y),
+    );
+    let to = w.layout.borrow().favorite_at(corner);
+    w.view.borrow_mut().held = Some((url.clone(), corner));
+    hover(app, None);
+    if let Some(to) = to.filter(|_| to != at) {
+        controller::command(Command::MoveFavorite(url, to));
+    }
+    w.invalidate(grid);
 }
 
 /// Fait défiler la liste quand l'onglet tenu approche de ses bords.
@@ -102,19 +177,42 @@ pub(super) fn drag_scroll(app: &App) {
     }
 }
 
-/// Lâche l'onglet tenu. Vrai s'il avait bougé : ce n'est donc pas un clic.
-pub(super) fn drop_tab(app: &App) -> bool {
+/// Lâche ce que la souris tient. Vrai si cela avait bougé : ce n'est donc pas un clic.
+pub(super) fn release(app: &App) -> bool {
     let w = &app.window;
     // SAFETY: minuterie de cette fenêtre ; absente, l'appel est sans effet.
     unsafe { KillTimer(w.hwnd, TIMER_DRAG) };
-    let dragged = w.view.borrow().drag;
-    let Some((tab, _)) = dragged.filter(|_| w.grip.take().is_some()) else {
+    if w.grip.take().is_none() {
+        return false;
+    }
+    let (list, favorites) = {
+        let layout = w.layout.borrow();
+        (layout.list, layout.favorites)
+    };
+    if w.view.borrow().held.is_some() {
+        w.view.borrow_mut().drop_tile(&w.layout.borrow(), now());
+        w.animate();
+        w.invalidate(favorites);
+        return true;
+    }
+    let over = w.view.borrow().hover;
+    let adding = w.view.borrow_mut().adding.take();
+    if let Some((tab, _)) = adding {
+        w.invalidate(favorites);
+        // À côté des tuiles, il prend la dernière place.
+        let to = match over {
+            Some(Hit::Favorite(index)) => index,
+            _ => usize::MAX,
+        };
+        controller::command(Command::DropFavorite(tab, to));
+        return true;
+    }
+    let Some((tab, _)) = w.view.borrow().drag else {
         return false;
     };
     let row = w.layout.borrow().rect(Hit::Tab(tab));
     w.view.borrow_mut().drop_tab(row.map(|r| r.y), now());
     w.animate();
-    let (list, over) = (w.layout.borrow().list, w.view.borrow().hover);
     w.invalidate(list);
     if let Some(Hit::SpaceDot(index)) = over {
         if index != app.state.borrow().current {

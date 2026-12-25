@@ -15,7 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyWindow, IsWindow, PostM
 
 use super::prefs::{self, Prefs};
 use super::state::{
-    Command, Effect, Event, Favorite, Life, SidebarMode, State, Tab, TabId, warm_tabs,
+    Command, Effect, Event, Favorite, Flight, Life, SidebarMode, State, Tab, TabId, warm_tabs,
 };
 use crate::engine::downloads::{self, Downloads};
 use crate::engine::scheme::Pages;
@@ -117,7 +117,7 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
     let last = state.active_id();
     let dark = state.dark();
     let app = Rc::new(App {
-        tabs: Tabs::new(window.hwnd, warm > 0),
+        tabs: Tabs::new(window.hwnd),
         state: RefCell::new(state),
         window,
         downloads: Downloads::default(),
@@ -134,6 +134,7 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
     APP.with_borrow_mut(|slot| *slot = Some(Rc::clone(&app)));
     win32::set_dark_frame(app.window.hwnd, dark);
     app.tabs.set_theme(dark);
+    app.set_flight();
     win32::relayout(&app);
 
     let first = match settings
@@ -187,6 +188,7 @@ pub fn destroy_leftover(hwnd: Option<HWND>) {
 struct Damage {
     all: bool,
     tabs: Vec<TabId>,
+    favorites: bool,
 }
 
 /// Aspect avant un événement, pour animer ce qui change.
@@ -267,6 +269,9 @@ impl App {
             Event::Command(command) => !matches!(command, Command::Quit | Command::Answer(_)),
             event => matches!(event, Event::Relaunched(_)),
         };
+        if let Event::Probed { tab, .. } = event {
+            self.tabs.probed(tab);
+        }
         if stays {
             self.tabs.stay_open();
         }
@@ -279,9 +284,23 @@ impl App {
             _ => {}
         }
         let progress = matches!(event, Event::Download { .. });
+        let favorites = || self.state.borrow().space().favorites.clone();
+        let sorted = matches!(event, Event::Command(_)).then(favorites);
         match &event {
             Event::UnloadPrompt(_) | Event::Stays(_) | Event::Unclaimed(_) => {}
-            Event::Address { tab, .. }
+            // Le modèle y renonce aux icônes qui ne viennent pas : leur anneau s'arrête.
+            Event::Tick { .. } => {
+                let state = self.state.borrow();
+                let due = state.all_tabs().filter(|t| t.busy() && !t.loading);
+                damage.tabs.extend(due.map(|t| t.id));
+            }
+            Event::Probed { .. } => {}
+            Event::Icon { tab, .. } => {
+                damage.tabs.push(*tab);
+                damage.favorites = true;
+            }
+            Event::IconDue(tab)
+            | Event::Address { tab, .. }
             | Event::Title { tab, .. }
             | Event::Loading { tab, .. }
             | Event::LoadFailed { tab, .. } => damage.tabs.push(*tab),
@@ -292,8 +311,12 @@ impl App {
         let effects = self.state.borrow_mut().update(event);
         let after = self.look();
         self.animate_change(&before, &after);
-        damage.all |= !effects.is_empty();
         for effect in effects {
+            match effect {
+                Effect::Park(tab) => damage.tabs.push(tab),
+                Effect::Probe { .. } | Effect::Refresh(_) => {}
+                _ => damage.all = true,
+            }
             match effect {
                 // La page a pu tarder à se fermer : l'utilisateur tape peut-être déjà ailleurs.
                 Effect::FocusPage if closed => win32::settle_focus(self),
@@ -302,6 +325,11 @@ impl App {
         }
         if progress {
             self.refresh_shown(Some(Page::Downloads));
+        }
+        // Rangés, renommés ou retirés depuis la sidebar : la page qui les montre suit.
+        if sorted.is_some_and(|before| before != favorites()) {
+            self.refresh_shown(Some(Page::Favorites));
+            self.refresh_shown(Some(Page::NewTab));
         }
         // Un changement d'onglet donne déjà le clavier (`FocusPage`).
         if before.active == after.active && before.blank != after.blank {
@@ -341,6 +369,8 @@ impl App {
             }
             Effect::Close { tab, force } => self.tabs.close(self, tab, force),
             Effect::Park(tab) => self.tabs.park(self, tab),
+            Effect::Probe { tab, leaving } => self.tabs.probe(tab, leaving),
+            Effect::FlightChanged => self.set_flight(),
             Effect::Load { tab, url } => {
                 // Un état de chargement encore en file décrit la navigation que celle-ci remplace.
                 let stale = |e: &Event| matches!(e, Event::Loading { tab: t, .. } if *t == tab);
@@ -366,6 +396,18 @@ impl App {
             Effect::CloseAll => self.tabs.close_all(self),
             Effect::Raise => win32::raise(self),
         }
+    }
+
+    /// Accorde la fenêtre et le moteur à l'allure choisie.
+    fn set_flight(&self) {
+        let (glide, spare) = {
+            let state = self.state.borrow();
+            let glide = state.options.flight == Flight::Glide;
+            (glide, state.spare())
+        };
+        log_info!("flight", glide = glide);
+        win32::set_flight(self, glide);
+        self.tabs.set_ahead(self, spare);
     }
 
     /// Accorde la coque au modèle, une seule fois par série d'événements.
@@ -407,6 +449,9 @@ impl App {
                 .for_each(|&tab| self.window.invalidate_hit(Hit::Tab(tab)));
             if damage.tabs.iter().any(|&tab| Some(tab) == active) {
                 self.window.invalidate_toolbar();
+            }
+            if damage.favorites {
+                self.window.invalidate_favorites();
             }
         }
         self.window.animate();

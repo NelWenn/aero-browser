@@ -7,7 +7,7 @@ use std::rc::Rc;
 use windows::Win32::UI::Accessibility::{UIA_ButtonControlTypeId, UIA_TabItemControlTypeId};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
@@ -30,13 +30,15 @@ use super::clock;
 use super::popup::{self, Kind, Look, Popup};
 use super::screen::Screen;
 use super::util::{
-    REPEAT, animations_enabled, char_key, client_size, cursor, key_down, mods, monitor_rects, now,
-    point, scale_of, system_dark, wide,
+    REPEAT, animations_enabled, char_key, client_size, cursor, key_down, memory_load, mods,
+    monitor_rects, now, point, scale_of, system_dark, wide,
 };
 use crate::app::controller::{self, App};
 use crate::app::prefs::Placement;
 use crate::app::shortcuts::{Mods, shortcut};
-use crate::app::state::{Command, Event, Named, SIDEBAR_DEFAULT, SidebarMode, State, Tab, TabId};
+use crate::app::state::{
+    Command, Event, Life, Named, Place, SIDEBAR_DEFAULT, SidebarMode, State, Tab, TabId,
+};
 use crate::app::suggest::suggest;
 use crate::logging::span;
 use crate::navigation::{Page, normalize_user_input, without_credentials};
@@ -73,6 +75,11 @@ const TIMER_SPARE: usize = 5;
 const TIMER_DRAG: usize = 6;
 const TIMER_PEEK: usize = 7;
 const TIMER_SAVE: usize = 8;
+const TIMER_TICK: usize = 9;
+/// Entre deux recherches d'onglets à décharger (ms).
+const TICK: u32 = 15_000;
+/// Mémoire vive prise, en pour cent, à partir de laquelle les onglets masqués partent plus tôt.
+const TIGHT: u32 = 85;
 /// Attente avant d'écrire la session : plusieurs changements ne font qu'une écriture (ms).
 const SAVE_DELAY: u32 = 2000;
 /// Repos avant de préparer le prochain onglet (ms).
@@ -132,7 +139,9 @@ pub struct MainWindow {
     page_fullscreen: Cell<Option<bool>>,
     title: RefCell<String>,
     /// Windows floute le bureau derrière la fenêtre (Windows 11).
-    glass: bool,
+    glass: Cell<bool>,
+    /// Vol plané : ni animation, ni transparence.
+    glide: Cell<bool>,
     /// Créée au premier dessin, refaite si la carte graphique est réinitialisée.
     screen: RefCell<Option<Screen>>,
     /// La barre de commande a été dessinée une fois.
@@ -174,7 +183,9 @@ impl MainWindow {
             windowed: Cell::new(None),
             page_fullscreen: Cell::new(None),
             title: RefCell::new(String::new()),
-            glass: set_glass(hwnd),
+            // `set_flight` les règle avant le premier affichage.
+            glass: Cell::new(false),
+            glide: Cell::new(false),
             screen: RefCell::new(None),
             rehearsed: Cell::new(false),
         })
@@ -244,6 +255,11 @@ impl MainWindow {
         if let Some(rect) = rect {
             self.invalidate(rect);
         }
+    }
+
+    pub fn invalidate_favorites(&self) {
+        let grid = self.layout.borrow().favorites;
+        self.invalidate(grid);
     }
 
     pub fn invalidate_toolbar(&self) {
@@ -378,10 +394,14 @@ pub fn set_dark_frame(hwnd: HWND, dark: bool) {
     }
 }
 
-/// Demande à Windows 11 un fond translucide (acrylique). Faux s'il ne le connaît pas : le fond de
-/// la coque est alors opaque.
-fn set_glass(hwnd: HWND) -> bool {
-    let kind = DWMSBT_TRANSIENTWINDOW;
+/// Demande à Windows 11 un fond translucide (acrylique), ou y renonce. Faux s'il ne le connaît
+/// pas : le fond de la coque est alors opaque.
+fn set_glass(hwnd: HWND, on: bool) -> bool {
+    let kind = if on {
+        DWMSBT_TRANSIENTWINDOW
+    } else {
+        DWMSBT_NONE
+    };
     // SAFETY: attribut entier, taille annoncée exacte.
     let known = unsafe {
         DwmSetWindowAttribute(
@@ -391,7 +411,17 @@ fn set_glass(hwnd: HWND) -> bool {
             size_of::<i32>() as u32,
         )
     };
-    known >= 0 && extend_frame(hwnd, [-1; 4])
+    known >= 0 && extend_frame(hwnd, [if on { -1 } else { 0 }; 4]) && on
+}
+
+/// Vol plané ou vol de croisière.
+pub fn set_flight(app: &App, glide: bool) {
+    let w = &app.window;
+    w.glide.set(glide);
+    w.glass.set(set_glass(w.hwnd, !glide));
+    w.view.borrow_mut().motion = !glide && animations_enabled();
+    // SAFETY: fenêtre vivante ; un nouvel appel remplace la minuterie.
+    unsafe { SetTimer(w.hwnd, TIMER_TICK, TICK, None) };
 }
 
 /// Bords de la fenêtre où l'opacité de l'image compte ; -1 : partout.
@@ -410,7 +440,7 @@ fn extend_frame(hwnd: HWND, [left, right, top, bottom]: [i32; 4]) -> bool {
 /// trouve le champ d'adresse, est déclaré opaque.
 fn frame_field(app: &App, editing: bool) {
     let w = &app.window;
-    if !w.glass {
+    if !w.glass.get() {
         return;
     }
     let margins = if editing {
@@ -535,7 +565,9 @@ pub fn relayout(app: &App) {
     {
         let mut view = w.view.borrow_mut();
         (view.scroll, view.focus) = (layout.scroll, focus);
-        view.flow(&w.layout.borrow(), &layout, time);
+        let state = app.state.borrow();
+        let favorites = &state.space().favorites;
+        view.flow(&w.layout.borrow(), &layout, favorites, time);
     }
     *w.layout.borrow_mut() = layout;
     if focus != held {
@@ -604,6 +636,28 @@ fn paint(app: &App) {
         |hwnd, size| Screen::new(&w.gfx, hwnd, size),
         shell::paint,
     );
+    show_loading(app, &w.screen, false);
+}
+
+/// Accorde les indicateurs de chargement d'une surface à ce qu'elle montre.
+fn show_loading(app: &App, screen: &RefCell<Option<Screen>>, floating: bool) {
+    let w = &app.window;
+    let wanted = {
+        let (state, view, layout) = (app.state.borrow(), w.view.borrow(), w.layout.borrow());
+        let scene = Scene {
+            state: &state,
+            view: &view,
+            layout: &layout,
+            glass: w.glass.get(),
+            now: now(),
+        };
+        shell::loading(&scene, floating)
+    };
+    if let Some(screen) = &mut *screen.borrow_mut() {
+        if let Err(error) = screen.load(&w.gfx, wanted, w.scale.get()) {
+            log_warn!("loading_failed", code = error.code().0);
+        }
+    }
 }
 
 /// Refait la zone `dirty` (pixels) d'une surface de la fenêtre, créée au besoin par `make`.
@@ -629,7 +683,7 @@ fn draw(
         state: &state,
         view: &view,
         layout: &layout,
-        glass: w.glass,
+        glass: w.glass.get(),
         now: now(),
     };
     let mut slot = slot.borrow_mut();
@@ -670,25 +724,14 @@ fn frame(app: &App) {
     let _span = span("frame");
     let w = &app.window;
     let time = now();
-    let loading: Vec<TabId> = app
-        .state
-        .borrow()
-        .space()
-        .tabs
-        .iter()
-        .filter(|t| t.loading)
-        .map(|t| t.id)
-        .collect();
     if w.view.borrow().panel_moving() {
         relayout(app);
     }
-    let (rects, more) = w
-        .view
-        .borrow_mut()
-        .frame(&w.layout.borrow(), &loading, time);
+    let (rects, more) = w.view.borrow_mut().frame(&w.layout.borrow(), time);
     for r in rects {
         w.invalidate(r);
     }
+    show_loading(app, &w.screen, false);
     float::pose(app);
     if !more {
         w.animating.set(false);
@@ -943,10 +986,10 @@ fn fill_address(app: &App) {
         }
         .unwrap_or_default()
     };
-    w.address.set_hint(if naming.is_some() {
-        "Name"
-    } else {
-        "Search or enter an address"
+    w.address.set_hint(match naming {
+        Some(Named::Address(_)) => "Address",
+        Some(_) => "Name",
+        None => "Search or enter an address",
     });
     w.address.set_text(&text);
     w.view.borrow_mut().typed = text.is_empty();
@@ -1246,7 +1289,9 @@ fn hide_tip(app: &App) {
 fn show_tip(app: &App) {
     let w = &app.window;
     let hover = w.view.borrow().hover;
-    let Some(hit) = hover.filter(|_| w.menu.borrow().is_none()) else {
+    // Rien à expliquer sous un menu, ni sous l'onglet ou le favori que l'on tient.
+    let idle = w.menu.borrow().is_none() && w.grip.get().is_none();
+    let Some(hit) = hover.filter(|_| idle) else {
         return;
     };
     let rect = w.layout.borrow().rect(hit);
@@ -1382,11 +1427,23 @@ pub fn run(app: &App, command: &Command) -> bool {
             let menu = menu::group_menu(&app.state.borrow(), *id);
             open_row_menu(app, Hit::Group(*id), menu);
         }
+        Command::OpenFavoriteMenu(index) => {
+            let menu = menu::favorite_menu(&app.state.borrow(), *index);
+            if let Some(menu) = menu {
+                open_row_menu(app, Hit::Favorite(*index), menu);
+            }
+        }
         Command::OpenListMenu => open_menu(app, None, menu::list_menu(), |_| cursor()),
         // Un sous-menu prend la place du menu d'onglet qui vient de se fermer.
         Command::OpenMoveMenu(id) => {
             let menu = menu::move_menu(&app.state.borrow(), *id);
             open_menu(app, None, menu, |_| w.closed.get().2);
+        }
+        Command::OpenSendMenu(index) => {
+            let menu = menu::send_menu(&app.state.borrow(), *index);
+            if let Some(menu) = menu {
+                open_menu(app, None, menu, |_| w.closed.get().2);
+            }
         }
         Command::OpenGroupingMenu(id) => {
             let menu = menu::grouping_menu(&app.state.borrow(), *id);
@@ -1685,8 +1742,8 @@ fn mouse_down(app: &App, at: (i32, i32), double: bool) {
         }
         Some(hit) => {
             press(app, Some(hit));
-            if let Hit::Tab(tab) = hit {
-                gestures::grip(app, tab, at);
+            if matches!(hit, Hit::Tab(_) | Hit::Favorite(_)) {
+                gestures::grip(app, hit, at);
             }
             // SAFETY: idem.
             unsafe { SetCapture(w.hwnd) };
@@ -1699,7 +1756,7 @@ fn mouse_up(app: &App, at: (i32, i32)) {
     let w = &app.window;
     let pressed = w.view.borrow().pressed;
     let dragged = w.dragging.replace(false);
-    let dropped = gestures::drop_tab(app);
+    let dropped = gestures::release(app);
     press(app, None);
     // SAFETY: capture prise par `mouse_down`.
     unsafe { ReleaseCapture() };
@@ -1728,21 +1785,20 @@ fn row_menu(hit: Hit) -> Option<Command> {
     match hit {
         Hit::Tab(id) | Hit::CloseTab(id) => Some(Command::OpenTabMenu(id)),
         Hit::Group(id) => Some(Command::OpenGroupMenu(id)),
+        Hit::Favorite(index) => Some(Command::OpenFavoriteMenu(index)),
         Hit::Space => Some(Command::OpenSpaceMenu),
         Hit::Address | Hit::Site => Some(Command::OpenSiteMenu),
         _ => None,
     }
 }
 
+fn favorite_url(app: &App, index: usize) -> Option<String> {
+    let state = app.state.borrow();
+    state.space().favorites.get(index).map(|f| f.url.clone())
+}
+
 fn open_favorite_in_new_tab(app: &App, index: usize) {
-    let url = app
-        .state
-        .borrow()
-        .space()
-        .favorites
-        .get(index)
-        .map(|f| f.url.clone());
-    if let Some(url) = url {
+    if let Some(url) = favorite_url(app, index) {
         controller::command(Command::OpenInNewTab(url));
     }
 }
@@ -1821,8 +1877,14 @@ fn key_down_in_shell(app: &App, code: u16, repeat: bool) -> bool {
             return true;
         }
         VK_DELETE => {
-            if let Some(Hit::Tab(id)) = focus {
-                controller::command(Command::CloseTab(id));
+            match focus {
+                Some(Hit::Tab(id)) => controller::command(Command::CloseTab(id)),
+                Some(Hit::Favorite(index)) => {
+                    if let Some(url) = favorite_url(app, index) {
+                        controller::command(Command::RemoveFavorite(url));
+                    }
+                }
+                _ => {}
             }
             return true;
         }
@@ -2070,6 +2132,11 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
             TIMER_TOAST => hide_toast(app),
             TIMER_DRAG => gestures::drag_scroll(app),
             TIMER_PEEK => gestures::peek(app),
+            TIMER_TICK => controller::dispatch(Event::Tick {
+                tight: memory_load() >= TIGHT,
+                // SAFETY: lecture de l'état d'une fenêtre vivante.
+                away: unsafe { IsIconic(hwnd) } != 0,
+            }),
             TIMER_SAVE => {
                 // SAFETY: minuterie à un coup.
                 unsafe { KillTimer(hwnd, TIMER_SAVE) };
@@ -2139,8 +2206,7 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
         WM_LBUTTONUP => mouse_up(app, point(lparam)),
         WM_CAPTURECHANGED => {
             w.dragging.set(false);
-            gestures::drop_tab(app);
-            w.grip.set(None);
+            gestures::release(app);
             press(app, None);
         }
         WM_MBUTTONUP => match w.hit(point(lparam)) {
@@ -2270,6 +2336,12 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
         WM_SIZE => {
             app.tabs.minimized(wparam as u32 == SIZE_MINIMIZED);
             if wparam as u32 != SIZE_MINIMIZED {
+                // En vol plané, la page affichée a pu partir pendant que la fenêtre était réduite.
+                let gone = |t: &&Tab| t.life == Life::Parked;
+                let gone = app.state.borrow().active().filter(gone).map(|t| t.id);
+                if let Some(tab) = gone {
+                    controller::command(Command::Activate(tab));
+                }
                 w.view.borrow_mut().maximized = wparam as u32 == SIZE_MAXIMIZED;
                 hide_tip(app);
                 hide_toast(app);
@@ -2307,7 +2379,7 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
             w.invalidate_all();
         }
         WM_SETTINGCHANGE => {
-            w.view.borrow_mut().motion = animations_enabled();
+            w.view.borrow_mut().motion = !w.glide.get() && animations_enabled();
             controller::dispatch(Event::SystemTheme {
                 dark: system_dark(),
             });

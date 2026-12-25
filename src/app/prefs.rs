@@ -7,7 +7,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use super::state::{Options, SIDEBAR_DEFAULT, SIDEBAR_RANGE, SidebarMode};
+use super::state::{Flight, Options, SIDEBAR_DEFAULT, SIDEBAR_RANGE, SidebarMode};
 use crate::navigation::Engine;
 use crate::ui::theme::ThemeMode;
 
@@ -75,6 +75,12 @@ impl Prefs {
                         prefs.sidebar_width = width.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1);
                     }
                 }
+                "flight" => {
+                    prefs.options.flight = Flight::ALL
+                        .into_iter()
+                        .find(|f| f.key() == value)
+                        .unwrap_or(prefs.options.flight);
+                }
                 "restore" => prefs.options.restore = value != "0",
                 "history" => prefs.options.history = value != "0",
                 "ask" => prefs.options.ask = value == "1",
@@ -93,10 +99,11 @@ impl Prefs {
 
     fn serialize(&self) -> String {
         let mut out = format!(
-            "theme={}\nsidebar={}\nsidebar_width={}\nrestore={}\nhistory={}\nask={}\nengine={}\n",
+            "theme={}\nsidebar={}\nsidebar_width={}\nflight={}\nrestore={}\nhistory={}\nask={}\nengine={}\n",
             self.theme.key(),
             self.sidebar.key(),
             self.sidebar_width,
+            self.options.flight.key(),
             u8::from(self.options.restore),
             u8::from(self.options.history),
             u8::from(self.options.ask),
@@ -151,6 +158,7 @@ mod tests {
             sidebar: SidebarMode::Rail,
             sidebar_width: 300.0,
             options: Options {
+                flight: Flight::Glide,
                 restore: false,
                 history: false,
                 ask: true,

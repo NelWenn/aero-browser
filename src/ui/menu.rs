@@ -421,8 +421,20 @@ pub fn space_menu(state: &State) -> Menu {
 }
 
 pub fn move_menu(state: &State, id: TabId) -> Menu {
+    spaces_menu(state, |index| Command::MoveToSpace(id, index))
+}
+
+pub fn send_menu(state: &State, index: usize) -> Option<Menu> {
+    let url = &state.space().favorites.get(index)?.url;
+    Some(spaces_menu(state, |space| {
+        Command::SendFavorite(url.clone(), space)
+    }))
+}
+
+/// Les autres espaces, au choix.
+fn spaces_menu(state: &State, command: impl Fn(usize) -> Command) -> Menu {
     let mut rows = vec![Row::Section("Move to")];
-    let targets = space_rows(state, |index| Command::MoveToSpace(id, index));
+    let targets = space_rows(state, command);
     rows.extend(
         targets
             .filter(|(index, _)| *index != state.current)
@@ -433,6 +445,73 @@ pub fn move_menu(state: &State, id: TabId) -> Menu {
         compact: true,
         rows,
     }
+}
+
+/// Menu d'un favori. Rien s'il vient d'être retiré.
+pub fn favorite_menu(state: &State, index: usize) -> Option<Menu> {
+    let favorites = &state.space().favorites;
+    let url = &favorites.get(index)?.url;
+    let shift = |icon, label, to: Option<usize>| match entry(
+        icon,
+        label,
+        "",
+        Command::MoveFavorite(url.clone(), to.unwrap_or(index)),
+    ) {
+        Row::Entry(entry) => Row::Entry(Entry {
+            enabled: to.is_some(),
+            ..entry
+        }),
+        row => row,
+    };
+    let next = Some(index + 1).filter(|&to| to < favorites.len());
+    let ask = |named| Command::AskName(named);
+    Some(Menu {
+        width: 254.0,
+        compact: true,
+        rows: vec![
+            entry(
+                Icon::Plus,
+                "Open in new tab",
+                "Ctrl+Click",
+                Command::OpenInNewTab(url.clone()),
+            ),
+            entry(
+                Icon::Copy,
+                "Copy address",
+                "",
+                Command::CopyText(url.clone()),
+            ),
+            Row::Separator,
+            entry(Icon::Pencil, "Rename", "", ask(Named::Favorite(index))),
+            entry(
+                Icon::Globe,
+                "Change address",
+                "",
+                ask(Named::Address(index)),
+            ),
+            shift(Icon::ArrowLeft, "Move back", index.checked_sub(1)),
+            shift(Icon::ArrowRight, "Move forward", next),
+            submenu(
+                Icon::Layers,
+                "Move to space",
+                state.spaces.len() > 1,
+                Command::OpenSendMenu(index),
+            ),
+            Row::Separator,
+            entry(
+                Icon::Star,
+                "Manage favourites",
+                "Ctrl+Shift+O",
+                Command::OpenPage(Page::Favorites),
+            ),
+            entry(
+                Icon::X,
+                "Remove from favourites",
+                "Del",
+                Command::RemoveFavorite(url.clone()),
+            ),
+        ],
+    })
 }
 
 /// Menu d'un groupe d'onglets.
@@ -769,6 +848,8 @@ pub fn naming_bar(named: Named, width: f32) -> Menu {
     let label = match named {
         Named::Group(_) => "Group name",
         Named::Space(_) => "Space name",
+        Named::Favorite(_) => "Favourite name",
+        Named::Address(_) => "Favourite address",
     };
     Menu {
         width,

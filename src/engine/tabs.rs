@@ -62,6 +62,44 @@ const SPARE: TabId = 0;
 /// Temps laissé à une page pour réagir avant qu'un second essai la ferme de force (ms).
 const PATIENCE: f64 = 3000.0;
 
+/// Vrai si la page joue un son ou retient une saisie. Quand elle est sur le point de partir, elle
+/// peut aussi s'y opposer comme à toute fermeture (`beforeunload`).
+const PROBE: &str = "(() => {
+  const some = (what, test) => [...document.querySelectorAll(what)].some(test);
+  if (navigator.mediaSession?.playbackState === 'playing') return true;
+  if (some('video,audio', m => !m.paused && !m.ended && !m.muted && m.volume > 0)) return true;
+  const fields = 'textarea:not([role]),form[method=post i] :is(input:not([type]),[type=text],[type=email],[type=tel])';
+  if (some(fields, f => f.value.trim() && f.value !== f.defaultValue)) return true;
+  if (!LEAVING) return false;
+  const leave = document.createEvent('BeforeUnloadEvent');
+  leave.initEvent('beforeunload', false, true);
+  dispatchEvent(leave);
+  return leave.defaultPrevented || !!leave.returnValue;
+})()";
+
+wrap_dev_tools_message_observer! {
+    struct ProbeObserver {
+        key: u32,
+    }
+
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(
+            &self,
+            _browser: Option<&mut Browser>,
+            _message_id: i32,
+            _success: i32,
+            result: Option<&[u8]>,
+        ) {
+            let Some(app) = controller::app() else { return };
+            let Some(tab) = app.tabs.tab_of(self.key) else { return };
+            // Une réponse illisible garde la page.
+            let result = String::from_utf8_lossy(result.unwrap_or_default());
+            let held = !result.replace(' ', "").contains("\"value\":false");
+            app.post(Event::Probed { tab, held });
+        }
+    }
+}
+
 struct Live {
     key: u32,
     tab: TabId,
@@ -74,6 +112,26 @@ struct Live {
     asked: f64,
     /// Plantée sous sa question en se fermant : CEF ignore désormais `close_browser`.
     stuck: bool,
+    /// Elle filme ou enregistre.
+    capture: bool,
+    /// Réponse attendue à `probe`, tant que ceci existe.
+    probe: Option<Registration>,
+}
+
+impl Live {
+    fn new(key: u32, tab: TabId, browser: Option<Browser>, stage: Stage) -> Self {
+        Self {
+            key,
+            tab,
+            browser,
+            queued: None,
+            stage,
+            asked: 0.0,
+            stuck: false,
+            capture: false,
+            probe: None,
+        }
+    }
 }
 
 /// Page qui retient des modifications : Chromium attend une réponse avant de la quitter.
@@ -245,7 +303,7 @@ fn go(browser: &Browser, step: Option<i32>) {
 }
 
 impl Tabs {
-    pub fn new(parent: HWND, ahead: bool) -> Self {
+    pub fn new(parent: HWND) -> Self {
         Self {
             parent,
             bounds: Cell::new(RECT::default()),
@@ -265,7 +323,7 @@ impl Tabs {
             alive: Cell::new(0),
             quitting: Cell::new(false),
             dark: Cell::new(false),
-            ahead: Cell::new(ahead),
+            ahead: Cell::new(false),
             shown_ahead: RefCell::default(),
         }
     }
@@ -357,15 +415,7 @@ impl Tabs {
                     });
                 }
             }
-            let live = Live {
-                key,
-                tab,
-                browser: Some(browser),
-                queued: None,
-                stage: Stage::Document,
-                asked: 0.0,
-                stuck: false,
-            };
+            let live = Live::new(key, tab, Some(browser), Stage::Document);
             self.live.borrow_mut().push(live);
             log_info!(
                 "tab_lifecycle",
@@ -379,15 +429,7 @@ impl Tabs {
             return true;
         }
         let key = self.new_key();
-        let live = Live {
-            key,
-            tab,
-            browser: None,
-            queued: None,
-            stage: Stage::Empty,
-            asked: 0.0,
-            stuck: false,
-        };
+        let live = Live::new(key, tab, None, Stage::Empty);
         self.live.borrow_mut().push(live);
         self.alive.set(self.alive.get() + 1);
         log_info!("browser_create_start", tab = tab, url = sanitize_url(url));
@@ -417,8 +459,10 @@ impl Tabs {
     /// onglet ne fait plus que la déplacer. Appelé quand AERO est au repos, autant de fois que
     /// nécessaire : chaque appel fait avancer la préparation d'une étape.
     pub fn prepare(&self, app: &App) {
-        // La page que l'utilisateur attend passe d'abord ; son arrivée ramène ici.
-        let waiting = self.awaited.get().is_some();
+        // La page que l'utilisateur attend passe d'abord ; son arrivée ramène ici. Chaque adresse
+        // et chaque titre d'une page qui se charge changerait aussi celle-ci, pour rien.
+        let loading = app.state.borrow().active().is_some_and(|t| t.loading);
+        let waiting = self.awaited.get().is_some() || loading;
         if !self.ahead.get() || self.quitting.get() || self.minimized.get() || waiting {
             return;
         }
@@ -441,6 +485,14 @@ impl Tabs {
             }
             // Elle se charge encore : son prochain événement ramène ici.
             Some(_) => {}
+        }
+    }
+
+    /// Garde ou non une page d'avance.
+    pub fn set_ahead(&self, app: &App, on: bool) {
+        self.ahead.set(on);
+        if !on {
+            self.remove(app, SPARE);
         }
     }
 
@@ -1024,18 +1076,64 @@ impl Tabs {
     }
 
     pub fn park(&self, app: &App, tab: TabId) {
-        let entry = {
-            let mut live = self.live.borrow_mut();
-            live.iter()
-                .position(|l| l.tab == tab)
-                .map(|at| live.swap_remove(at))
-        };
         log_info!(
             "tab_lifecycle",
             tab = tab,
             state = "parked",
             alive = self.alive.get()
         );
+        self.remove(app, tab);
+    }
+
+    /// Demande à une page si la décharger se remarquerait : elle joue un son, filme ou retient une
+    /// saisie. La réponse est l'événement `Probed` ; sans réponse, la page reste.
+    pub fn probe(&self, tab: TabId, leaving: bool) {
+        let found = self.with(
+            |l| l.tab == tab,
+            |l| (l.key, l.capture, l.browser.as_ref().and_then(|b| b.host())),
+        );
+        let Some((key, capture, Some(host))) = found else {
+            return;
+        };
+        if capture {
+            if let Some(app) = controller::app() {
+                app.post(Event::Probed { tab, held: true });
+            }
+            return;
+        }
+        let Some(mut params) = dictionary_value_create() else {
+            return;
+        };
+        let script = PROBE.replace("LEAVING", if leaving { "true" } else { "false" });
+        let expression = CefString::from("expression");
+        params.set_string(Some(&expression), Some(&CefString::from(script.as_str())));
+        let mut observer = ProbeObserver::new(key);
+        let waiting = host.add_dev_tools_message_observer(Some(&mut observer));
+        self.with(|l| l.key == key, |l| l.probe = waiting);
+        let method = CefString::from("Runtime.evaluate");
+        host.execute_dev_tools_method(0, Some(&method), Some(&mut params));
+    }
+
+    /// La réponse est arrivée : Chromium cesse d'inspecter la page.
+    pub fn probed(&self, tab: TabId) {
+        let done = self.with(|l| l.tab == tab, |l| l.probe.take());
+        // Détruite ici, hors de l'emprunt.
+        drop(done);
+    }
+
+    /// Une page commence ou cesse de filmer ou d'enregistrer.
+    pub fn capturing(&self, key: u32, on: bool) {
+        self.with(|l| l.key == key, |l| l.capture = on);
+    }
+
+    /// Ferme sans condition le navigateur d'un onglet, s'il en a un.
+    fn remove(&self, app: &App, tab: TabId) {
+        let entry = {
+            let mut live = self.live.borrow_mut();
+            live.iter()
+                .position(|l| l.tab == tab)
+                .map(|at| live.swap_remove(at))
+        };
         if let Some(live) = entry {
             if let Some(browser) = &live.browser {
                 self.hide(browser);

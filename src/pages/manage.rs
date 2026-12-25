@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use super::actions::{SIDEBARS, href};
 use super::{Snapshot, links, sheet};
 use crate::app::dates::{DAY, day_label, unix_now};
-use crate::app::state::{Download, Fetch};
+use crate::app::state::{Download, Fetch, Flight, VISIBLE_FAVORITES};
 use crate::navigation::{Engine, Page, escape_html, host_of, is_web};
 use crate::ui::icons::Icon;
 use crate::ui::theme::ThemeMode;
@@ -17,17 +17,61 @@ pub fn favorites(data: &Snapshot, tiles: &mut Vec<String>) -> String {
     sheet(
         Icon::Star,
         Page::Favorites.title(),
-        "To add a favourite, open the page, then click the star in the address bar (Ctrl+D).",
+        "To add a favourite, open the page and click the star (Ctrl+D), or drop its tab on the \
+         favourites in the sidebar.",
         &match &data.favorites[..] {
             [] => super::NO_FAVORITES.to_string(),
-            all => links(
-                "cards",
-                all,
-                tiles,
-                Some((&data.key, "unstar", "from favourites")),
-            ),
+            all => {
+                let tools = |index, url: &str, title: &str| favorite_tools(data, index, url, title);
+                let mut out = links("rows edit", all, tiles, tools);
+                if all.len() > VISIBLE_FAVORITES {
+                    let _ = write!(
+                        out,
+                        "<p class=\"note\">The first {VISIBLE_FAVORITES} are shown in the sidebar.</p>"
+                    );
+                }
+                out
+            }
         },
     )
+}
+
+/// Boutons d'un favori : le ranger, le renommer, changer son adresse, le retirer.
+fn favorite_tools(data: &Snapshot, index: usize, url: &str, title: &str) -> String {
+    let at = index.to_string();
+    let last = index + 1 == data.favorites.len();
+    let place = |to: usize| format!("{to} {url}");
+    let tools = [
+        (
+            Icon::ChevronUp,
+            "Move up",
+            "place",
+            index.checked_sub(1).map(place),
+        ),
+        (
+            Icon::ChevronDown,
+            "Move down",
+            "place",
+            (!last).then(|| place(index + 1)),
+        ),
+        (Icon::Pencil, "Rename", "rename", Some(at.clone())),
+        (Icon::Globe, "Change the address of", "address", Some(at)),
+        (Icon::X, "Remove", "unstar", Some(url.to_string())),
+    ];
+    let mut out = String::from("<span class=\"tools\">");
+    for (icon, verb, action, value) in tools {
+        let icon = icon.svg(16);
+        let _ = match value {
+            Some(value) => write!(
+                out,
+                "<a role=\"button\" title=\"{}\" aria-label=\"{verb} {title}\" href=\"{}\">{icon}</a>",
+                verb.trim_end_matches(" of"),
+                href(&data.key, action, &value)
+            ),
+            None => write!(out, "<span aria-hidden=\"true\">{icon}</span>"),
+        };
+    }
+    out + "</span>"
 }
 
 /// Bouton qui exécute une action.
@@ -54,7 +98,13 @@ pub fn history(data: &Snapshot, tiles: &mut Vec<String>) -> String {
         let day = |at: i64| (at + data.offset).div_euclid(DAY);
         let today = day(unix_now());
         let shown = &data.history[..data.history.len().min(VISIBLE_VISITS)];
-        let forget = Some((data.key.as_str(), "forget", "from history"));
+        let forget = |_, url: &str, title: &str| {
+            format!(
+                "<a class=\"remove\" role=\"button\" aria-label=\"Remove {title} from history\" href=\"{}\">{}</a>",
+                href(&data.key, "forget", url),
+                Icon::X.svg(16)
+            )
+        };
         for visits in shown.chunk_by(|a, b| day(a.at) == day(b.at)) {
             let _ = write!(
                 out,
@@ -216,6 +266,18 @@ pub fn settings(data: &Snapshot) -> String {
     };
     let folder = format!("Otherwise, AERO saves to {}.", escape_html(&data.folder));
     let content = [
+        section(
+            "Performance",
+            &[setting(
+                data,
+                (
+                    "Mode",
+                    "Cruise is animated, and recent tabs come back at once. Glide is for playing: no animation or transparency, and a tab left for a minute is unloaded, unless it plays sound or holds something you typed. It saves the most once AERO has restarted.",
+                ),
+                "flight",
+                Flight::ALL.map(|f| (f.key(), f.label(), f == options.flight)),
+            )],
+        ),
         section(
             "Appearance",
             &[

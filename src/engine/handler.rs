@@ -177,8 +177,15 @@ wrap_display_handler! {
         fn on_favicon_urlchange(&self, browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
             let url = icon_urls.and_then(|list| std::mem::take(list).into_iter().next());
             if let (Some(url), Some(host)) = (url, browser.and_then(|b| b.host())) {
+                notify(self.key, Event::IconDue);
                 let mut callback = FaviconCallback::new(self.key);
                 host.download_image(Some(&CefString::from(url.as_str())), 1, FAVICON_MAX, 0, Some(&mut callback));
+            }
+        }
+
+        fn on_media_access_change(&self, _browser: Option<&mut Browser>, video: i32, audio: i32) {
+            if let Some(app) = controller::app() {
+                app.tabs.capturing(self.key, video != 0 || audio != 0);
             }
         }
 
@@ -202,9 +209,8 @@ wrap_download_image_callback! {
             _http_status_code: i32,
             image: Option<&mut Image>,
         ) {
-            if let Some(icon) = image.and_then(|image| decode(image)) {
-                notify(self.key, |tab| Event::Icon { tab, icon: Rc::new(icon) });
-            }
+            let icon = image.and_then(|image| decode(image)).map(Rc::new);
+            notify(self.key, |tab| Event::Icon { tab, icon });
         }
     }
 }

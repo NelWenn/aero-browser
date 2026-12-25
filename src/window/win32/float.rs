@@ -142,6 +142,7 @@ pub(super) fn follow(app: &App) {
 pub(super) fn pose(app: &App) {
     let w = &app.window;
     let Some(float) = current(app) else { return };
+    show_loading(app, &float.screen, true);
     let ((out, opacity), open) = {
         let view = w.view.borrow();
         (view.floating(now()), view.peek)

@@ -80,6 +80,13 @@ Movement explains where things go. It is never decoration.
 - What you asked for appears first, then the movement finishes.
 - If Windows animations are turned off, nothing moves.
 
+### Cruise and Glide
+
+AERO flies in two ways, named after flight. Use the names as they are, with a capital, and never "eco", "gaming" or "performance mode".
+
+- **Cruise**, engines running: movement, translucent backdrop, recent tabs back at once. The default.
+- **Glide**, engines off: opaque colours, nothing moves, tabs unload after a minute. The glider in the sidebar takes the accent colour, and tabs that are asleep have a faded icon.
+
 ## Voice
 
 Short, plain and exact. Say what happens: "Added to favourites", not "Success!". An error says what went wrong and what to do next, and does not apologise. Publish the number that got worse next to the ones that got better.

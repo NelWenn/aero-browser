@@ -4,7 +4,7 @@
 //! Aucun appel n'attend l'écran ni Chromium : une image qui ne peut pas partir est refaite au
 //! battement suivant.
 
-use windows::Win32::Foundation::{HMODULE, HWND, RECT};
+use windows::Win32::Foundation::{HMODULE, HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
 };
@@ -18,8 +18,10 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Interface, Result};
 
+use super::loading::Loader;
 use crate::ui::layout::Rect;
 use crate::ui::render::{Canvas, Gfx, Kit};
+use crate::ui::shell::Loading;
 
 /// Carte graphique, commune aux surfaces de la fenêtre.
 #[derive(Clone)]
@@ -42,6 +44,7 @@ pub struct Screen {
     last: RECT,
     visual: IDCompositionVisual,
     effect: IDCompositionEffectGroup,
+    loader: Loader,
     /// La composition cesse avec elle.
     _target: IDCompositionTarget,
 }
@@ -160,6 +163,7 @@ impl Screen {
                 last: RECT::default(),
                 visual,
                 effect,
+                loader: Loader::default(),
                 _target: target,
                 card,
             };
@@ -170,11 +174,20 @@ impl Screen {
 
     /// Le contexte dessine dans le tampon libre de la chaîne.
     fn bind(&self) -> Result<()> {
-        // SAFETY: tampon 0 toujours disponible en écriture, propriétés valides.
+        // SAFETY: tampon 0 toujours disponible en écriture.
         unsafe {
             let surface: IDXGISurface = self.swap.GetBuffer(0)?;
-            let bitmap = self.context.CreateBitmapFromDxgiSurface(
-                &surface,
+            self.context.SetTarget(&self.canvas(&surface)?);
+        }
+        Ok(())
+    }
+
+    /// Cible de dessin sur cette surface.
+    fn canvas(&self, surface: &IDXGISurface) -> Result<ID2D1Bitmap1> {
+        // SAFETY: surface de la même carte graphique, propriétés valides pendant l'appel.
+        unsafe {
+            self.context.CreateBitmapFromDxgiSurface(
+                surface,
                 Some(&D2D1_BITMAP_PROPERTIES1 {
                     pixelFormat: D2D1_PIXEL_FORMAT {
                         format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -185,10 +198,60 @@ impl Screen {
                     bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
                     ..Default::default()
                 }),
-            )?;
-            self.context.SetTarget(&bitmap);
+            )
         }
-        Ok(())
+    }
+
+    /// Windows, qui compose, et l'image de la fenêtre, sous laquelle ranger les autres.
+    pub(super) fn composition(&self) -> (&IDCompositionDevice, &IDCompositionVisual) {
+        (&self.card.composition, &self.visual)
+    }
+
+    /// Petite image de `w` × `h` DIP, dessinée une fois, que Windows déplace ensuite.
+    pub(super) fn picture(
+        &self,
+        gfx: &Gfx,
+        (w, h): (f32, f32),
+        scale: f32,
+        draw: impl FnOnce(&Canvas),
+    ) -> Result<IDCompositionSurface> {
+        let [width, height] = [w, h].map(|v| (v * scale).ceil().max(1.0));
+        // SAFETY: les deux BeginDraw et leurs EndDraw sont appariés, comme la zone de dessin ; le
+        // contexte retrouve ensuite la cible de la fenêtre.
+        unsafe {
+            let surface = self.card.composition.CreateSurface(
+                width as u32,
+                height as u32,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                DXGI_ALPHA_MODE_PREMULTIPLIED,
+            )?;
+            let mut at = POINT::default();
+            let room: IDXGISurface = surface.BeginDraw(None, &mut at)?;
+            let window = self.context.GetTarget()?;
+            self.context.SetTarget(&self.canvas(&room)?);
+            self.context.BeginDraw();
+            let origin = (at.x as f32 / scale, at.y as f32 / scale);
+            gfx.draw(&self.context, &self.kit, scale, origin, |c| {
+                // La surface peut être un coin d'une image plus grande.
+                c.clipped(Rect::new(0.0, 0.0, width / scale, height / scale), |c| {
+                    c.clear();
+                    draw(c);
+                });
+            });
+            let drawn = self.context.EndDraw(None, None);
+            self.context.SetTarget(&window);
+            drawn?;
+            surface.EndDraw()?;
+            Ok(surface)
+        }
+    }
+
+    /// Montre ces indicateurs de chargement. Windows les anime sans repasser par AERO.
+    pub fn load(&mut self, gfx: &Gfx, wanted: Loading, scale: f32) -> Result<()> {
+        let mut loader = std::mem::take(&mut self.loader);
+        let shown = loader.show(self, gfx, wanted, scale);
+        self.loader = loader;
+        shown
     }
 
     /// Décale l'image, en pixels, et règle son opacité : rien n'est redessiné.

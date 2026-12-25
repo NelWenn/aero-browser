@@ -288,6 +288,8 @@ Toutes les icônes ci-dessous ont été vérifiées présentes dans `lucide-stat
 - Les menus apparaissent en fondu + 4 px vers le haut. La sidebar glisse et le contenu web se redimensionne en même temps (pas de décalage).
 - La barre de chargement n'apparaît qu'après **150 ms** de chargement pour éviter un clignotement sur les pages rapides.
 - Respect de « Afficher les animations » dans Windows (`SPI_GETCLIENTAREAANIMATION`) : si désactivé, les animations deviennent des fondus de 80 ms ou des changements instantanés.
+- En vol plané (« Glide », ADR-027), rien ne bouge et le fond est opaque.
+- L'anneau et la ligne de chargement sont animés par Windows, sans redessiner la coque (ADR-027).
 - Objectif : 60 images par seconde pendant le redimensionnement et les animations de la sidebar ; aucune animation pendant le chargement d'une page.
 
 ---
@@ -446,8 +448,8 @@ Pour chaque composant : apparence, comportement, états. Les tokens renvoient à
 
 ### 10. Favoris
 
-- **Dans la sidebar** : grille de 4 colonnes (tuiles 36 px + libellé). Clic = navigation dans l'onglet actif ; clic milieu = nouvel onglet ; bouton « Tout afficher » = page `aero://favorites` ; glisser-déposer pour réordonner (phase ultérieure).
-- **Page interne `aero://favorites`** : titre « Favoris », champ de recherche (icône `search`), grille de cartes regroupée par dossier (`folder`, `folder-open`, `folder-plus` ; un seul groupe à la racine par défaut ; favicon 24 px, titre 14 px, domaine 12 px). Actions au survol : ouvrir, modifier (`pencil`), supprimer (`trash-2`) ; bouton « Ajouter un favori » (`plus`).
+- **Dans la sidebar** : grille de 4 colonnes (tuiles 36 px + libellé). Clic = navigation dans l'onglet actif ; clic milieu = nouvel onglet ; bouton « Tout afficher » = page `aero://favorites` ; glisser-déposer pour réordonner. **Livré (ADR-026)** : jusqu'à 12 tuiles sans libellé ; clic droit pour tout gérer ; un onglet lâché sur la grille y entre à l'endroit visé.
+- **Page interne `aero://favorites`** : titre « Favoris », champ de recherche (icône `search`), grille de cartes regroupée par dossier (`folder`, `folder-open`, `folder-plus` ; un seul groupe à la racine par défaut ; favicon 24 px, titre 14 px, domaine 12 px). Actions au survol : ouvrir, modifier (`pencil`), supprimer (`trash-2`) ; bouton « Ajouter un favori » (`plus`). **Livré (ADR-026)** : une ligne par favori, boutons toujours visibles (monter, descendre, renommer, changer l'adresse, retirer), sans dossiers.
 - **États** : vide (« Vos pages préférées apparaîtront ici » + bouton d'ajout), recherche sans résultat, édition du titre/URL, favori ajouté depuis l'étoile.
 
 ### 11. Historique
@@ -762,6 +764,7 @@ Huit maquettes rendues en PNG (2× : 3200 × 2080 px pour les fenêtres, 1800 ×
 ### D.4 Menus contextuels
 
 - **Onglet** : Épingler, Dupliquer, Ajouter aux favoris, Déplacer vers l'espace, Fermer, Fermer les autres, Fermer les onglets à droite.
+- **Favori** : Ouvrir dans un nouvel onglet, Copier l'adresse, Renommer, Changer l'adresse, Reculer, Avancer, Déplacer vers l'espace, Gérer les favoris, Retirer des favoris.
 - **Barre d'adresse** : Couper, Copier, Coller, Coller et aller, Tout sélectionner.
 - **Page web** : menu natif AERO (option) ou menu CEF par défaut : Ouvrir le lien dans un nouvel onglet, Copier l'adresse du lien, Copier l'image, Ouvrir l'image dans un nouvel onglet, Rechercher le texte sélectionné, Copier.
 - **Sidebar vide (liste d'onglets)** : Nouvel onglet, Nouvel espace de travail, Gérer les favoris.
@@ -785,6 +788,7 @@ Huit maquettes rendues en PNG (2× : 3200 × 2080 px pour les fenêtres, 1800 ×
 | `Ctrl+J` | Téléchargements |
 | `Ctrl+,` | Paramètres |
 | `Ctrl+Shift+S` | Changer l'état de la sidebar |
+| `Ctrl+Shift+G` | Passer de « Cruise » à « Glide » (ADR-027) |
 | `F6` / `Shift+F6` | Focus suivant / précédent (sidebar, barre d'adresse, page) |
 | `Ctrl+Shift+O` | Page Favoris |
 | `Ctrl+K` | Palette de commandes (option future) |

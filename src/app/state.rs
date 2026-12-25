@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use super::dates::unix_now;
 use crate::navigation::{
-    CRASHED, Engine, Page, display_parts, error_page_url, host_of, is_web, parse_internal,
-    query_param, set_engine, without_credentials,
+    CRASHED, Engine, Page, display_parts, error_page_url, host_of, is_address, is_web,
+    normalize_user_input, parse_internal, query_param, set_engine, without_credentials,
 };
 use crate::pages::Link;
 use crate::ui::theme::{ThemeMode, WorkspaceColor};
@@ -25,14 +25,16 @@ const MAX_WARM_TABS: usize = 10;
 
 /// Plafond d'onglets masqués vivants, selon la mémoire vive en Go : revenir sur l'un d'eux est
 /// immédiat, alors qu'un onglet parqué se recharge.
-// ponytail: fixé au démarrage ; à baisser en cours de route si Windows signale un manque de mémoire.
+/// Fixé au démarrage ; quand Windows manque de mémoire, ils partent plus tôt (`Flight::patience`).
 pub fn warm_tabs(memory_gb: usize) -> usize {
     memory_gb.saturating_sub(1).clamp(WARM_TABS, MAX_WARM_TABS)
 }
 pub const SIDEBAR_DEFAULT: f32 = 264.0;
 pub const SIDEBAR_RANGE: (f32, f32) = (240.0, 320.0);
 /// Favoris visibles dans la sidebar et la page Nouvel onglet.
-pub const VISIBLE_FAVORITES: usize = 8;
+pub const VISIBLE_FAVORITES: usize = 12;
+/// Temps laissé à une page, en secondes, pour se donner son titre définitif.
+const SETTLED: i64 = 10;
 const MAX_CLOSED: usize = 25;
 /// Longueur d'un nom de groupe ou d'espace, en caractères.
 const MAX_NAME: usize = 40;
@@ -60,6 +62,12 @@ pub struct Favicon {
     pub bgra: Vec<u8>,
 }
 
+impl Favicon {
+    fn same(&self, other: &Favicon) -> bool {
+        (self.width, self.height) == (other.width, other.height) && self.bgra == other.bgra
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Tab {
     pub id: TabId,
@@ -71,6 +79,8 @@ pub struct Tab {
     claimed: bool,
     pub title: String,
     pub favicon: Option<Rc<Favicon>>,
+    /// Le site a annoncé une icône, encore en route.
+    icon_due: bool,
     pub pinned: bool,
     pub group: Option<u32>,
     pub life: Life,
@@ -90,6 +100,10 @@ pub struct Tab {
     /// Fermeture demandée au moteur, réponse attendue.
     closing: bool,
     used: u64,
+    /// Heure à laquelle il a quitté l'écran, en secondes.
+    left: i64,
+    /// Sa page joue un son, filme ou retient une saisie : la décharger se remarquerait.
+    held: bool,
 }
 
 /// Où en est la page interrogée avant de fermer la fenêtre.
@@ -102,6 +116,12 @@ enum Asked {
 }
 
 impl Tab {
+    /// L'anneau de chargement remplace l'icône jusqu'à l'arrivée de celle du site : sa lettre
+    /// n'apparaît pas un instant entre les deux.
+    pub fn busy(&self) -> bool {
+        self.loading || self.icon_due && self.favicon.is_none()
+    }
+
     pub fn shown_url(&self) -> &str {
         let pending = self.pending.as_deref().filter(|_| !self.claimed);
         pending.unwrap_or(&self.url)
@@ -166,6 +186,7 @@ impl Tab {
     /// pas encore répondu.
     fn unload(&mut self, life: Life) {
         (self.life, self.loading, self.closing) = (life, false, false);
+        (self.icon_due, self.held) = (false, false);
         if let Some(url) = self.pending.take().filter(|url| *url != self.url) {
             self.title = fallback_title(&url);
             self.set_url(url);
@@ -216,6 +237,9 @@ pub struct Space {
 pub enum Named {
     Group(u32),
     Space(usize),
+    /// Favori de l'espace affiché : son nom, puis son adresse.
+    Favorite(usize),
+    Address(usize),
 }
 
 /// Place d'un onglet dans la liste : derrière un autre dans l'ordre affiché, ou en tête.
@@ -226,9 +250,56 @@ pub struct Place {
     pub group: Option<u32>,
 }
 
+/// Allure d'AERO (ADR-027).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Flight {
+    /// Vol de croisière : animé, translucide, et les onglets récents reviennent aussitôt.
+    #[default]
+    Cruise,
+    /// Vol plané, moteurs coupés : seules restent en mémoire la page affichée et celles qu'on
+    /// vient de quitter.
+    Glide,
+}
+
+impl Flight {
+    pub const ALL: [Flight; 2] = [Flight::Cruise, Flight::Glide];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Flight::Cruise => "cruise",
+            Flight::Glide => "glide",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Flight::Cruise => "Cruise",
+            Flight::Glide => "Glide",
+        }
+    }
+
+    pub fn other(self) -> Self {
+        match self {
+            Flight::Cruise => Flight::Glide,
+            Flight::Glide => Flight::Cruise,
+        }
+    }
+
+    /// Repos, en secondes, au bout duquel un onglet masqué rend sa mémoire. `tight` : Windows
+    /// commence à en manquer.
+    fn patience(self, tight: bool) -> i64 {
+        match (self, tight) {
+            (Flight::Glide, _) => 60,
+            (Flight::Cruise, true) => 2 * 60,
+            (Flight::Cruise, false) => 30 * 60,
+        }
+    }
+}
+
 /// Réglages de la page Paramètres.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
+    pub flight: Flight,
     /// Rouvrir au démarrage les onglets de la dernière session.
     pub restore: bool,
     /// Garder l'historique sur le disque.
@@ -241,6 +312,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            flight: Flight::Cruise,
             restore: true,
             history: true,
             ask: false,
@@ -519,7 +591,15 @@ pub enum Command {
     CycleSidebar,
     SetSidebar(SidebarMode),
     SetOptions(Options),
+    /// Passe d'une allure à l'autre.
+    ToggleFlight,
     RemoveFavorite(String),
+    /// Range un favori, désigné par son adresse, à une autre place.
+    MoveFavorite(String, usize),
+    /// Un onglet lâché sur les favoris y entre, à cette place.
+    DropFavorite(TabId, usize),
+    /// Envoie un favori dans un autre espace.
+    SendFavorite(String, usize),
     ForgetVisit(String),
     ClearHistory,
     ForgetDownload(u32),
@@ -543,6 +623,9 @@ pub enum Command {
     OpenListMenu,
     OpenMoveMenu(TabId),
     OpenGroupMenu(u32),
+    OpenFavoriteMenu(usize),
+    /// Choix de l'espace où envoyer un favori.
+    OpenSendMenu(usize),
     /// Choix du groupe d'un onglet.
     OpenGroupingMenu(TabId),
     /// Sécurité et adresse de la page affichée.
@@ -586,9 +669,22 @@ pub enum Event {
         code: i32,
         url: String,
     },
+    /// Le site annonce une icône.
+    IconDue(TabId),
+    /// Absente si elle n'a pas pu être lue.
     Icon {
         tab: TabId,
-        icon: Rc<Favicon>,
+        icon: Option<Rc<Favicon>>,
+    },
+    /// Passage régulier. `tight` : Windows manque de mémoire ; `away` : la fenêtre est réduite.
+    Tick {
+        tight: bool,
+        away: bool,
+    },
+    /// Réponse à `Effect::Probe`.
+    Probed {
+        tab: TabId,
+        held: bool,
     },
     /// Lien ouvert dans un nouvel onglet par une page. `browser` désigne le navigateur
     /// que CEF a déjà créé pour `window.open` ; le modèle ne s'en sert pas.
@@ -644,6 +740,13 @@ pub enum Effect {
     },
     /// Ferme le `Browser` sans fermer l'onglet (parcage).
     Park(TabId),
+    /// Demande à une page si la décharger se remarquerait. `leaving` : elle va l'être, ce que
+    /// ses brouillons peuvent refuser.
+    Probe {
+        tab: TabId,
+        leaving: bool,
+    },
+    FlightChanged,
     Load {
         tab: TabId,
         url: String,
@@ -692,6 +795,9 @@ pub struct State {
     /// Fermer AERO interromprait un téléchargement : l'utilisateur en est averti.
     warned: bool,
     warm_limit: usize,
+    /// État de Windows et de la fenêtre au dernier passage.
+    tight: bool,
+    away: bool,
     closed: Vec<ClosedTab>,
     /// Dernier onglet affiché, tous espaces confondus.
     shown: Option<TabId>,
@@ -732,6 +838,8 @@ impl State {
             asked: None,
             warned: false,
             warm_limit,
+            tight: false,
+            away: false,
             closed: Vec::new(),
             shown: None,
             next_id: 1,
@@ -844,7 +952,9 @@ impl State {
             | Event::Title { tab, .. }
             | Event::Loading { tab, .. }
             | Event::LoadFailed { tab, .. }
-            | Event::Icon { tab, .. } => *tab,
+            | Event::IconDue(tab)
+            | Event::Icon { tab, .. }
+            | Event::Probed { tab, .. } => *tab,
             _ => return false,
         };
         self.tab(tab).is_none_or(|t| t.life != Life::Live)
@@ -890,14 +1000,50 @@ impl State {
                     fx.push(Effect::Load { tab, url: page });
                 }
             }
+            Event::IconDue(tab) => {
+                if let Some(t) = self.tab_mut(tab) {
+                    t.icon_due = true;
+                }
+            }
             Event::Icon { tab, icon } => {
                 if let Some(t) = self.tab_mut(tab) {
+                    t.icon_due = false;
+                    let Some(icon) = icon else { return fx };
+                    // Un site qui annonce de nouveau la même image ne la fait pas redessiner.
+                    let known = t.favicon.take().filter(|known| known.same(&icon));
+                    let icon = known.unwrap_or(icon);
                     t.favicon = Some(Rc::clone(&icon));
                     let url = t.url.clone();
                     for space in &mut self.spaces {
                         for favorite in space.favorites.iter_mut().filter(|f| f.url == url) {
                             favorite.favicon = Some(Rc::clone(&icon));
                         }
+                    }
+                }
+            }
+            Event::Tick { tight, away } => {
+                (self.tight, self.away) = (tight, away);
+                let active = self.active_id();
+                if let Some(t) = active.filter(|_| !away).and_then(|id| self.tab_mut(id)) {
+                    t.left = unix_now();
+                }
+                let tabs = self.spaces.iter_mut().flat_map(|s| &mut s.tabs);
+                // Une icône qui ne vient pas ne fait pas tourner l'anneau sans fin.
+                tabs.for_each(|t| t.icon_due = false);
+                fx.extend(self.all_tabs().filter_map(|t| {
+                    let (tab, leaving) = (t.id, true);
+                    self.rested(t).then_some(Effect::Probe { tab, leaving })
+                }));
+            }
+            Event::Probed { tab, held } => {
+                let rested = self.tab(tab).is_some_and(|t| self.rested(t));
+                if let Some(t) = self.tab_mut(tab) {
+                    t.held = held;
+                    if held && rested {
+                        t.left = unix_now();
+                    } else if rested {
+                        t.unload(Life::Parked);
+                        fx.push(Effect::Park(tab));
                     }
                 }
             }
@@ -1273,9 +1419,17 @@ impl State {
                     self.close(id, fx);
                 }
             }
+            Command::Rename(Named::Address(index), text) => self.readdress(index, &text, fx),
             Command::Rename(named, name) => {
                 let name = name.trim();
-                if let Some((slot, _)) = self.named(named).filter(|_| !name.is_empty()) {
+                let slot = match named {
+                    Named::Favorite(index) => {
+                        let favorites = &mut self.spaces[self.current].favorites;
+                        favorites.get_mut(index).map(|f| &mut f.title)
+                    }
+                    named => self.named(named).map(|(slot, _)| slot),
+                };
+                if let Some(slot) = slot.filter(|_| !name.is_empty()) {
                     *slot = name.chars().take(MAX_NAME).collect();
                 }
             }
@@ -1342,12 +1496,55 @@ impl State {
                 fx.push(Effect::SavePrefs);
             }
             Command::SetOptions(options) => {
-                self.options = options;
+                let before = std::mem::replace(&mut self.options, options);
                 set_engine(options.engine);
                 fx.push(Effect::SavePrefs);
+                if before.flight != options.flight {
+                    self.enforce_limit(fx);
+                    fx.push(Effect::FlightChanged);
+                    fx.push(Effect::Toast(match options.flight {
+                        Flight::Cruise => "Cruise: everything stays one click away",
+                        Flight::Glide => "Glide: tabs unload after a minute away",
+                    }));
+                }
+            }
+            Command::ToggleFlight => {
+                let flight = self.options.flight.other();
+                let options = Options {
+                    flight,
+                    ..self.options
+                };
+                self.command(Command::SetOptions(options), fx);
             }
             Command::RemoveFavorite(url) => {
                 self.spaces[self.current].favorites.retain(|f| f.url != url);
+            }
+            Command::MoveFavorite(url, to) => {
+                let favorites = &mut self.spaces[self.current].favorites;
+                if let Some(from) = favorites.iter().position(|f| f.url == url) {
+                    let favorite = favorites.remove(from);
+                    favorites.insert(to.min(favorites.len()), favorite);
+                }
+            }
+            Command::DropFavorite(id, to) => {
+                let Some(url) = self.tab(id).map(|t| without_credentials(&t.url)) else {
+                    return;
+                };
+                if !self.is_favorite(&url) {
+                    self.command(Command::FavoriteTab(id), fx);
+                }
+                self.command(Command::MoveFavorite(url, to), fx);
+            }
+            Command::SendFavorite(url, target) => {
+                let from = &mut self.spaces[self.current].favorites;
+                let at = from.iter().position(|f| f.url == url);
+                if let Some(at) = at.filter(|_| target < self.spaces.len()) {
+                    let favorite = self.spaces[self.current].favorites.remove(at);
+                    let to = &mut self.spaces[target].favorites;
+                    if to.iter().all(|f| f.url != url) {
+                        to.push(favorite);
+                    }
+                }
             }
             Command::ForgetVisit(url) => self.history.retain(|v| v.url != url),
             Command::ClearHistory => self.history.clear(),
@@ -1416,6 +1613,8 @@ impl State {
             | Command::OpenGroupingMenu(_)
             | Command::OpenSiteMenu
             | Command::OpenPageMenu(_)
+            | Command::OpenFavoriteMenu(_)
+            | Command::OpenSendMenu(_)
             | Command::AskName(_)
             | Command::CopyAddress
             | Command::CopyText(_)
@@ -1441,6 +1640,35 @@ impl State {
                 let group = groups.iter_mut().find(|g| g.id == id)?;
                 Some((&mut group.name, &mut group.color))
             }
+            Named::Favorite(_) | Named::Address(_) => None,
+        }
+    }
+
+    /// Change l'adresse d'un favori. Son nom et sa place restent.
+    fn readdress(&mut self, index: usize, text: &str, fx: &mut Vec<Effect>) {
+        // Comme à l'ajout, le mot de passe d'une adresse n'est jamais gardé.
+        let url = Some(text)
+            .filter(|text| is_address(text))
+            .and_then(normalize_user_input)
+            .filter(|url| is_web(url))
+            .map(|url| without_credentials(&url));
+        let Some(mut url) = url else {
+            fx.push(Effect::Toast("Enter a web address, such as example.com"));
+            return;
+        };
+        // Chromium écrit toujours la barre qui suit un domaine seul.
+        if url.matches('/').count() == 2 && !url.contains(['?', '#']) {
+            url.push('/');
+        }
+        let favorites = &mut self.spaces[self.current].favorites;
+        let taken = favorites.iter().position(|f| f.url == url);
+        if taken.is_some_and(|at| at != index) {
+            fx.push(Effect::Toast("This page is already in your favourites"));
+        } else if let Some(favorite) = favorites.get_mut(index) {
+            if host_of(&favorite.url) != host_of(&url) {
+                favorite.favicon = None;
+            }
+            favorite.url = url;
         }
     }
 
@@ -1451,6 +1679,8 @@ impl State {
                 let group = self.space().groups.iter().find(|g| g.id == id)?;
                 Some(&group.name)
             }
+            Named::Favorite(index) => (self.space().favorites.get(index)).map(|f| f.title.as_str()),
+            Named::Address(index) => (self.space().favorites.get(index)).map(|f| f.url.as_str()),
         }
     }
 
@@ -1483,6 +1713,7 @@ impl State {
 
     fn on_address(&mut self, id: TabId, url: String) {
         let internal = parse_internal(&url).map(|(page, query)| (page, query.map(str::to_string)));
+        let known_icon = self.icon_of(&url);
         let Some(tab) = self.tab_mut(id) else { return };
         if let Some((Page::Error, query)) = internal {
             // La barre continue d'afficher l'adresse demandée, pas `aero://error`.
@@ -1497,6 +1728,7 @@ impl State {
         let page = |url: &str| url.split('#').next().map(str::to_string);
         let known = (!tab.failed && page(&tab.url) == page(&url)).then(|| tab.title.clone());
         tab.set_url(url.clone());
+        tab.favicon = tab.favicon.take().or(known_icon);
         (tab.failed, tab.pending, tab.insecure, tab.expired) = (false, None, false, false);
         if is_web(&url) && url.len() <= MAX_HISTORY_URL {
             let title = known.unwrap_or_else(|| display_parts(&url).0);
@@ -1507,6 +1739,18 @@ impl State {
         }
     }
 
+    /// Icône déjà connue du site de cette adresse, dans un onglet ou un favori.
+    fn icon_of(&self, url: &str) -> Option<Rc<Favicon>> {
+        let host = host_of(url);
+        let same = |other: &str| !host.is_empty() && host_of(other) == host;
+        self.spaces.iter().find_map(|space| {
+            let tabs = space.tabs.iter().map(|t| (&t.url, &t.favicon));
+            let favorites = space.favorites.iter().map(|f| (&f.url, &f.favicon));
+            tabs.chain(favorites)
+                .find_map(|(url, icon)| icon.clone().filter(|_| same(url)))
+        })
+    }
+
     fn on_title(&mut self, id: TabId, title: String) {
         let title = title.trim().to_string();
         let Some(tab) = self.tab_mut(id) else { return };
@@ -1515,9 +1759,13 @@ impl State {
         } else {
             title.clone()
         };
-        let url = tab.url.clone();
+        let (url, loading) = (tab.url.clone(), tab.loading);
         if !title.is_empty() && !tab.failed {
-            if let Some(visit) = self.history.iter_mut().find(|visit| visit.url == url) {
+            // Un site qui anime son titre réécrirait sinon l'historique, et les pages qui le
+            // montrent, à chaque pas.
+            let fresh = |v: &&mut Link| loading || unix_now() - v.at <= SETTLED;
+            let visit = self.history.iter_mut().find(|visit| visit.url == url);
+            if let Some(visit) = visit.filter(fresh) {
                 visit.title = title;
             }
         }
@@ -1537,6 +1785,7 @@ impl State {
             pending: None,
             claimed: false,
             favicon: None,
+            icon_due: false,
             pinned: false,
             group: None,
             life: Life::Cold,
@@ -1550,6 +1799,8 @@ impl State {
             opener: None,
             closing: false,
             used: 0,
+            left: 0,
+            held: false,
         }
     }
 
@@ -1574,6 +1825,13 @@ impl State {
         // L'onglet quitté vient d'être utilisé : il doit être parqué en dernier.
         if let Some(left) = self.shown.replace(id) {
             self.touch(left);
+            let live = self.tab(left).is_some_and(|t| t.life == Life::Live);
+            if live && left != id {
+                fx.push(Effect::Probe {
+                    tab: left,
+                    leaving: false,
+                });
+            }
         }
         self.wake(id, fx);
         fx.push(Effect::Show(id));
@@ -1592,7 +1850,7 @@ impl State {
         self.clock += 1;
         let clock = self.clock;
         if let Some(tab) = self.tab_mut(id) {
-            tab.used = clock;
+            (tab.used, tab.left) = (clock, unix_now());
         }
     }
 
@@ -1617,10 +1875,37 @@ impl State {
     /// chargement ; sinon il attend (COLD) d'être activé.
     fn load_in_background(&mut self, id: TabId, fx: &mut Vec<Effect>) {
         let busy = self.warm().iter().filter(|(loading, ..)| *loading).count();
-        if busy < self.warm_limit {
+        if busy < self.limit() {
             self.wake(id, fx);
             self.enforce_limit(fx);
         }
+    }
+
+    pub fn all_tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.spaces.iter().flat_map(|s| &s.tabs)
+    }
+
+    /// Garder une page « Nouvel onglet » prête : elle coûte un processus.
+    pub fn spare(&self) -> bool {
+        self.warm_limit > 0 && self.options.flight == Flight::Cruise
+    }
+
+    /// Onglets masqués qui peuvent rester en mémoire.
+    fn limit(&self) -> usize {
+        match self.options.flight {
+            Flight::Cruise => self.warm_limit,
+            Flight::Glide => self.warm_limit.min(WARM_TABS),
+        }
+    }
+
+    /// Vrai pour un onglet vivant que personne ne regarde depuis assez longtemps. En vol plané,
+    /// la page affichée en est un quand la fenêtre est réduite.
+    fn rested(&self, tab: &Tab) -> bool {
+        let flight = self.options.flight;
+        let hidden = Some(tab.id) != self.active_id() || self.away && flight == Flight::Glide;
+        let idle = unix_now() - tab.left;
+        let quiet = tab.life == Life::Live && !tab.loading && !tab.closing;
+        hidden && quiet && idle >= flight.patience(self.tight)
     }
 
     /// Onglets WARM : `(en chargement, dernière utilisation, id)`.
@@ -1634,13 +1919,17 @@ impl State {
             .collect()
     }
 
-    /// Parque les WARM en trop, les moins récents d'abord et ceux qui se chargent ensuite. La
-    /// page qu'on vient de quitter part en dernier, l'onglet actif n'est jamais candidat.
+    /// Parque les WARM en trop, les moins récents d'abord, puis ceux qui se chargent et ceux dont
+    /// la page est occupée. Celle qu'on vient de quitter part en dernier, l'onglet actif n'est
+    /// jamais candidat.
     fn enforce_limit(&mut self, fx: &mut Vec<Effect>) {
         let mut warm = self.warm();
         let latest = warm.iter().map(|&(_, used, _)| used).max();
-        warm.sort_unstable_by_key(|&(loading, used, id)| (Some(used) == latest, loading, used, id));
-        let excess = warm.len().saturating_sub(self.warm_limit);
+        warm.sort_unstable_by_key(|&(loading, used, id)| {
+            let held = self.tab(id).is_some_and(|t| t.held);
+            (Some(used) == latest, held, loading, used, id)
+        });
+        let excess = warm.len().saturating_sub(self.limit());
         for (_, _, id) in warm.into_iter().take(excess) {
             if let Some(tab) = self.tab_mut(id) {
                 tab.unload(Life::Parked);
@@ -1868,6 +2157,79 @@ mod tests {
             tab: ids[1],
             url: "https://site1.fr/".into()
         }));
+    }
+
+    #[test]
+    fn gliding_unloads_a_tab_after_a_minute_unless_its_page_is_held() {
+        let (mut state, ids) = with_tabs(3);
+        let rest = |state: &mut State| {
+            ids.iter()
+                .for_each(|&id| state.tab_mut(id).unwrap().left -= 61);
+        };
+        let tick = |away| Event::Tick { tight: false, away };
+        let probe = |tab| Effect::Probe { tab, leaving: true };
+        let probed = |tab, held| Event::Probed { tab, held };
+        rest(&mut state);
+        assert_eq!(state.update(tick(true)), [], "en croisière, ils restent");
+
+        let fx = run(&mut state, Command::ToggleFlight);
+        assert!(fx.contains(&Effect::FlightChanged) && fx.contains(&Effect::SavePrefs));
+        assert!(!state.spare());
+        rest(&mut state);
+        assert_eq!(state.update(tick(false)), [probe(ids[0]), probe(ids[1])]);
+        assert_eq!(state.update(probed(ids[0], true)), []);
+        assert_eq!(state.update(probed(ids[1], false)), [Effect::Park(ids[1])]);
+        assert_eq!(state.live_count(), 2);
+        assert_eq!(
+            state.update(tick(false)),
+            [],
+            "on la laisse tranquille un moment"
+        );
+
+        rest(&mut state);
+        assert!(state.update(tick(true)).contains(&probe(ids[2])), "réduite");
+        run(&mut state, Command::Activate(ids[0]));
+        assert_eq!(
+            state.update(probed(ids[0], false)),
+            [],
+            "revenue entre-temps"
+        );
+    }
+
+    #[test]
+    fn the_icon_of_a_known_site_shows_at_once_and_is_drawn_once() {
+        let (mut state, ids) = with_tabs(2);
+        let icon = |id| {
+            Some(Rc::new(Favicon {
+                id,
+                width: 1,
+                height: 1,
+                bgra: vec![7; 4],
+            }))
+        };
+        let shown = |state: &State, tab| state.tab(tab).unwrap().favicon.as_ref().map(|i| i.id);
+        state.update(Event::IconDue(ids[0]));
+        assert!(state.tab(ids[0]).unwrap().busy());
+        for id in [1, 2] {
+            state.update(Event::Icon {
+                tab: ids[0],
+                icon: icon(id),
+            });
+        }
+        assert!(!state.tab(ids[0]).unwrap().busy());
+        state.update(Event::Address {
+            tab: ids[1],
+            url: "https://site0.fr/page".into(),
+        });
+        assert_eq!(
+            (shown(&state, ids[0]), shown(&state, ids[1])),
+            (Some(1), Some(1))
+        );
+        state.update(Event::Address {
+            tab: ids[1],
+            url: "https://ailleurs.fr/".into(),
+        });
+        assert_eq!(shown(&state, ids[1]), None);
     }
 
     #[test]
@@ -2320,6 +2682,11 @@ mod tests {
         state.update(Event::Title { tab, title });
         go(&mut state, "https://a.fr/guide#suite".into());
         assert_eq!(state.history[0].title, "Guide");
+        state.history[0].at -= SETTLED + 1;
+        let title = "(1) Guide".to_string();
+        state.update(Event::Title { tab, title });
+        assert_eq!(state.history[0].title, "Guide");
+        assert_eq!(state.tab(tab).unwrap().title, "(1) Guide");
         let known = state.history.len();
         go(
             &mut state,
@@ -2501,6 +2868,53 @@ mod tests {
         assert_eq!(state.name_of(Named::Group(group)), Some("Voyage"));
         run(&mut state, Command::Ungroup(group));
         assert!(state.space().groups.is_empty() && state.space().tabs.len() == 4);
+    }
+
+    #[test]
+    fn favorites_are_sorted_renamed_readdressed_and_sent() {
+        let (mut state, ids) = with_tabs(2);
+        let titles = |state: &State, space: usize| -> Vec<String> {
+            let favorites = state.spaces[space].favorites.iter();
+            favorites.take(3).map(|f| f.title.clone()).collect()
+        };
+        let github = || "https://github.com/".to_string();
+        run(&mut state, Command::MoveFavorite(github(), 2));
+        assert_eq!(titles(&state, 0), ["Rust", "Figma", "GitHub"]);
+        run(&mut state, Command::MoveFavorite(github(), 0));
+        run(
+            &mut state,
+            Command::Rename(Named::Favorite(0), " Code ".into()),
+        );
+        run(&mut state, Command::Rename(Named::Favorite(0), "  ".into()));
+        assert_eq!(titles(&state, 0), ["Code", "Rust", "Figma"]);
+
+        // Une recherche, une page interne ou un doublon ne remplacent pas l'adresse.
+        for refused in ["deux mots", "aero://history", "www.figma.com", ""] {
+            let fx = run(
+                &mut state,
+                Command::Rename(Named::Address(0), refused.into()),
+            );
+            let kept = state.space().favorites[0].url == github();
+            assert!(kept && matches!(fx[..], [Effect::Toast(_)]), "{refused}");
+        }
+        let secret = "https://moi:secret@exemple.fr/a".to_string();
+        run(&mut state, Command::Rename(Named::Address(0), secret));
+        assert_eq!(state.space().favorites[0].url, "https://exemple.fr/a");
+
+        // Un onglet lâché sur la grille y entre une seule fois, à la place visée.
+        run(&mut state, Command::DropFavorite(ids[1], 1));
+        run(&mut state, Command::DropFavorite(ids[1], 0));
+        let same = |f: &&Favorite| f.url == "https://site1.fr/";
+        assert_eq!(state.space().favorites.iter().filter(same).count(), 1);
+        assert_eq!(state.space().favorites[0].url, "https://site1.fr/");
+
+        run(&mut state, Command::NewSpace);
+        run(&mut state, Command::SelectSpace(0));
+        let sent = || Command::SendFavorite("https://exemple.fr/a".into(), 1);
+        run(&mut state, sent());
+        run(&mut state, sent());
+        assert_eq!(titles(&state, 1), ["Code"]);
+        assert!(!state.is_favorite("https://exemple.fr/a"));
     }
 
     #[test]

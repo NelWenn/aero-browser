@@ -29,7 +29,7 @@ const TILE_GAP: f32 = 6.0;
 const DOT: f32 = 16.0;
 /// Boutons de fenêtre, dans l'ordre de Windows.
 const BUTTONS: [Hit; 3] = [Hit::Minimize, Hit::Maximize, Hit::Close];
-const TOOLS: [Hit; 3] = [Hit::History, Hit::Downloads, Hit::Settings];
+const TOOLS: [Hit; 4] = [Hit::History, Hit::Downloads, Hit::Settings, Hit::Flight];
 pub const MIN_WINDOW: (f32, f32) = (980.0, 640.0);
 pub const DEFAULT_WINDOW: (f32, f32) = (1360.0, 860.0);
 
@@ -133,6 +133,8 @@ pub enum Hit {
     History,
     Downloads,
     Settings,
+    /// Passe de « Cruise » à « Glide », et retour.
+    Flight,
     ResizeSidebar,
     Back,
     Forward,
@@ -188,6 +190,7 @@ impl Hit {
             Hit::History => Command::OpenPage(Page::History),
             Hit::Downloads => Command::OpenPage(Page::Downloads),
             Hit::Settings => Command::OpenPage(Page::Settings),
+            Hit::Flight => Command::ToggleFlight,
             Hit::Back => Command::Back,
             Hit::Forward => Command::Forward,
             Hit::Reload => Command::ReloadOrStop,
@@ -364,15 +367,16 @@ fn expanded(input: &Input, out: &mut Layout, area: Rect) {
     let mut y = space.bottom() + GAP;
     let count = state.space().favorites.len().min(VISIBLE_FAVORITES);
     let column = (width - 3.0 * TILE_GAP) / 4.0;
-    out.favorites = Rect::new(left, y, width, TILE);
+    // Sans favori, une ligne d'aide occupe la place d'une rangée.
+    let rows = count.div_ceil(4).max(1) as f32 * (TILE + TILE_GAP);
+    out.favorites = Rect::new(left, y, width, rows - TILE_GAP);
     for index in 0..count {
         let (col, row) = ((index % 4) as f32, (index / 4) as f32);
         let x = left + col * (column + TILE_GAP);
         let cell = Rect::new(x, y + row * (TILE + TILE_GAP), column, TILE);
         out.add(Hit::Favorite(index), cell);
     }
-    // Sans favori, une ligne d'aide occupe la place d'une rangée.
-    y += count.div_ceil(4).max(1) as f32 * (TILE + TILE_GAP) + 4.0;
+    y += rows + 4.0;
 
     let foot = area.bottom() - GAP - 32.0;
     list(input, out, Rect::new(left, y, width, foot - y - GAP), false);
@@ -560,6 +564,18 @@ impl Layout {
             .iter()
             .find(|item| item.hit == hit)
             .map(|item| item.rect)
+    }
+
+    /// Place de la grille la plus proche d'une tuile glissée, donnée par son coin.
+    pub fn favorite_at(&self, (x, y): (f32, f32)) -> Option<usize> {
+        let far = |r: Rect| (r.x - x).hypot(r.y - y);
+        (self.items.iter())
+            .filter_map(|item| match item.hit {
+                Hit::Favorite(index) => Some((index, far(item.rect))),
+                _ => None,
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(index, _)| index)
     }
 
     /// Place d'un onglet glissé dont le milieu est à la hauteur `y`.

@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 /// Couleur sRGB, alpha non prémultiplié, composantes 0–1.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rgba {
     pub r: f32,
     pub g: f32,
