@@ -32,7 +32,7 @@ Import-AeroMsvcEnv -Target $target
 Assert-AeroCommand -Name "cmake" -Hint "CMake est requis par cef-dll-sys pour compiler libcef_dll_wrapper."
 Assert-AeroCommand -Name "clang-cl" -Hint "clang-cl (LLVM) est requis par aws-lc-sys sous Windows ARM64. Installez-le avec : winget install --id LLVM.LLVM -e"
 
-$cargoArgs = @("build", "--target", $target)
+$cargoArgs = @("build", "--target", $target) + (Get-AeroCargoPrivacy $target)
 if ($Profile -eq "release") {
     $cargoArgs += "--release"
 }

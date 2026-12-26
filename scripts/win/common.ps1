@@ -38,6 +38,12 @@ if (-not $env:AERO_DIST_DIR) {
 $env:CARGO_TARGET_DIR = $env:AERO_CARGO_TARGET_DIR
 $env:CEF_PATH = $env:AERO_CEF_PATH
 
+# Le compilateur écrit dans le programme le chemin des bibliothèques Rust, donc le nom du compte
+# Windows : « ~ » le remplace. S'ajoute aux options de .cargo/config.toml.
+function Get-AeroCargoPrivacy([string]$Target) {
+    @("--config", "target.$Target.rustflags=['--remap-path-prefix=$($env:USERPROFILE)=~']")
+}
+
 # Ajouter ~/.cargo/bin au PATH de la session si présent
 $cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
 if ((Test-Path $cargoBin) -and ($env:PATH -notlike "*$cargoBin*")) {

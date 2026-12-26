@@ -156,6 +156,11 @@ if ($Profile -eq "release" -and -not $NoSandbox) {
     # Pas « AERO-Setup.exe » : Windows ne distingue pas les majuscules, ce serait le même fichier.
     $stub = Join-Path $buildDir "setup-stub.exe"
     Copy-Item (Join-Path $buildDir "$script:AeroSetupName.exe") $stub -Force
+    foreach ($file in $stub, (Join-Path $packageDir "$script:AeroExeName.dll")) {
+        if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($file)).Contains($env:USERPROFILE)) {
+            throw "$file contient le dossier personnel de ce compte : à ne pas publier."
+        }
+    }
     & (Join-Path $PSScriptRoot "set-icon.ps1") -Exe $stub -Ico (Join-Path $script:AeroRoot "assets\brand\aero.ico")
     # Un programme à fenêtre ne fait pas attendre PowerShell de lui-même.
     $run = Start-Process $stub -ArgumentList "--pack", "`"$packageDir`"", "`"$setup`"" -Wait -PassThru

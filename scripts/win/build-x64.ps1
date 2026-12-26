@@ -39,7 +39,7 @@ try {
 
 Assert-AeroCommand -Name "cmake" -Hint "CMake est requis par cef-dll-sys pour compiler libcef_dll_wrapper."
 
-$cargoArgs = @("build", "--target", $target)
+$cargoArgs = @("build", "--target", $target) + (Get-AeroCargoPrivacy $target)
 if ($Profile -eq "release") {
     $cargoArgs += "--release"
 }
