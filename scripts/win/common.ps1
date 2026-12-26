@@ -16,6 +16,8 @@ if (Test-Path $localEnvFile) {
 # Version CEF alignée sur Cargo.toml (cef = "=158.1.1+158.0.7")
 $script:AeroCefVersion = "158.0.7"
 $script:AeroCrateName = "aero"
+# Installateur, et navigateur sans sandbox avec -NoSandbox.
+$script:AeroSetupName = "aero-setup"
 $script:AeroExeName = "AERO"
 
 # Emplacements locaux par défaut (disque NTFS local Windows)

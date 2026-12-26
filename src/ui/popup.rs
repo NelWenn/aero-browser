@@ -122,7 +122,7 @@ impl Content {
 
     /// Dessine le panneau dont l'origine est déjà placée en (0, 0).
     pub fn paint(&self, c: &Canvas, size: (f32, f32), dark: bool, theme: ThemeMode) {
-        let p = palette(dark);
+        let p = &palette(dark);
         let panel = Rect::new(0.0, 0.0, size.0, size.1);
         let raised = || {
             c.round(panel, self.radius(), p.raised);

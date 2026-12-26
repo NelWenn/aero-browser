@@ -14,5 +14,5 @@ rustc --version
 rustup target list --installed
 echo "---"
 # CEF n'est compilé que pour Windows : le reste du code se teste ici, sans rien télécharger de Chromium.
-cargo test --bin aero
+cargo test --bin aero-setup
 echo "Compilez et testez sous Windows avec scripts\\win\\build-arm64.ps1."

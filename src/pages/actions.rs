@@ -4,13 +4,20 @@
 //! le change en commande et met la page à jour. La clé, tirée au démarrage, n'est connue que des
 //! pages servies par AERO.
 
-use crate::app::state::{Command, Flight, Handling, Named, Options, SidebarMode};
+use crate::app::state::{Command, Flight, Handling, Named, Options, SidebarMode, Updates};
+use crate::update::Act as Update;
 use crate::navigation::{Engine, percent_encode, query_param};
-use crate::ui::theme::ThemeMode;
+use crate::ui::theme::{Look, ThemeMode, parse_hex};
+use crate::vault::Act;
 
 pub fn href(key: &str, action: &str, value: &str) -> String {
     let value = percent_encode(value);
     format!("?do={action}&amp;v={value}&amp;key={key}")
+}
+
+/// Même adresse, valeur en dernier : le script de la page la complète.
+pub fn live(key: &str, action: &str) -> String {
+    format!("?do={action}&amp;key={key}&amp;v=")
 }
 
 /// Vrai si cette adresse demande une action, valable ou non : elle ne doit jamais s'ouvrir.
@@ -26,7 +33,10 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
     let value = query_param(query, "v").unwrap_or_default();
     let on = value == "1";
     let id = || value.parse::<u32>().ok();
+    let percent = || value.parse::<u8>().ok().filter(|n| *n <= 100);
+    let look = |look| Some(Command::SetOptions(Options { look, ..options }));
     let handle = |how| Some(Command::Download(id()?, how));
+    let vault = |act| Some(Command::Vault(act));
     match query_param(query, "do")?.as_str() {
         "theme" => {
             let mode = ThemeMode::ALL.into_iter().find(|m| m.key() == value)?;
@@ -52,6 +62,25 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
             history: on,
             ..options
         })),
+        "accent" => look(Look {
+            accent: match value.as_str() {
+                "space" => None,
+                hex => Some(parse_hex(hex)?),
+            },
+            ..options.look
+        }),
+        "clarity" => look(Look {
+            clarity: percent()?,
+            ..options.look
+        }),
+        "grain" => look(Look {
+            grain: percent()?,
+            ..options.look
+        }),
+        "compact" => look(Look {
+            compact: on,
+            ..options.look
+        }),
         "ask" => Some(Command::SetOptions(Options { ask: on, ..options })),
         "forget" => Some(Command::ForgetVisit(value)),
         "clear" => Some(Command::ClearHistory),
@@ -69,6 +98,36 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
         "cancel" => handle(Handling::Cancel),
         "drop" => Some(Command::ForgetDownload(id()?)),
         "tidy" => Some(Command::ClearDownloads),
+        "import" => Some(Command::Import(value.parse().ok()?)),
+        "bookmarks" => Some(Command::ImportFile),
+        "unfile" => Some(Command::ForgetBookmark(value)),
+        "updates" => {
+            let updates = Updates::ALL.into_iter().find(|u| u.key() == value)?;
+            Some(Command::SetOptions(Options { updates, ..options }))
+        }
+        "update" => Some(Command::Update(match value.as_str() {
+            "check" => Update::Check,
+            "get" => Update::Get,
+            "restart" => Update::Restart,
+            _ => return None,
+        })),
+        "default" => Some(Command::MakeDefault),
+        "offer" => Some(Command::SetOptions(Options {
+            passwords: on,
+            ..options
+        })),
+        "hello" => vault(Act::Hello(on)),
+        "reveal" => vault(Act::Show(id()?)),
+        "copy" => vault(Act::Copy(id()?)),
+        "copyuser" => vault(Act::CopyUser(id()?)),
+        "erase" => vault(Act::AskRemove(id()?)),
+        "allow" => vault(Act::Allow(value)),
+        "passwords" => vault(Act::Import),
+        "found" => vault(Act::ImportFound),
+        "replace" => vault(Act::Replace),
+        "shred" => vault(Act::DeleteFile),
+        "keep" => vault(Act::KeepFile),
+        "export" => vault(Act::Export),
         _ => None,
     }
 }
@@ -107,7 +166,10 @@ mod tests {
             run("place", "2 https://a.fr/é b"),
             Some(Command::MoveFavorite("https://a.fr/é b".into(), 2))
         );
-        assert_eq!((run("place", "x y"), run("rename", "-1")), (None, None));
+        for (action, value) in [("place", "x y"), ("rename", "-1"), ("grain", "101")] {
+            assert_eq!(run(action, value), None);
+        }
+        assert_eq!(run("accent", "red;}"), None);
         assert_eq!((run("open", "x"), run("inconnu", "1")), (None, None));
         for (query, key) in [
             ("do=clear&key=faux", "abc"),

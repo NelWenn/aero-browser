@@ -1,31 +1,35 @@
 #![cfg_attr(
-    all(not(debug_assertions), not(feature = "sandbox"), target_os = "windows"),
+    all(target_os = "windows", any(feature = "sandbox", not(debug_assertions))),
     windows_subsystem = "windows"
 )]
 
-//! Point d'entrée exécutable de secours / hors-sandbox.
+//! Sous Windows, ce programme est l'installateur, `AERO-Setup.exe`. Le navigateur lui-même est
+//! `AERO.dll`, chargé par `AERO.exe` (copie de `bootstrap.exe` de CEF).
 //!
-//! En configuration par défaut sous Windows (`feature = "sandbox"`), le navigateur
-//! doit être lancé via `AERO.exe` (copie de `bootstrap.exe` de CEF) accompagné de
-//! `AERO.dll`. Utilisez les scripts de `scripts/win/`.
+//! Sans la feature `sandbox`, il lance le navigateur directement : diagnostic seulement. Ailleurs,
+//! il ne porte que les tests des modules purs.
+
+#![cfg_attr(feature = "sandbox", allow(dead_code))]
 
 pub mod app;
 #[cfg(windows)]
 pub mod engine;
+pub mod import;
+pub mod json;
 pub mod logging;
 pub mod navigation;
 pub mod pages;
 pub mod settings;
+mod setup;
 pub mod ui;
+mod update;
+pub mod vault;
 #[cfg(windows)]
 pub mod window;
 
 #[cfg(all(feature = "sandbox", target_os = "windows"))]
-fn main() -> Result<(), &'static str> {
-    Err(
-        "On Windows, the sandbox needs bootstrap.exe renamed to AERO.exe \
-         next to AERO.dll. Use scripts/win/build-arm64.ps1, then scripts/win/run-arm64.ps1.",
-    )
+fn main() {
+    std::process::exit(setup::run());
 }
 
 /// Hors Windows, seuls les modules purs et leurs tests sont compilés.

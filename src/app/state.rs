@@ -6,15 +6,24 @@
 use std::rc::Rc;
 
 use super::dates::unix_now;
+use crate::import::{Haul, Profile};
 use crate::navigation::{
     CRASHED, Engine, Page, display_parts, error_page_url, host_of, is_address, is_web,
     normalize_user_input, parse_internal, query_param, set_engine, without_credentials,
 };
 use crate::pages::Link;
-use crate::ui::theme::{ThemeMode, WorkspaceColor};
+use crate::pages::welcome::Step;
+use crate::ui::theme::{Look, Rgba, ThemeMode, WorkspaceColor};
 use crate::ui::tiles::{Tile, tile_for};
+use crate::update;
+use crate::vault;
 
+mod library;
 mod session;
+
+#[cfg(test)]
+pub use library::Summary;
+pub use library::{Bookmark, Progress, Source};
 
 pub type TabId = u32;
 
@@ -307,6 +316,43 @@ pub struct Options {
     /// Demander où enregistrer chaque téléchargement.
     pub ask: bool,
     pub engine: Engine,
+    pub look: Look,
+    /// Proposer d'enregistrer les mots de passe.
+    pub passwords: bool,
+    /// Demander Windows Hello avant d'en remplir un.
+    pub hello: bool,
+    pub updates: Updates,
+}
+
+/// Que faire d'une nouvelle version d'AERO.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Updates {
+    /// La télécharger, puis l'installer au prochain démarrage.
+    #[default]
+    Auto,
+    /// Prévenir seulement.
+    Notify,
+    Off,
+}
+
+impl Updates {
+    pub const ALL: [Updates; 3] = [Updates::Auto, Updates::Notify, Updates::Off];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Updates::Auto => "auto",
+            Updates::Notify => "notify",
+            Updates::Off => "off",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Updates::Auto => "Automatic",
+            Updates::Notify => "Tell me",
+            Updates::Off => "Off",
+        }
+    }
 }
 
 impl Default for Options {
@@ -317,6 +363,10 @@ impl Default for Options {
             history: true,
             ask: false,
             engine: Engine::DuckDuckGo,
+            look: Look::default(),
+            passwords: true,
+            hello: true,
+            updates: Updates::Auto,
         }
     }
 }
@@ -600,6 +650,17 @@ pub enum Command {
     DropFavorite(TabId, usize),
     /// Envoie un favori dans un autre espace.
     SendFavorite(String, usize),
+    /// Reprend les favoris et l'historique d'un navigateur trouvé.
+    Import(usize),
+    /// Choisit un fichier de favoris à reprendre.
+    ImportFile,
+    ForgetBookmark(String),
+    /// Traité par `keeper`.
+    Vault(vault::Act),
+    /// Traité par `update::fetch`.
+    Update(update::Act),
+    /// Ouvre le réglage de Windows qui choisit le navigateur.
+    MakeDefault,
     ForgetVisit(String),
     ClearHistory,
     ForgetDownload(u32),
@@ -717,6 +778,18 @@ pub enum Event {
     SystemTheme {
         dark: bool,
     },
+    /// Une page signale un formulaire de connexion. Traité par `keeper`.
+    Form {
+        tab: TabId,
+        form: vault::Form,
+    },
+    /// Navigateurs trouvés sur cet ordinateur.
+    Sources(Vec<Profile>),
+    /// Contenu d'un navigateur, ou d'un fichier de favoris sans `source` ; rien si illisible.
+    Imported {
+        source: Option<usize>,
+        haul: Option<Haul>,
+    },
     /// Seconde instance lancée, avec ou sans URL.
     Relaunched(Option<String>),
     /// Message du moteur à montrer brièvement.
@@ -766,6 +839,9 @@ pub enum Effect {
     Refresh(TabId),
     ThemeChanged,
     SavePrefs,
+    /// Lit ce navigateur sur un autre thread.
+    Import(usize, Profile),
+    ImportFile,
     Toast(&'static str),
     /// Ferme tous les `Browser` restants puis la fenêtre.
     CloseAll,
@@ -783,6 +859,10 @@ pub struct State {
     pub current: usize,
     /// Pages visitées, la plus récente d'abord.
     pub history: Vec<Link>,
+    /// Favoris rangés dans des dossiers, repris d'un autre navigateur.
+    pub bookmarks: Vec<Bookmark>,
+    /// Navigateurs trouvés sur cet ordinateur.
+    pub sources: Vec<Source>,
     /// Le plus récent d'abord.
     pub downloads: Vec<Download>,
     pub options: Options,
@@ -829,6 +909,8 @@ impl State {
             spaces: vec![personal],
             current: 0,
             history: Vec::new(),
+            bookmarks: Vec::new(),
+            sources: Vec::new(),
             downloads: Vec::new(),
             options: Options::default(),
             theme: ThemeMode::System,
@@ -915,6 +997,20 @@ impl State {
             .iter_mut()
             .flat_map(|s| &mut s.tabs)
             .find(|tab| tab.id == id)
+    }
+
+    /// L'accueil montre son premier écran : l'installateur, qui a la même image, se retire dessus.
+    pub fn arriving(&self) -> bool {
+        let tab = self.active().filter(|t| !t.failed);
+        let first =
+            |query: Option<&str>| Step::from_query(query.unwrap_or_default()) == Step::Hello;
+        tab.and_then(|t| parse_internal(&t.url))
+            .is_some_and(|(page, query)| page == Page::Welcome && first(query))
+    }
+
+    /// Couleur de l'interface en thème clair, puis en thème sombre.
+    pub fn tint(&self) -> [Rgba; 2] {
+        self.options.look.tint(self.space().color)
     }
 
     pub fn dark(&self) -> bool {
@@ -1141,6 +1237,20 @@ impl State {
                     if self.theme == ThemeMode::System {
                         fx.push(Effect::ThemeChanged);
                     }
+                }
+            }
+            Event::Form { .. } => {}
+            Event::Sources(profiles) => self.set_sources(profiles),
+            Event::Imported { source, haul } => {
+                let progress =
+                    haul.map_or(Progress::Failed, |haul| Progress::Done(self.take(haul)));
+                match source.and_then(|index| self.sources.get_mut(index)) {
+                    Some(source) => source.progress = progress,
+                    None => fx.push(Effect::Toast(match progress {
+                        Progress::Done(summary) if summary.bookmarks > 0 => "Bookmarks added",
+                        Progress::Done(_) => "No new bookmarks in this file",
+                        _ => "This file couldn’t be read",
+                    })),
                 }
             }
             Event::Relaunched(url) => {
@@ -1502,10 +1612,13 @@ impl State {
                 if before.flight != options.flight {
                     self.enforce_limit(fx);
                     fx.push(Effect::FlightChanged);
-                    fx.push(Effect::Toast(match options.flight {
-                        Flight::Cruise => "Cruise: everything stays one click away",
-                        Flight::Glide => "Glide: tabs unload after a minute away",
-                    }));
+                    // L'accueil l'explique déjà, là où le message se poserait.
+                    if self.active().and_then(Tab::page) != Some(Page::Welcome) {
+                        fx.push(Effect::Toast(match options.flight {
+                            Flight::Cruise => "Cruise: everything stays one click away",
+                            Flight::Glide => "Glide: tabs unload after a minute away",
+                        }));
+                    }
                 }
             }
             Command::ToggleFlight => {
@@ -1516,6 +1629,15 @@ impl State {
                 };
                 self.command(Command::SetOptions(options), fx);
             }
+            Command::Import(index) => {
+                let idle = |s: &&mut Source| s.progress != Progress::Running;
+                if let Some(source) = self.sources.get_mut(index).filter(idle) {
+                    source.progress = Progress::Running;
+                    fx.push(Effect::Import(index, source.profile.clone()));
+                }
+            }
+            Command::ImportFile => fx.push(Effect::ImportFile),
+            Command::ForgetBookmark(url) => self.bookmarks.retain(|b| b.link.url != url),
             Command::RemoveFavorite(url) => {
                 self.spaces[self.current].favorites.retain(|f| f.url != url);
             }
@@ -1602,7 +1724,10 @@ impl State {
                     self.close_window(fx);
                 }
             }
-            Command::FocusAddress
+            Command::Vault(_)
+            | Command::Update(_)
+            | Command::MakeDefault
+            | Command::FocusAddress
             | Command::CycleFocus { .. }
             | Command::OpenMainMenu
             | Command::OpenSpaceMenu

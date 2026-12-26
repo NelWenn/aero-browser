@@ -4,7 +4,7 @@
 //! Aucun appel n'attend l'écran ni Chromium : une image qui ne peut pas partir est refaite au
 //! battement suivant.
 
-use windows::Win32::Foundation::{HMODULE, HWND, POINT, RECT};
+use windows::Win32::Foundation::{HANDLE, HMODULE, HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
 };
@@ -17,6 +17,8 @@ use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Interface, Result};
+use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
 use super::loading::Loader;
 use crate::ui::layout::Rect;
@@ -31,25 +33,45 @@ struct Card {
     composition: IDCompositionDevice,
 }
 
+/// Place dans la file d'images de Windows : prise une fois, tenue jusqu'à l'envoi.
+struct Gate {
+    handle: HANDLE,
+    open: bool,
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        // SAFETY: poignée donnée par la chaîne d'images, fermée une seule fois.
+        unsafe { CloseHandle(self.handle.0) };
+    }
+}
+
 pub struct Screen {
     card: Card,
     swap: IDXGISwapChain1,
+    /// Un film montre chaque image calculée ; la fenêtre d'AERO, elle, préfère la plus récente.
+    gate: Option<Gate>,
     context: ID2D1DeviceContext,
     kit: Kit,
     /// Taille de la fenêtre à l'image précédente, nulle avant la première.
     size: (u32, u32),
     /// Taille des tampons ; Windows cache ce qui dépasse de la fenêtre.
     room: (u32, u32),
-    /// Zone de l'image précédente, absente du tampon qui revient.
-    last: RECT,
+    /// Zones des images précédentes, absentes du tampon qui revient : deux s'il y a trois tampons.
+    last: [RECT; 2],
     visual: IDCompositionVisual,
     effect: IDCompositionEffectGroup,
     loader: Loader,
     /// La composition cesse avec elle.
-    _target: IDCompositionTarget,
+    target: Option<IDCompositionTarget>,
 }
 
-fn device(kind: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
+const WAITABLE: DXGI_SWAP_CHAIN_FLAG = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+
+/// `shared` : un autre fil enverra des images à cette carte graphique.
+fn device(kind: D3D_DRIVER_TYPE, shared: bool) -> Result<ID3D11Device> {
+    let alone = D3D11_CREATE_DEVICE_SINGLETHREADED;
+    let alone = if shared { Default::default() } else { alone };
     let mut device = None;
     // SAFETY: structure de sortie valide ; aucune bibliothèque logicielle externe.
     unsafe {
@@ -57,7 +79,7 @@ fn device(kind: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
             None,
             kind,
             HMODULE::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT | alone,
             None,
             D3D11_SDK_VERSION,
             Some(&mut device),
@@ -94,12 +116,13 @@ fn union(a: RECT, b: RECT) -> RECT {
 }
 
 impl Screen {
-    pub fn new(gfx: &Gfx, hwnd: HWND, size: (u32, u32)) -> Result<Self> {
+    /// Image derrière les fenêtres enfants : la page et le champ d'adresse.
+    pub fn new(gfx: &Gfx, hwnd: HWND, size: (u32, u32), shared: bool) -> Result<Self> {
         let kinds = match std::env::var("AERO_GPU").as_deref() {
             Ok("warp") => [D3D_DRIVER_TYPE_WARP; 2],
             _ => [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP],
         };
-        let d3d = device(kinds[0]).or_else(|_| device(kinds[1]))?;
+        let d3d = device(kinds[0], shared).or_else(|_| device(kinds[1], shared))?;
         let dxgi: IDXGIDevice1 = d3d.cast()?;
         // SAFETY: appels COM sur le thread UI, structures valides pendant chaque appel.
         let card = unsafe {
@@ -109,15 +132,16 @@ impl Screen {
                 d3d,
             }
         };
-        Self::on(card, hwnd, size)
+        Self::on(card, hwnd, size, shared)
     }
 
     /// Surface d'une autre fenêtre, sur la même carte graphique.
     pub fn beside(&self, hwnd: HWND, size: (u32, u32)) -> Result<Self> {
-        Self::on(self.card.clone(), hwnd, size)
+        Self::on(self.card.clone(), hwnd, size, false)
     }
 
-    fn on(card: Card, hwnd: HWND, size: (u32, u32)) -> Result<Self> {
+    /// `film` : une image à l'écran, une prête, une en cours.
+    fn on(card: Card, hwnd: HWND, size: (u32, u32), film: bool) -> Result<Self> {
         let room = (fit(size.0, 0), fit(size.1, 0));
         // SAFETY: appels COM sur le thread UI, structures valides pendant chaque appel.
         unsafe {
@@ -137,7 +161,8 @@ impl Screen {
                         Quality: 0,
                     },
                     BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                    BufferCount: 2,
+                    BufferCount: if film { 3 } else { 2 },
+                    Flags: if film { WAITABLE.0 as u32 } else { 0 },
                     Scaling: DXGI_SCALING_STRETCH,
                     SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                     AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
@@ -145,6 +170,13 @@ impl Screen {
                 },
                 None,
             )?;
+            let gate = if film {
+                let swap: IDXGISwapChain2 = swap.cast()?;
+                swap.SetMaximumFrameLatency(2)?;
+                Some(Gate { handle: swap.GetFrameLatencyWaitableObject(), open: false })
+            } else {
+                None
+            };
             let composition = &card.composition;
             // Derrière les fenêtres enfants : la page et le champ d'adresse.
             let target = composition.CreateTargetForHwnd(hwnd, false)?;
@@ -157,18 +189,75 @@ impl Screen {
             let screen = Self {
                 kit: Kit::new(&context)?,
                 swap,
+                gate,
                 context,
                 size: (0, 0),
                 room,
-                last: RECT::default(),
+                last: [RECT::default(); 2],
                 visual,
                 effect,
                 loader: Loader::default(),
-                _target: target,
+                target: Some(target),
                 card,
             };
             screen.bind()?;
             Ok(screen)
+        }
+    }
+
+    /// Rend la fenêtre, pour qu'une autre image prenne la place de celle-ci.
+    #[allow(dead_code)] // Installateur.
+    pub fn release(&mut self) {
+        self.target = None;
+        // SAFETY: objet de composition vivant, thread UI.
+        let _ = unsafe { self.card.composition.Commit() };
+    }
+
+    /// Carte graphique de cette image, pour y calculer autre chose.
+    #[allow(dead_code)] // Installateur.
+    pub fn device(&self) -> &ID3D11Device {
+        &self.card.d3d
+    }
+
+    /// Une image calculée par cette carte graphique, prête à être dessinée.
+    #[allow(dead_code)] // Installateur.
+    pub fn bitmap(&self, texture: &ID3D11Texture2D) -> Result<ID2D1Bitmap> {
+        // SAFETY: texture de la même carte graphique, propriétés valides pendant l'appel.
+        unsafe {
+            let bitmap = self.context.CreateBitmapFromDxgiSurface(
+                &texture.cast::<IDXGISurface>()?,
+                Some(&D2D1_BITMAP_PROPERTIES1 {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    ..Default::default()
+                }),
+            )?;
+            bitmap.cast()
+        }
+    }
+
+    /// Dessin gardé à part, que `Canvas::mist` rend plus ou moins flou.
+    #[allow(dead_code)] // Installateur.
+    pub fn mist(&self, gfx: &Gfx, scale: f32, draw: impl FnOnce(&Canvas)) -> Result<ID2D1Effect> {
+        // SAFETY: BeginDraw et EndDraw sont appariés, hors de `paint` ; le contexte retrouve ensuite
+        // la cible de la fenêtre.
+        unsafe {
+            let list = self.context.CreateCommandList()?;
+            let window = self.context.GetTarget()?;
+            self.context.SetTarget(&list);
+            self.context.BeginDraw();
+            gfx.draw(&self.context, &self.kit, scale, (0.0, 0.0), draw);
+            let drawn = self.context.EndDraw(None, None);
+            self.context.SetTarget(&window);
+            drawn?;
+            list.Close()?;
+            let blur = self.context.CreateEffect(&CLSID_D2D1GaussianBlur)?;
+            blur.SetInput(0, &list, true);
+            Ok(blur)
         }
     }
 
@@ -264,6 +353,17 @@ impl Screen {
         }
     }
 
+    /// Windows a-t-il de la place pour une image ? Sinon elle serait calculée pour être jetée.
+    /// N'attend jamais.
+    pub fn free(&mut self) -> bool {
+        let Some(gate) = &mut self.gate else {
+            return true;
+        };
+        // SAFETY: poignée vivante, attente nulle.
+        gate.open = gate.open || unsafe { WaitForSingleObject(gate.handle.0, 0) } == WAIT_OBJECT_0;
+        gate.open
+    }
+
     /// Refait `dirty` (pixels). `draw` reçoit la zone à couvrir, en DIP. Faux si l'image n'a pas
     /// pu partir : la zone reste à dessiner.
     pub fn paint(
@@ -293,15 +393,17 @@ impl Screen {
                         room.0,
                         room.1,
                         DXGI_FORMAT_UNKNOWN,
-                        DXGI_SWAP_CHAIN_FLAG(0),
+                        // Le même qu'à la création, sinon Windows refuse.
+                        if self.gate.is_some() { WAITABLE } else { DXGI_SWAP_CHAIN_FLAG(0) },
                     )?;
                 }
                 self.bind()?;
                 self.room = room;
             }
-            (self.size, self.last, dirty) = (size, whole, whole);
+            (self.size, self.last, dirty) = (size, [whole; 2], whole);
         }
-        let mut area = union(dirty, self.last);
+        self.free();
+        let mut area = union(union(dirty, self.last[0]), self.last[1]);
         area.right = area.right.min(whole.right);
         area.bottom = area.bottom.min(whole.bottom);
         // La page couvrait tout ce qui était à refaire ; une zone vide est une erreur pour DXGI.
@@ -336,7 +438,7 @@ impl Screen {
             });
             self.context.EndDraw(None, None)?;
             self.swap.Present1(
-                0,
+                u32::from(self.gate.is_some()),
                 DXGI_PRESENT_DO_NOT_WAIT,
                 &DXGI_PRESENT_PARAMETERS {
                     // Aucun rectangle : tout le tampon, exigé pour le premier envoi.
@@ -347,11 +449,18 @@ impl Screen {
             )
         };
         if sent == DXGI_ERROR_WAS_STILL_DRAWING {
-            self.last = area;
+            self.last[0] = area;
             return Ok(false);
         }
         sent.ok()?;
-        self.last = dirty;
+        let before = match &mut self.gate {
+            Some(gate) => {
+                gate.open = false;
+                self.last[0]
+            }
+            None => RECT::default(),
+        };
+        self.last = [dirty, before];
         Ok(true)
     }
 }

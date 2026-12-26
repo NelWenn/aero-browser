@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
@@ -20,6 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::app::shortcuts::Mods;
+use crate::pages::french::speaks;
 
 /// Chaîne UTF-16 terminée par zéro.
 pub fn wide(text: &str) -> Vec<u16> {
@@ -100,6 +102,21 @@ pub fn system_dark() -> bool {
     status == 0 && value == 0
 }
 
+/// Windows est-il affiché en français ? Demandé une seule fois : il faut fermer la session pour
+/// changer sa langue.
+pub fn french() -> bool {
+    static FRENCH: OnceLock<bool> = OnceLock::new();
+    *FRENCH.get_or_init(|| {
+        // Les essais choisissent la langue sans toucher à celle de Windows.
+        #[cfg(debug_assertions)]
+        if let Ok(tag) = std::env::var("AERO_SETUP_LANG") {
+            return tag == "fr";
+        }
+        // SAFETY: simple lecture de la langue d'affichage de Windows.
+        speaks(unsafe { GetUserDefaultUILanguage() })
+    })
+}
+
 /// Langues choisies dans Windows, dans l'ordre, telles que CEF les attend : « fr-FR,en-GB ».
 /// Vide si Windows n'en annonce aucune.
 pub fn languages() -> String {
@@ -130,6 +147,11 @@ pub fn languages() -> String {
 
 /// Paramètre d'accessibilité Windows « Effets d'animation ».
 pub fn animations_enabled() -> bool {
+    // Les essais regardent le mouvement réduit sans toucher au réglage de Windows.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("AERO_STILL").is_some() {
+        return false;
+    }
     let mut enabled = 1i32;
     // SAFETY: SPI_GETCLIENTAREAANIMATION écrit un BOOL.
     unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0) };

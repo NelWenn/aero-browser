@@ -44,9 +44,9 @@ if ($Profile -eq "release") {
     $cargoArgs += "--release"
 }
 if ($NoSandbox) {
-    $cargoArgs += @("--no-default-features", "--bin", $script:AeroCrateName)
+    $cargoArgs += @("--no-default-features", "--bin", $script:AeroSetupName)
 } else {
-    $cargoArgs += "--lib"
+    $cargoArgs += @("--lib", "--bin", $script:AeroSetupName)
 }
 
 Write-Host "=== Compilation AERO Windows x64 ($Profile) ===" -ForegroundColor Cyan

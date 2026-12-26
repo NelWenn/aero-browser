@@ -9,10 +9,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyWindow, IsWindow, PostMessageW};
 
+use super::keeper::{self, Keeper};
 use super::prefs::{self, Prefs};
 use super::state::{
     Command, Effect, Event, Favorite, Flight, Life, SidebarMode, State, Tab, TabId, warm_tabs,
@@ -20,27 +23,56 @@ use super::state::{
 use crate::engine::downloads::{self, Downloads};
 use crate::engine::scheme::Pages;
 use crate::engine::tabs::Tabs;
+use crate::import;
 use crate::logging::span;
 use crate::navigation::{Page, normalize_user_input, set_engine};
 use crate::pages::{self, Link, Snapshot, VISIBLE_RECENTS};
 use crate::settings::AeroSettings;
 use crate::ui::layout::Hit;
-use crate::ui::theme::{Palette, Rgba};
+use crate::ui::theme::{Palette, Rgba, set_tint};
 use crate::ui::tips::enabled;
+use crate::update::fetch::Updater;
 use crate::window::popup::Popup;
-use crate::window::util::{memory_gb, now, system_dark, utc_offset};
-use crate::window::{MainWindow, win32};
+use crate::window::util::{french, memory_gb, now, system_dark, utc_offset};
+use crate::window::{MainWindow, system, win32};
 use crate::{log_debug, log_info, log_warn};
 
 /// À côté des préférences.
 const SESSION_FILE: &str = "session.txt";
 const HISTORY_FILE: &str = "history.txt";
+const LIBRARY_FILE: &str = "bookmarks.txt";
+/// Au-delà, ce n'est pas un export de favoris.
+const MAX_LIBRARY: u64 = 50 * 1024 * 1024;
+const FILES: [&str; 3] = [SESSION_FILE, HISTORY_FILE, LIBRARY_FILE];
+
+/// Travail confié par un autre thread, exécuté sur celui de l'interface.
+type Errand = Box<dyn FnOnce(&App) + Send>;
+
+static MAIL: Mutex<Vec<Errand>> = Mutex::new(Vec::new());
+/// Fenêtre à réveiller quand il y a du travail.
+static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Fait exécuter `errand` par le thread de l'interface, depuis n'importe quel thread. Sans effet si
+/// AERO se ferme.
+pub fn deliver(errand: impl FnOnce(&App) + Send + 'static) {
+    let mut mail = MAIL.lock().unwrap_or_else(PoisonError::into_inner);
+    mail.push(Box::new(errand));
+    drop(mail);
+    // SAFETY: une fenêtre détruite ou absente refuse simplement le message.
+    unsafe { PostMessageW(WINDOW.load(Ordering::Relaxed), win32::WM_APP_EVENTS, 0, 0) };
+}
 
 pub struct App {
     pub state: RefCell<State>,
     pub window: MainWindow,
     pub tabs: Tabs,
     pub downloads: Downloads,
+    pub keeper: Keeper,
+    pub updater: Updater,
+    /// AERO ouvre les liens de Windows, au dernier regard.
+    default: Cell<bool>,
+    /// Onglet dont une page interne se charge, et s'il a manqué une mise à jour.
+    arriving: Cell<Option<(TabId, bool)>>,
     /// Prouve qu'une action vient d'une page d'AERO. Change à chaque démarrage.
     pub key: String,
     pages: Pages,
@@ -54,8 +86,8 @@ pub struct App {
     keep: bool,
     /// L'écriture de la session est déjà prévue.
     due: Cell<bool>,
-    /// Session et historique déjà sur le disque.
-    saved: RefCell<[String; 2]>,
+    /// Session, historique et favoris rangés déjà sur le disque.
+    saved: RefCell<[String; 3]>,
 }
 
 thread_local! {
@@ -87,6 +119,7 @@ pub fn popup_closed(popup: &Popup) {
 /// Crée la fenêtre et ouvre le premier onglet. Appelé une fois CEF initialisé.
 pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> {
     let prefs_path = settings.shell_file.clone();
+    let newcomer = !prefs_path.exists();
     let prefs = Prefs::load(&prefs_path);
     let window = MainWindow::create(prefs.window)?;
     log_info!("window_created");
@@ -99,15 +132,17 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
     state.system_dark = system_dark();
     state.options = prefs.options;
     set_engine(prefs.options.engine);
-    let mut saved = [String::new(), String::new()];
+    set_tint(state.tint());
+    let mut saved: [String; 3] = Default::default();
     if settings.demo {
         state.seed_demo();
     } else {
-        for (text, name) in saved.iter_mut().zip([SESSION_FILE, HISTORY_FILE]) {
+        for (text, name) in saved.iter_mut().zip(FILES) {
             *text = std::fs::read_to_string(prefs_path.with_file_name(name)).unwrap_or_default();
         }
         let restored = state.restore(&saved[0]);
         state.restore_visits(&saved[1]);
+        state.restore_library(&saved[2]);
         log_info!(
             "session_restored",
             found = restored,
@@ -116,7 +151,14 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
     }
     let last = state.active_id();
     let dark = state.dark();
+    let folder = prefs_path.parent().filter(|_| !settings.demo);
+    let keeper = Keeper::load(folder);
+    WINDOW.store(window.hwnd.cast(), Ordering::Relaxed);
     let app = Rc::new(App {
+        keeper,
+        updater: Updater::default(),
+        default: Cell::new(false),
+        arriving: Cell::new(None),
         tabs: Tabs::new(window.hwnd),
         state: RefCell::new(state),
         window,
@@ -144,11 +186,12 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
     {
         Some(url) => Command::OpenInNewTab(url),
         None if settings.demo => Command::ActivateIndex(1),
+        None if newcomer => Command::OpenPage(Page::Welcome),
         None => last.map_or(Command::NewTab, Command::Activate),
     };
     // Avant d'afficher la fenêtre : le moteur de la page démarre pendant qu'elle se dessine.
     command(first);
-    app.window.show(prefs.window.is_some_and(|w| w.maximized));
+    app.window.open(prefs.window.is_some_and(|w| w.maximized));
     Ok(())
 }
 
@@ -167,6 +210,7 @@ pub fn detach() -> Option<HWND> {
     let app = APP.with_borrow_mut(Option::take)?;
     app.save_prefs();
     app.save_session();
+    keeper::forget_copy(&app);
     Some(app.window.hwnd)
 }
 
@@ -221,8 +265,15 @@ impl App {
         let _span = span("events");
         let active = self.state.borrow().active_id();
         let mut damage = Damage::default();
-        while let Some(event) = self.next_event() {
-            self.step(event, &mut damage);
+        loop {
+            let mail = std::mem::take(&mut *MAIL.lock().unwrap_or_else(PoisonError::into_inner));
+            let idle = mail.is_empty();
+            mail.into_iter().for_each(|errand| errand(self));
+            match self.next_event() {
+                Some(event) => self.step(event, &mut damage),
+                None if idle => break,
+                None => {}
+            }
         }
         self.busy.set(false);
         self.sync(active, damage);
@@ -234,6 +285,16 @@ impl App {
         self.queue.borrow_mut().pop_front()
     }
 
+    /// Un message d'AERO, dans la langue de la page qu'il recouvre : seul l'accueil en a deux.
+    pub fn message(&self, text: &'static str) -> &'static str {
+        let page = self.state.borrow().active().and_then(Tab::page);
+        if french() && page == Some(Page::Welcome) {
+            pages::french::message(text)
+        } else {
+            text
+        }
+    }
+
     fn look(&self) -> Before {
         let state = self.state.borrow();
         let dark = state.dark();
@@ -242,7 +303,7 @@ impl App {
             dark,
             sidebar: state.sidebar,
             space: state.current,
-            hue: (self.window.view.borrow()).hue(state.space().color.color(dark), now()),
+            hue: (self.window.view.borrow()).hue(state.tint()[usize::from(dark)], now()),
             active: state.active_id(),
             starred: state.active().is_some_and(|t| state.is_favorite(&t.url)),
             blank: state.active().is_some_and(Tab::is_blank),
@@ -275,6 +336,20 @@ impl App {
         if stays {
             self.tabs.stay_open();
         }
+        let event = match event {
+            Event::Form { tab, form } => return keeper::form(self, tab, form),
+            Event::Command(Command::Vault(act))
+            | Event::PageAction {
+                command: Command::Vault(act),
+                ..
+            } => return keeper::run(self, &act),
+            event => event,
+        };
+        // Ce que montrent les Paramètres et l'accueil, changé sans passer par eux.
+        let shown = matches!(
+            event,
+            Event::Sources(_) | Event::Imported { .. } | Event::Command(Command::SetOptions(_))
+        );
         match &event {
             Event::Command(command) if win32::run(self, command) => return,
             // Le modèle ignore ensuite ce que la fenêtre a fait, et met la page à jour.
@@ -284,6 +359,10 @@ impl App {
             _ => {}
         }
         let progress = matches!(event, Event::Download { .. });
+        let ready = match event {
+            Event::Loading { tab, loading: false, .. } => Some(tab),
+            _ => None,
+        };
         let favorites = || self.state.borrow().space().favorites.clone();
         let sorted = matches!(event, Event::Command(_)).then(favorites);
         match &event {
@@ -309,8 +388,9 @@ impl App {
         let closed = matches!(event, Event::Closed(_));
         let before = self.look();
         let effects = self.state.borrow_mut().update(event);
+        let tinted = set_tint(self.state.borrow().tint());
         let after = self.look();
-        self.animate_change(&before, &after);
+        self.animate_change(&before, &after, tinted);
         for effect in effects {
             match effect {
                 Effect::Park(tab) => damage.tabs.push(tab),
@@ -326,6 +406,17 @@ impl App {
         if progress {
             self.refresh_shown(Some(Page::Downloads));
         }
+        if let (Some(tab), Some((arrived, missed))) = (ready, self.arriving.get()) {
+            if tab == arrived {
+                self.arriving.set(None);
+                if missed {
+                    self.refresh_page(tab);
+                }
+            }
+        }
+        if shown {
+            self.refresh_shown(None);
+        }
         // Rangés, renommés ou retirés depuis la sidebar : la page qui les montre suit.
         if sorted.is_some_and(|before| before != favorites()) {
             self.refresh_shown(Some(Page::Favorites));
@@ -337,17 +428,17 @@ impl App {
         }
     }
 
-    fn animate_change(&self, before: &Before, after: &Before) {
+    fn animate_change(&self, before: &Before, after: &Before, tinted: bool) {
         let time = now();
         let width = self.state.borrow().sidebar_width;
         let mut view = self.window.view.borrow_mut();
-        if before.dark != after.dark {
+        if before.dark != after.dark || tinted {
             view.start_theme(before.palette, time);
         }
         if before.sidebar != after.sidebar {
             view.start_panel(before.sidebar, after.sidebar, width, time);
         }
-        if before.space != after.space {
+        if before.space != after.space || tinted {
             view.start_space(before.hue, time);
         }
         if before.active == after.active && before.starred != after.starred {
@@ -392,6 +483,24 @@ impl App {
                 win32::restyle_popups(self);
             }
             Effect::SavePrefs => self.save_prefs(),
+            Effect::Import(source, profile) => {
+                let source = Some(source);
+                self.work(
+                    move || import::read(&profile),
+                    move |app, haul| app.post(Event::Imported { source, haul }),
+                );
+            }
+            Effect::ImportFile => {
+                let what = (self.message("Choose an exported bookmarks file"), "", ".html");
+                self.tabs.pick(what, false, |app, path| {
+                    let read = move || {
+                        let small = std::fs::metadata(&path).ok()?.len() <= MAX_LIBRARY;
+                        let bytes = small.then(|| std::fs::read(&path).ok()).flatten()?;
+                        Some(import::html_bookmarks(&String::from_utf8_lossy(&bytes)))
+                    };
+                    app.work(read, |app, haul| app.post(Event::Imported { source: None, haul }));
+                });
+            }
             Effect::Toast(text) => win32::notice(self, text),
             Effect::CloseAll => self.tabs.close_all(self),
             Effect::Raise => win32::raise(self),
@@ -434,6 +543,8 @@ impl App {
         win32::relayout(self);
         if active != previous {
             win32::scroll_to_active(self);
+            keeper::leave_field(self);
+            keeper::show(self);
             // Elle a pu vieillir pendant qu'un autre onglet était affiché.
             self.refresh_shown(None);
         }
@@ -485,18 +596,74 @@ impl App {
         Snapshot {
             history: state.history.clone(),
             downloads: state.downloads.clone(),
+            bookmarks: state.bookmarks.clone(),
+            sources: state.sources.clone(),
+            passwords: self.keeper.overview(),
+            update: self.updater.status(),
+            default: self.default.get(),
             options: state.options,
             theme: state.theme,
             sidebar: state.sidebar,
             folder: downloads::folder().to_string_lossy().into_owned(),
             key: self.key.clone(),
             offset: utc_offset(),
+            french: french(),
             ..self.newtab_data()
         }
     }
 
+    /// Fait `job` sur un autre thread, puis rend son résultat à `done` sur celui de l'interface.
+    pub fn work<T: Send + 'static>(
+        &self,
+        job: impl FnOnce() -> T + Send + 'static,
+        done: impl FnOnce(&App, T) + Send + 'static,
+    ) {
+        std::thread::spawn(move || {
+            let result = job();
+            deliver(move |app| done(app, result));
+        });
+    }
+
+    /// Une page qui montre l'extérieur s'ouvre, ou AERO revient devant : cherche les autres
+    /// navigateurs, un export de mots de passe et l'état de Windows Hello.
+    pub fn look_around(&self) {
+        self.work(
+            || {
+                let folder = |name| std::env::var_os(name).map(PathBuf::from).unwrap_or_default();
+                let mut found = import::find(&folder("LOCALAPPDATA"), &folder("APPDATA"));
+                for profile in &mut found {
+                    if let Some(icon) = system::program_icon(profile.browser.program()) {
+                        profile.icon = format!("data:image/x-icon;base64,{}", pages::base64(&icon));
+                    }
+                }
+                (found, system::is_default())
+            },
+            |app, (found, default)| {
+                if app.default.replace(default) != default {
+                    app.refresh_shown(None);
+                }
+                let state = app.state.borrow();
+                let known: Vec<_> = state.sources.iter().map(|s| &s.profile).collect();
+                let same = known.into_iter().eq(&found);
+                drop(state);
+                if !same {
+                    app.post(Event::Sources(found));
+                }
+            },
+        );
+        keeper::look_around(self);
+    }
+
+    /// AERO revient devant : l'utilisateur a pu exporter ses mots de passe ou régler Windows.
+    pub fn returned(&self) {
+        let page = self.state.borrow().active().and_then(Tab::page);
+        if page.is_some_and(shows_outside) {
+            self.look_around();
+        }
+    }
+
     /// Met à jour l'onglet affiché s'il montre cette page interne, ou n'importe laquelle.
-    fn refresh_shown(&self, page: Option<Page>) {
+    pub fn refresh_shown(&self, page: Option<Page>) {
         let shown = {
             let state = self.state.borrow();
             let same = |t: &&Tab| t.page().is_some_and(|p| page.is_none_or(|page| page == p));
@@ -515,14 +682,24 @@ impl App {
             let ready = |t: &&Tab| t.life == Life::Live;
             state.tab(tab).filter(ready).map(|t| t.url.clone())
         };
+        // Pas encore là, elle est servie avec les données d'avant : à refaire à son arrivée.
+        if self.arriving.get().is_some_and(|(arriving, _)| arriving == tab) {
+            self.arriving.set(Some((tab, true)));
+        }
         let script = url.and_then(|url| pages::patch(&url, &self.snapshot()));
         if let Some(script) = script {
             self.tabs.patch(tab, &script);
         }
     }
 
-    /// Prépare les données des pages internes, lues ensuite par le thread réseau.
-    pub fn refresh_pages(&self) {
+    /// Prépare les données de la page interne qui s'ouvre, lues ensuite par le thread réseau.
+    pub fn refresh_pages(&self, tab: TabId, page: Option<Page>) {
+        if page.is_some() {
+            self.arriving.set(Some((tab, false)));
+        }
+        if page.is_some_and(shows_outside) {
+            self.look_around();
+        }
         let latest = self.snapshot();
         self.pages.update(|snapshot| *snapshot = latest);
     }
@@ -562,11 +739,10 @@ impl App {
         let latest = {
             let state = self.state.borrow();
             let visits = (state.options.history).then(|| state.visits());
-            [state.session(), visits.unwrap_or_default()]
+            [state.session(), visits.unwrap_or_default(), state.library()]
         };
         let mut saved = self.saved.borrow_mut();
-        let files = [SESSION_FILE, HISTORY_FILE];
-        for ((old, new), name) in saved.iter_mut().zip(latest).zip(files) {
+        for ((old, new), name) in saved.iter_mut().zip(latest).zip(FILES) {
             if *old == new {
                 continue;
             }
@@ -586,6 +762,11 @@ impl App {
             self.post(Event::Command(Command::Navigate(url)));
         }
     }
+}
+
+/// Pages qui montrent ce qu'il y a sur l'ordinateur en dehors d'AERO.
+fn shows_outside(page: Page) -> bool {
+    matches!(page, Page::Settings | Page::Passwords | Page::Welcome)
 }
 
 /// Sans fenêtre ou sans navigateur, quitter plutôt que laisser un processus vide.

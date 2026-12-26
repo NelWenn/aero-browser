@@ -221,8 +221,8 @@ impl View {
     pub fn palette(&self, dark: bool, now: f64) -> Palette {
         let to = palette(dark);
         match &self.theme {
-            Some((from, fade)) if !fade.done(now) => from.lerp(to, fade.value(now)),
-            _ => *to,
+            Some((from, fade)) if !fade.done(now) => from.lerp(&to, fade.value(now)),
+            _ => to,
         }
     }
 

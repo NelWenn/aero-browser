@@ -10,8 +10,12 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 
+use super::util::now;
 use super::win32::WM_APP_FRAME;
 
 struct Dancer {
@@ -22,11 +26,14 @@ struct Dancer {
 
 struct Clock {
     started: bool,
+    /// Heure de la dernière composition de Windows (`util::now`), nulle avant la première.
+    beat: f64,
     dancers: Vec<Dancer>,
 }
 
 static CLOCK: Mutex<Clock> = Mutex::new(Clock {
     started: false,
+    beat: 0.0,
     dancers: Vec::new(),
 });
 static WAKE: Condvar = Condvar::new();
@@ -62,7 +69,15 @@ pub fn stop(hwnd: HWND) {
     lock().dancers.retain(|d| d.hwnd != hwnd as isize);
 }
 
+/// Heure de la dernière composition : elle suit l'écran de plus près que l'arrivée du message.
+#[allow(dead_code)] // Installateur.
+pub fn beaten() -> f64 {
+    lock().beat
+}
+
 fn beat() {
+    // SAFETY: ne change que ce fil, qui dort presque tout le temps : une image n'attend pas.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
     loop {
         let idle = WAKE.wait_while(lock(), |clock| clock.dancers.is_empty());
         drop(idle.unwrap_or_else(PoisonError::into_inner));
@@ -73,7 +88,9 @@ fn beat() {
         if !composed || before.elapsed() < Duration::from_millis(1) {
             thread::sleep(Duration::from_millis(8));
         }
-        for dancer in lock().dancers.iter_mut().filter(|d| !d.busy) {
+        let mut clock = lock();
+        clock.beat = now();
+        for dancer in clock.dancers.iter_mut().filter(|d| !d.busy) {
             // SAFETY: une fenêtre détruite entre-temps fait seulement échouer l'appel.
             let sent = unsafe { PostMessageW(dancer.hwnd as HWND, WM_APP_FRAME, 0, 0) };
             dancer.busy = sent != 0;

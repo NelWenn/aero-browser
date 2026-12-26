@@ -5,6 +5,8 @@
 pub mod controller;
 pub mod dates;
 pub mod files;
+#[cfg(windows)]
+pub mod keeper;
 pub mod prefs;
 pub mod shortcuts;
 pub mod state;

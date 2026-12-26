@@ -205,7 +205,7 @@ fn paint(app: &App, float: &Float) {
         &zone,
         |hwnd, size| match &*w.screen.borrow() {
             Some(main) => main.beside(hwnd, size),
-            None => Screen::new(&w.gfx, hwnd, size),
+            None => Screen::new(&w.gfx, hwnd, size, false),
         },
         |c, scene, dirty| {
             let dirty = Rect {

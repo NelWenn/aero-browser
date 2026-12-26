@@ -7,17 +7,24 @@
 use std::fmt::Write as _;
 use std::hash::{BuildHasher, Hasher, RandomState};
 
-use crate::app::state::{Download, Options, SidebarMode, VISIBLE_FAVORITES};
+use crate::app::state::{Bookmark, Download, Options, SidebarMode, Source, VISIBLE_FAVORITES};
+use crate::json::quote;
 use crate::navigation::{
     CRASHED, Page, display_parts, escape_html, host_of, is_web, parse_internal, query_param,
 };
 use crate::settings::{ENGINE, is_sandbox_enabled, target_arch_label};
 use crate::ui::icons::{Icon, logo};
-use crate::ui::theme::{DARK, LIGHT, ThemeMode};
+use crate::ui::theme::{ThemeMode, palette};
 use crate::ui::tiles::tile_for;
+use crate::update;
+use crate::vault;
 
 pub mod actions;
+pub mod french;
 mod manage;
+mod passwords;
+mod setup;
+pub mod welcome;
 
 /// Pages récentes proposées sur la page Nouvel onglet.
 pub const VISIBLE_RECENTS: usize = 3;
@@ -36,10 +43,20 @@ pub struct Link {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub dark: bool,
+    /// Windows est en français : l'accueil aussi.
+    pub french: bool,
     pub favorites: Vec<Link>,
     /// La plus récente d'abord.
     pub history: Vec<Link>,
     pub downloads: Vec<Download>,
+    /// Favoris rangés dans des dossiers.
+    pub bookmarks: Vec<Bookmark>,
+    /// Navigateurs trouvés sur cet ordinateur.
+    pub sources: Vec<Source>,
+    pub passwords: vault::Overview,
+    pub update: update::Status,
+    /// AERO ouvre les liens de Windows.
+    pub default: bool,
     pub options: Options,
     pub theme: ThemeMode,
     pub sidebar: SidebarMode,
@@ -60,6 +77,7 @@ pub struct Response {
 
 struct Rendered {
     page: Page,
+    lang: &'static str,
     title: &'static str,
     css: String,
     main: String,
@@ -68,13 +86,20 @@ struct Rendered {
 fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
     let (page, query) = parse_internal(url)?;
     let mut title = page.title();
+    let mut lang = "en";
     let mut tiles = Vec::new();
     let main = match page {
         Page::NewTab => newtab(data, &mut tiles),
         Page::Favorites => manage::favorites(data, &mut tiles),
         Page::History => manage::history(data, &mut tiles),
         Page::Downloads => manage::downloads(data),
-        Page::Settings => manage::settings(data),
+        Page::Settings => setup::settings(data),
+        Page::Passwords => passwords::page(data, &mut tiles),
+        Page::Welcome if data.french => {
+            (lang, title) = ("fr", "Bienvenue");
+            french::page(&welcome::page(data))
+        }
+        Page::Welcome => welcome::page(data),
         Page::About => sheet(
             Icon::Info,
             title,
@@ -91,24 +116,34 @@ fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
     let mut css = format!(
         "{}:root[data-theme=light]{{color-scheme:light;{}}}:root[data-theme=dark]{{color-scheme:dark;{}}}",
         include_str!("aero.css"),
-        LIGHT.css_vars(),
-        DARK.css_vars()
+        palette(false).css_vars(),
+        palette(true).css_vars()
     );
+    if page == Page::Welcome {
+        css += &welcome::css(data);
+    }
     for (index, tile) in tiles.iter().enumerate() {
         let _ = write!(css, ".t{index}{{{tile}}}");
     }
     Some(Rendered {
         page,
+        lang,
         title,
         css,
         main,
     })
 }
 
+/// Pages dont les réglages ou la recherche demandent le script d'AERO.
+fn is_live(page: Page) -> bool {
+    matches!(page, Page::Settings | Page::Passwords | Page::Welcome)
+}
+
 /// Réponse à une requête `aero://`. Toute adresse hors liste blanche reçoit un 404 vide.
 pub fn respond(url: &str, data: &Snapshot) -> Response {
     let Some(Rendered {
         page,
+        lang,
         title,
         css,
         main,
@@ -121,16 +156,36 @@ pub fn respond(url: &str, data: &Snapshot) -> Response {
         };
     };
     let nonce = nonce();
+    // La toile de l'accueil est hors du contenu : une mise à jour ne la remplace pas.
+    let (scene, extra) = if page == Page::Welcome {
+        (
+            "<canvas class=\"tide\" aria-hidden=\"true\"></canvas><p class=\"told\" role=\"status\"></p>",
+            welcome::script(),
+        )
+    } else {
+        Default::default()
+    };
+    let (allowed, script) = if is_live(page) {
+        (
+            format!("script-src 'nonce-{nonce}'; "),
+            format!(
+                "<script nonce=\"{nonce}\">{}{extra}</script>",
+                include_str!("live.js")
+            ),
+        )
+    } else {
+        Default::default()
+    };
     Response {
         status: 200,
         csp: format!(
-            "default-src 'none'; style-src 'nonce-{nonce}'; img-src data:; form-action 'self'; \
+            "default-src 'none'; style-src 'nonce-{nonce}'; {allowed}img-src data:; form-action 'self'; \
              base-uri 'none'; frame-ancestors 'none'"
         ),
         body: format!(
-            "<!doctype html><html lang=\"en\" data-theme=\"{}\"><head><meta charset=\"utf-8\">\
+            "<!doctype html><html lang=\"{lang}\" data-theme=\"{}\"><head><meta charset=\"utf-8\">\
              <title>{title}</title><style nonce=\"{nonce}\">{css}</style></head>\
-             <body class=\"{}\"><main>{main}</main></body></html>",
+             <body class=\"{}\">{scene}<main>{main}</main>{script}</body></html>",
             if data.dark { "dark" } else { "light" },
             page.host()
         ),
@@ -138,35 +193,41 @@ pub fn respond(url: &str, data: &Snapshot) -> Response {
 }
 
 /// Script qui met une page ouverte à jour sans la recharger : ni éclair, ni défilement perdu, et
-/// le focus reste sur le même lien. Un clic en cours n'est pas interrompu.
+/// le focus reste sur le même lien. Un clic, une glissière ou une palette ouverte ne sont pas
+/// interrompus : seul le style suit. Les blocs dépliés et la recherche restent tels quels.
 pub fn patch(url: &str, data: &Snapshot) -> Option<String> {
     let Rendered { css, main, .. } = render(url, data)?;
     Some(format!(
         "(()=>{{if(location.protocol!=='aero:')return;\
          const s=document.querySelector('style'),m=document.querySelector('main');\
-         if(!s||!m||m.querySelector('a:active,details[open]:not(:has(a:focus))'))return;\
-         const links=()=>[...m.querySelectorAll('a,summary')],at=links().indexOf(document.activeElement);\
-         const css={},html={};if(s.textContent!==css)s.textContent=css;m.innerHTML=html;\
+         if(!s||!m||m.querySelector('a:active'))return;\
+         const css={},html={};document.documentElement.dataset.patched='';\
+         if(s.textContent!==css)s.textContent=css;\
+         if(document.activeElement?.matches('[data-do]:not([data-done])'))return;\
+         const links=()=>[...m.querySelectorAll('h1,a,summary,input')],at=links().indexOf(document.activeElement);\
+         const lists=()=>[...m.querySelectorAll('.body')],far=lists().map(e=>e.scrollTop);\
+         const open=()=>[...m.querySelectorAll('details')],was=open().filter(d=>d.open).map(d=>d.dataset.k);\
+         const q=m.querySelector('[data-filter]')?.value;m.innerHTML=html;\
+         for(const d of open())if(was.includes(d.dataset.k))d.open=true;\
+         lists().forEach((e,i)=>{{e.scrollTop=far[i]}});\
+         const f=m.querySelector('[data-filter]');\
+         if(f&&q){{f.value=q;f.dispatchEvent(new Event('input',{{bubbles:true}}))}}\
          if(at>=0){{const l=links();l[Math.min(at,l.length-1)]?.focus({{preventScroll:true}})}}}})()",
-        js_string(&css),
-        js_string(&main)
+        quote(&css),
+        quote(&main)
     ))
 }
 
-/// Littéral JavaScript.
-fn js_string(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' | '\\' => out.extend(['\\', c]),
-            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
-            }
-            c => out.push(c),
+pub fn base64(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for part in bytes.chunks(3) {
+        let word = part.iter().fold(0, |word, &b| word << 8 | u32::from(b)) << (8 * (3 - part.len()));
+        for i in 0..4 {
+            let digit = DIGITS[(word >> (18 - 6 * i) & 63) as usize];
+            out.push(if i > part.len() { '=' } else { digit as char });
         }
     }
-    out.push('"');
     out
 }
 
@@ -416,6 +477,16 @@ mod tests {
             at: 0,
         }];
         Snapshot {
+            bookmarks: vec![Bookmark {
+                folder: title.into(),
+                link: links[0].clone(),
+            }],
+            passwords: vault::Overview {
+                logins: vec![(1, url.into(), title.into())],
+                never: vec![url.into()],
+                found: Some(title.into()),
+                ..Default::default()
+            },
             favorites: links.clone(),
             history: links,
             ..Snapshot::default()
@@ -438,6 +509,13 @@ mod tests {
     }
 
     #[test]
+    fn bytes_become_base64() {
+        for (bytes, text) in [("", ""), ("M", "TQ=="), ("Ma", "TWE="), ("Man", "TWFu"), ("Many", "TWFueQ==")] {
+            assert_eq!(base64(bytes.as_bytes()), text);
+        }
+    }
+
+    #[test]
     fn hostile_data_never_changes_the_markup() {
         let hostile = "\"><script>alert('1')</script>&";
         let url = format!("https://exemple.fr/?q={hostile}");
@@ -456,7 +534,11 @@ mod tests {
                 &snapshot("Titre", "https://exemple.fr/"),
             );
             assert_eq!(marks(&attacked), marks(&ordinary), "{page:?}");
-            if !matches!(page, Page::Downloads | Page::Settings | Page::About) {
+            let shows = !matches!(
+                page,
+                Page::Downloads | Page::Settings | Page::About | Page::Welcome
+            );
+            if shows {
                 assert!(
                     attacked
                         .contains("&quot;&gt;&lt;script&gt;alert(&#39;1&#39;)&lt;/script&gt;&amp;"),
@@ -524,7 +606,7 @@ mod tests {
         assert!(!script.contains(['\n', '\u{2028}']));
         assert!(script.contains("\\\\\\u2028") && !script.contains("</script>"));
         assert_eq!(patch("https://exemple.fr/", &data), None);
-        assert_eq!(js_string("a\"b\\"), "\"a\\\"b\\\\\"");
+        assert_eq!(quote("a\"b\\"), "\"a\\\"b\\\\\"");
     }
 
     #[test]
@@ -582,15 +664,15 @@ mod tests {
                     assert!(body.starts_with(&format!(
                         "<!doctype html><html lang=\"en\" data-theme=\"{theme}\">"
                     )));
-                    assert!(
-                        !body.contains("<script") && !body.contains("style="),
-                        "{page:?}"
-                    );
-                    assert_eq!(
-                        (body.matches("<h1").count(), body.matches("<style").count()),
-                        (1, 1),
-                        "{page:?}"
-                    );
+                    // Un seul script, celui d'AERO, là où un lien ne suffit pas.
+                    let scripts = body.matches("<script nonce=").count();
+                    assert_eq!(scripts, usize::from(is_live(page)), "{page:?}");
+                    assert_eq!(body.matches("<script").count(), scripts, "{page:?}");
+                    assert!(!body.contains("style="), "{page:?}");
+                    // L'accueil contient ses six étapes, montrées une à une.
+                    let titles = if page == Page::Welcome { 6 } else { 1 };
+                    assert_eq!(body.matches("<h1").count(), titles, "{page:?}");
+                    assert_eq!(body.matches("<style").count(), 1, "{page:?}");
                 }
             }
         }
@@ -666,6 +748,49 @@ mod tests {
                     && !response.body.contains("<b>"),
                 "{url}"
             );
+        }
+    }
+
+    /// Écrit quelques pages dans `AERO_PAGES`, pour les voir dans n'importe quel navigateur.
+    #[test]
+    #[ignore = "écrit des fichiers"]
+    fn write_pages_to_look_at() {
+        use crate::app::state::{Progress, Source, Summary};
+        use crate::import::{Browser, Profile};
+        let folder = std::path::PathBuf::from(std::env::var_os("AERO_PAGES").expect("AERO_PAGES"));
+        let source = |browser, name: &str, progress| Source {
+            profile: Profile {
+                browser,
+                name: name.into(),
+                path: Default::default(),
+                icon: String::new(),
+            },
+            progress,
+        };
+        let done = Summary { bookmarks: 214, visits: 1830 };
+        let login = |id: u32, site: &str| (id, format!("https://{site}"), "someone".into());
+        for (theme, dark) in [("light", false), ("dark", true)] {
+            for (name, page) in [
+                ("welcome", Page::Welcome),
+                ("settings", Page::Settings),
+                ("passwords", Page::Passwords),
+            ] {
+                let data = Snapshot {
+                    dark,
+                    sources: vec![
+                        source(Browser::Chrome, "Person 1", Progress::Done(done)),
+                        source(Browser::Edge, "Profile 1", Progress::Idle),
+                        source(Browser::Zen, "Default", Progress::Running),
+                    ],
+                    passwords: vault::Overview {
+                        logins: if dark { vec![login(1, "example.org"), login(2, "github.com")] } else { vec![] },
+                        ..Default::default()
+                    },
+                    ..snapshot("Example", "https://example.org/")
+                };
+                let page = body(&page.url(), &data).replace("aero://welcome/", "");
+                std::fs::write(folder.join(format!("{name}-{theme}.html")), page).unwrap();
+            }
         }
     }
 }

@@ -5,6 +5,7 @@
 //! d'un `RefCell` ne dure pendant un appel CEF ou Win32 : ceux-ci peuvent rappeler ce module.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::ptr;
 use std::rc::Rc;
 
@@ -164,6 +165,8 @@ pub struct Tabs {
     shown: Cell<Option<TabId>>,
     /// Instant où l'onglet affiché a été demandé, tant que sa page n'est pas à l'écran.
     awaited: Cell<Option<f64>>,
+    /// L'accueil qui attend que l'installateur s'efface.
+    hushed: Cell<Option<TabId>>,
     leaving: Cell<Option<Leaving>>,
     minimized: Cell<bool>,
     live: RefCell<Vec<Live>>,
@@ -249,6 +252,24 @@ fn navigate(browser: &Browser, url: &str) {
     }
 }
 
+type Picked = Box<dyn FnOnce(&App, PathBuf)>;
+
+wrap_run_file_dialog_callback! {
+    struct AeroPick {
+        done: Rc<RefCell<Option<Picked>>>,
+    }
+
+    impl RunFileDialogCallback {
+        fn on_file_dialog_dismissed(&self, file_paths: Option<&mut CefStringList>) {
+            let path = file_paths.and_then(|paths| std::mem::take(paths).into_iter().next());
+            let done = self.done.borrow_mut().take();
+            if let (Some(app), Some(path), Some(done)) = (controller::app(), path, done) {
+                done(&app, path.into());
+            }
+        }
+    }
+}
+
 fn run_script(browser: &Browser, script: &str) {
     if let Some(frame) = browser.main_frame() {
         frame.execute_java_script(Some(&CefString::from(script)), None, 0);
@@ -310,6 +331,7 @@ impl Tabs {
             shape: Cell::new((0, 0, 0)),
             shown: Cell::new(None),
             awaited: Cell::new(None),
+            hushed: Cell::new(None),
             leaving: Cell::new(None),
             minimized: Cell::new(false),
             live: RefCell::new(Vec::new()),
@@ -669,6 +691,15 @@ impl Tabs {
         }
     }
 
+    /// L'accueil retient son courant tant que la marée le couvre : la carte est à elle.
+    pub fn hush(&self, on: bool) {
+        // Celui qui attendait, même si un autre onglet s'est ouvert depuis.
+        if let Some(tab) = if on { self.shown.get() } else { self.hushed.take() } {
+            self.patch(tab, &format!("document.documentElement.toggleAttribute('data-wait',{on})"));
+            self.hushed.set(on.then_some(tab));
+        }
+    }
+
     /// Une page a fini de se charger : sa première image suit de quelques millisecondes.
     pub fn loaded(&self, key: u32) {
         if self.advance(key, Stage::Loaded) && self.is_shown(key) {
@@ -965,6 +996,35 @@ impl Tabs {
         if let Some(browser) = self.browser(tab).filter(internal) {
             run_script(&browser, script);
         }
+    }
+
+    /// Navigateur d'un onglet, s'il est vivant.
+    pub fn live(&self, tab: TabId) -> Option<Browser> {
+        self.browser(tab)
+    }
+
+    /// Ouvre la boîte de Windows : un fichier à lire, ou l'endroit où en écrire un (`save`).
+    /// `what` : titre, nom proposé, extension.
+    pub fn pick(
+        &self,
+        (title, name, extension): (&str, &str, &str),
+        save: bool,
+        done: impl FnOnce(&App, PathBuf) + 'static,
+    ) {
+        let Some(host) = self.shown_browser().and_then(|b| b.host()) else {
+            return;
+        };
+        let mode = if save { FileDialogMode::SAVE } else { FileDialogMode::OPEN };
+        let mut filters = CefStringList::new();
+        filters.append(extension);
+        let done: Picked = Box::new(done);
+        host.run_file_dialog(
+            mode,
+            Some(&CefString::from(title)),
+            Some(&CefString::from(name)),
+            Some(&mut filters),
+            Some(&mut AeroPick::new(Rc::new(RefCell::new(Some(done))))),
+        );
     }
 
     /// Action choisie dans le menu de la page affichée.

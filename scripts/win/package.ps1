@@ -73,7 +73,7 @@ Copy-Item -Path $manifestSrc -Destination (Join-Path $packageDir "$script:AeroEx
 
 # 4. Copier l'exécutable et la DLL applicative selon le mode sandbox
 if ($NoSandbox) {
-    $exeSrc = Join-Path $buildDir "$script:AeroCrateName.exe"
+    $exeSrc = Join-Path $buildDir "$script:AeroSetupName.exe"
     if (-not (Test-Path $exeSrc)) {
         throw "Exécutable introuvable : $exeSrc"
     }
@@ -149,3 +149,16 @@ if ($missing.Count -gt 0) {
 }
 
 Write-Host "Package prêt et vérifié : $packageDir" -ForegroundColor Green
+
+# 8. Installateur : le programme, son icône, puis le package à sa suite
+if ($Profile -eq "release" -and -not $NoSandbox) {
+    $setup = Join-Path (Split-Path $packageDir) "AERO-Setup-$($meta.DistSubdir -replace 'windows-').exe"
+    # Pas « AERO-Setup.exe » : Windows ne distingue pas les majuscules, ce serait le même fichier.
+    $stub = Join-Path $buildDir "setup-stub.exe"
+    Copy-Item (Join-Path $buildDir "$script:AeroSetupName.exe") $stub -Force
+    & (Join-Path $PSScriptRoot "set-icon.ps1") -Exe $stub -Ico (Join-Path $script:AeroRoot "assets\brand\aero.ico")
+    # Un programme à fenêtre ne fait pas attendre PowerShell de lui-même.
+    $run = Start-Process $stub -ArgumentList "--pack", "`"$packageDir`"", "`"$setup`"" -Wait -PassThru
+    if ($run.ExitCode -ne 0) { throw "L'installateur n'a pas pu être fabriqué." }
+    Write-Host "Installateur prêt : $setup" -ForegroundColor Green
+}

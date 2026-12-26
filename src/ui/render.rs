@@ -4,7 +4,7 @@
 //! (`window::screen`), les surfaces flottantes par le processeur, dans un contexte GDI.
 //! Aucun type CEF ni logique métier ici.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -103,6 +103,7 @@ pub struct Kit {
     brush: ID2D1SolidColorBrush,
     bitmaps: RefCell<HashMap<u64, ID2D1Bitmap>>,
     gradients: RefCell<Vec<(Vec<D2D1_GRADIENT_STOP>, ID2D1LinearGradientBrush)>>,
+    grain: OnceCell<ID2D1Bitmap>,
 }
 
 impl Kit {
@@ -116,6 +117,7 @@ impl Kit {
             brush,
             bitmaps: RefCell::default(),
             gradients: RefCell::default(),
+            grain: OnceCell::new(),
         })
     }
 }
@@ -492,6 +494,23 @@ fn variable_fonts(dwrite: &IDWriteFactory) -> Option<(IDWriteFactory6, IDWriteFo
     }
 }
 
+/// Points blancs et noirs plus ou moins opaques, en BGRA prémultiplié : ils éclaircissent et
+/// assombrissent à parts égales, sur n'importe quelle couleur.
+fn noise(side: u32) -> Vec<u8> {
+    let mut seed = 0x9E37_79B9_u32;
+    let mut pixels = Vec::with_capacity((side * side * 4) as usize);
+    for _ in 0..side * side {
+        // xorshift : le même grain à chaque lancement.
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let [value, sign, ..] = seed.to_le_bytes();
+        let ink = if sign & 1 == 0 { value } else { 0 };
+        pixels.extend([ink, ink, ink, value]);
+    }
+    pixels
+}
+
 /// Surface de dessin d'un appel à `Gfx::paint`. Une primitive en échec est ignorée : le
 /// défaut reste visuel et l'image suivante réessaie.
 pub struct Canvas<'a> {
@@ -501,6 +520,57 @@ pub struct Canvas<'a> {
     scale: f32,
     base: Matrix3x2,
     opacity: Cell<f32>,
+}
+
+/// Pour l'installateur seul.
+#[allow(dead_code)]
+impl Canvas<'_> {
+    /// Une image de cette carte graphique, au pixel près, dans `area` seulement.
+    pub fn picture(&self, bitmap: &ID2D1Bitmap, area: Rect) {
+        let px = |v: f32| (v * self.scale).round();
+        let edges = [px(area.x), px(area.y), px(area.right()), px(area.bottom())];
+        let rect = |k: f32| D2D_RECT_F {
+            left: edges[0] / k,
+            top: edges[1] / k,
+            right: edges[2] / k,
+            bottom: edges[3] / k,
+        };
+        // SAFETY: rectangles valides pendant l'appel.
+        unsafe {
+            self.target.DrawBitmap(
+                bitmap,
+                Some(&rect(self.scale)),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                Some(&rect(1.0)),
+            );
+        }
+    }
+
+    /// Un dessin gardé par `Screen::mist`, flou de `radius`, plus ou moins présent.
+    pub fn mist(&self, drawing: &ID2D1Effect, radius: f32, opacity: f32) {
+        let Ok(context) = self.target.cast::<ID2D1DeviceContext>() else {
+            return;
+        };
+        // SAFETY: effet du même contexte ; PushLayer et PopLayer sont appariés.
+        unsafe {
+            let sigma = radius.to_ne_bytes();
+            let property = D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32;
+            let _ = drawing.SetValue(property, D2D1_PROPERTY_TYPE_FLOAT, &sigma);
+            let layer = D2D1_LAYER_PARAMETERS1 {
+                contentBounds: D2D_RECT_F { left: -1e6, top: -1e6, right: 1e6, bottom: 1e6 },
+                maskTransform: Matrix3x2::identity(),
+                opacity,
+                ..Default::default()
+            };
+            context.PushLayer(&layer, None);
+            if let Ok(image) = drawing.GetOutput() {
+                let mode = D2D1_INTERPOLATION_MODE_LINEAR;
+                context.DrawImage(&image, None, None, mode, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+            }
+            context.PopLayer();
+        }
+    }
 }
 
 impl Canvas<'_> {
@@ -680,6 +750,7 @@ impl Canvas<'_> {
         let k = size / 24.0 * style.scale;
         let width = match icon {
             Icon::AeroWing | Icon::AeroFlap => LOGO_STROKE,
+            Icon::AeroName => 0.0,
             _ => stroke_width(size),
         };
         // Icône posée sur un pixel entier : traits identiques d'un bouton à l'autre.
@@ -696,8 +767,10 @@ impl Canvas<'_> {
             if style.filled {
                 self.target.FillGeometry(&geometry, ink, None);
             }
-            self.target
-                .DrawGeometry(&geometry, ink, width, &self.gfx.round);
+            if width > 0.0 {
+                self.target
+                    .DrawGeometry(&geometry, ink, width, &self.gfx.round);
+            }
             self.target.SetTransform(&self.base);
         }
     }
@@ -790,6 +863,36 @@ impl Canvas<'_> {
             brush.SetOpacity(self.opacity.get());
             self.target
                 .FillRoundedRectangle(&rounded(r, radius), &brush);
+        }
+    }
+
+    /// Grain de pellicule : un motif tiré une fois, répété au pixel près. `strength` : de 0 à 1.
+    pub fn grain(&self, r: Rect, radius: f32, strength: f32) {
+        /// Assez grand pour que la répétition ne se voie pas.
+        const SIDE: u32 = 256;
+        if strength <= 0.0 {
+            return;
+        }
+        let grain = self.kit.grain.get().cloned().or_else(|| {
+            let new = create_bitmap(self.target, (SIDE, SIDE), &noise(SIDE)).ok()?;
+            Some(self.kit.grain.get_or_init(|| new).clone())
+        });
+        let Some(grain) = grain else { return };
+        // SAFETY: bitmap de cette cible ; structures valides pendant l'appel.
+        unsafe {
+            let tile = D2D1_BITMAP_BRUSH_PROPERTIES {
+                extendModeX: D2D1_EXTEND_MODE_WRAP,
+                extendModeY: D2D1_EXTEND_MODE_WRAP,
+                interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+            };
+            let look = D2D1_BRUSH_PROPERTIES {
+                opacity: strength * self.opacity.get(),
+                transform: Matrix3x2::scale(1.0 / self.scale, 1.0 / self.scale),
+            };
+            if let Ok(brush) = (self.target).CreateBitmapBrush(&grain, Some(&tile), Some(&look)) {
+                self.target
+                    .FillRoundedRectangle(&rounded(r, radius), &brush);
+            }
         }
     }
 

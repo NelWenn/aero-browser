@@ -3,11 +3,12 @@
 # utilisez les scripts sous scripts/win/ ou définissez CARGO_TARGET_DIR et CEF_PATH.
 
 [target.aarch64-pc-windows-msvc]
-# Liaison CRT standard dynamique (recommandée avec les DLL CEF précompilées).
-rustflags = []
+# Bibliothèque C++ de Microsoft liée dans le programme : un Windows neuf ne l'a pas. Celle de CEF
+# l'est aussi, et les deux ne partagent rien (API en C).
+rustflags = ["-C", "target-feature=+crt-static"]
 
 [target.x86_64-pc-windows-msvc]
-rustflags = []
+rustflags = ["-C", "target-feature=+crt-static"]
 
 [net]
 git-fetch-with-cli = false

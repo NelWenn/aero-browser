@@ -1,8 +1,8 @@
 # Suivi d'AERO
 
-Mis à jour : 25 décembre 2026
+Mis à jour : 26 décembre 2026
 
-AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et historique reviennent au redémarrage. Les onglets se déplacent à la souris, les téléchargements fonctionnent, la page Paramètres agit et le clic droit a les couleurs d'AERO. La fenêtre a les boutons de Windows 11, AERO a son logo et l'interface est en anglais. La navigation et l'adresse sont maintenant en haut de la page, et la barre latérale a trois modes : dépliée, compacte et immersive. Les favoris du haut se gèrent entièrement : clic droit, glisser, ou page Favoris. Le chargement d'une page ne fait plus saccader l'interface, et AERO a deux allures : Cruise, animée et instantanée, et Glide, qui libère la mémoire pour jouer. Prochain travail : les essais sur plusieurs écrans, puis un vrai PC x64.
+AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et historique reviennent au redémarrage. Les onglets se déplacent à la souris, les téléchargements fonctionnent, la page Paramètres agit et le clic droit a les couleurs d'AERO. La fenêtre a les boutons de Windows 11, AERO a son logo et l'interface est en anglais. La navigation et l'adresse sont maintenant en haut de la page, et la barre latérale a trois modes : dépliée, compacte et immersive. Les favoris du haut se gèrent entièrement : clic droit, glisser, ou page Favoris. Le chargement d'une page ne fait plus saccader l'interface, et AERO a deux allures : Cruise, animée et instantanée, et Glide, qui libère la mémoire pour jouer. AERO a maintenant son installateur, un accueil en six étapes, l'import depuis les autres navigateurs, ses propres mots de passe chiffrés et des mises à jour automatiques. Prochain travail : publier la 0.2.0, puis les essais sur plusieurs écrans et sur un vrai PC x64.
 
 <!-- Lu par « AERO Suivi.exe ». [x] fait et vérifié, [~] en cours, [ ] à faire. -->
 
@@ -59,3 +59,20 @@ AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et hist
 - [ ] Narrateur et contraste élevé
 - [ ] Fluidité mesurée sur un vrai PC
 - [ ] Validation sur un PC Windows x64
+
+## Étape 6 : installation et arrivée
+- [x] Installateur « Marée » : ouverture sur tout l'écran calée sur le son, puis l'encre reste dans la fenêtre, qui ne bouge pas
+- [x] « L'envol », le passage de l'installateur à AERO : la carte devient la page d'accueil, une vague la découvre et la barre latérale se déplie
+- [x] Animations fluides : 115 images par seconde à l'ouverture et pendant l'installation, 50 à 60 pendant l'envol vers AERO, sans arrêt visible
+- [x] Installateur et accueil en français ou en anglais, selon la langue de Windows
+- [x] Bouton « Tester l'installateur » dans AERO Suivi, dans un dossier à part
+- [x] Accueil en six étapes, dans la même encre que l'installateur : import, mots de passe, couleur et apparence, Cruise ou Glide, navigateur par défaut et mises à jour
+- [x] Import automatique des favoris et de l'historique, essayé avec Chrome et Firefox
+- [ ] Même essai avec de vrais profils Edge, Brave et Zen
+- [x] Mots de passe : import CSV (Apple, autres gestionnaires), remplissage, enregistrement, mot de passe solide
+- [ ] Windows Hello essayé sur un PC où il est configuré
+- [x] Apparence : couleur, transparence, grain, densité, thème
+- [~] Mises à jour depuis GitHub : automatiques, signalées ou désactivées. Essayées avec un serveur local, à revoir à la première publication
+- [x] Désinstallation, avec ou sans les données
+- [ ] Installateur signé, sans avertissement de Windows
+- [ ] Synchronisation directe avec Mots de passe d'Apple : impossible aujourd'hui, Apple n'ouvre rien

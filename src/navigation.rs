@@ -12,17 +12,21 @@ pub enum Page {
     History,
     Downloads,
     Settings,
+    Passwords,
+    Welcome,
     About,
     Error,
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [
+    pub const ALL: [Page; 9] = [
         Page::NewTab,
         Page::Favorites,
         Page::History,
         Page::Downloads,
         Page::Settings,
+        Page::Passwords,
+        Page::Welcome,
         Page::About,
         Page::Error,
     ];
@@ -34,6 +38,8 @@ impl Page {
             Page::History => "history",
             Page::Downloads => "downloads",
             Page::Settings => "settings",
+            Page::Passwords => "passwords",
+            Page::Welcome => "welcome",
             Page::About => "about",
             Page::Error => "error",
         }
@@ -50,6 +56,8 @@ impl Page {
             Page::History => "History",
             Page::Downloads => "Downloads",
             Page::Settings => "Settings",
+            Page::Passwords => "Passwords",
+            Page::Welcome => "Welcome",
             Page::About => "About AERO",
             Page::Error => "Page unavailable",
         }
@@ -138,6 +146,19 @@ pub fn normalize_user_input(raw: &str) -> Option<String> {
         Some(scheme) => format!("{scheme}://{input}"),
         None => search_url(input),
     })
+}
+
+/// Adresse d'un fichier de cet ordinateur : `C:\\Mes pages\\a.html` devient `file:///C:/Mes%20pages/a.html`.
+pub fn file_url(path: &str) -> String {
+    let parts: Vec<String> = (path.split(['\\', '/']))
+        .map(|part| percent_encode(part).replace('+', "%20"))
+        .collect();
+    // Le deux-points du lecteur reste lisible ; un partage réseau garde son hôte.
+    let joined = parts.join("/").replacen("%3A", ":", 1);
+    match joined.strip_prefix("//") {
+        Some(share) => format!("file://{share}"),
+        None => format!("file:///{joined}"),
+    }
 }
 
 /// Vrai si la saisie sera ouverte comme une adresse et non recherchée.
@@ -620,5 +641,10 @@ mod tests {
             ("été".into(), "…té".into())
         );
         assert_eq!(host_of("https://u:p@www.example.com:8443/x"), "example.com");
+        assert_eq!(
+            file_url(r"C:\Mes pages\été+#1.html"),
+            "file:///C:/Mes%20pages/%C3%A9t%C3%A9%2B%231.html"
+        );
+        assert_eq!(file_url(r"\\serveur\a.pdf"), "file://serveur/a.pdf");
     }
 }

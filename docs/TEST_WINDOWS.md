@@ -5,7 +5,7 @@
 Le modèle (onglets, espaces, limites), la géométrie, la navigation, les préférences et les pages internes sont testés sans Windows ni CEF :
 
 ```bash
-cargo test --bin aero
+cargo test --bin aero-setup
 ```
 
 Sous Windows, la même suite se lance ainsi (CEF doit déjà être en cache, donc après une première compilation) :
@@ -96,3 +96,14 @@ Comparer chaque point aux maquettes `docs/mockups/png/01` à `08`.
 13. **Clic droit** : page, lien, image, texte sélectionné, champ de saisie et mot mal orthographié ; « Paste and go » dans la barre d'adresse.
 14. **Favoris du haut** : clic droit sur une tuile (renommer, changer l'adresse, déplacer, envoyer dans un autre espace, retirer) ; glisser une tuile pour la ranger ; glisser un onglet sur la grille l'ajoute à l'endroit visé et le laisse dans la liste. Au clavier : `F6`, flèches, `Maj+F10` pour le menu, `Suppr` pour retirer. La page Favoris suit chaque changement.
 15. **Allures** : le planeur en bas de la sidebar, `Ctrl+Shift+G` ou « Settings » passent de « Cruise » à « Glide ». En Glide : fond opaque, aucun mouvement, planeur bleu ; un onglet quitté depuis une minute est déchargé et son icône pâlit, sauf s'il joue un son, filme ou garde un texte tapé. Réduire la fenêtre plus d'une minute décharge aussi la page affichée, qui revient à la restauration. L'allure est gardée au lancement suivant.
+
+## Checklist : installation, accueil, mots de passe
+
+1. **Ouverture** : l'encre traverse l'écran et ouvre la carte, avec le son, joué une seule fois. Les textes sont en français si Windows est en français, en anglais sinon. `Entrée` installe, `Échap` ferme, `Tab` entoure la commande choisie. Sans les animations de Windows : ni film ni son, l'image est fixe.
+2. **Installation** : le pourcentage ne recule jamais et finit à 100 % ; la fenêtre reste fixe et l'encre n'en sort pas. À la fin, la carte s'envole : une vague y découvre la page d'AERO, la barre latérale se déplie, sans éclair, ni saut quand l'installateur s'efface, ni arrêt visible, sans second son. AERO a le clavier dès la fin de l'envol, et garde sa taille s'il était agrandi. Recommencer en passant à un autre programme pendant la copie : ni envol, ni clavier pris. Recommencer sans les animations de Windows : la carte garde son encre et son logo, immobiles. AERO est dans « Applications installées », le menu Démarrer et, si la case est cochée, sur le bureau.
+3. **AERO ouvert** : relancer l'installateur propose de le fermer, puis continue.
+4. **Accueil** : six étapes, toutes facultatives ; l'encre est lisse, sans stries, et contourne le logo ; `Précédent` et `Suivant` du clavier passent de l'une à l'autre ; thèmes clair et sombre ; couleur, transparence, grain et densité se voient tout de suite ; Glide arrête l'encre.
+5. **Import** : chaque navigateur trouvé, ouvert ou fermé ; un fichier HTML choisi à la main ; importer deux fois n'ajoute rien.
+6. **Mots de passe** : import d'un CSV, proposition d'enregistrer après une connexion, remplissage, « Suggest a password », Windows Hello, copie effacée du presse-papiers, export. Rien n'est proposé sur un sous-domaine différent, ni dans un cadre d'un autre site.
+7. **Mise à jour** : `off`, à la main et automatique depuis les Paramètres ; le profil est intact après l'échange.
+8. **Retrait** : les données restent si la case n'est pas cochée ; sinon le profil, les favoris et les mots de passe disparaissent, et rien d'autre du dossier.

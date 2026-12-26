@@ -368,12 +368,17 @@ fn expanded(input: &Input, out: &mut Layout, area: Rect) {
     let count = state.space().favorites.len().min(VISIBLE_FAVORITES);
     let column = (width - 3.0 * TILE_GAP) / 4.0;
     // Sans favori, une ligne d'aide occupe la place d'une rangée.
-    let rows = count.div_ceil(4).max(1) as f32 * (TILE + TILE_GAP);
+    let tile = if state.options.look.compact {
+        38.0
+    } else {
+        TILE
+    };
+    let rows = count.div_ceil(4).max(1) as f32 * (tile + TILE_GAP);
     out.favorites = Rect::new(left, y, width, rows - TILE_GAP);
     for index in 0..count {
         let (col, row) = ((index % 4) as f32, (index / 4) as f32);
         let x = left + col * (column + TILE_GAP);
-        let cell = Rect::new(x, y + row * (TILE + TILE_GAP), column, TILE);
+        let cell = Rect::new(x, y + row * (tile + TILE_GAP), column, tile);
         out.add(Hit::Favorite(index), cell);
     }
     y += rows + 4.0;
@@ -419,7 +424,13 @@ fn rail(input: &Input, out: &mut Layout, x: f32) {
 /// Onglets défilants : épinglés, « Nouvel onglet », puis les autres.
 fn list(input: &Input, out: &mut Layout, area: Rect, rail: bool) {
     let state = input.state;
-    let (tab_h, gap) = if rail { (CELL, 4.0) } else { (36.0, 2.0) };
+    let compact = state.options.look.compact;
+    let (tab_h, gap) = match (rail, compact) {
+        (true, false) => (CELL, 4.0),
+        (true, true) => (CELL, 0.0),
+        (false, false) => (36.0, 2.0),
+        (false, true) => (30.0, 1.0),
+    };
     let mut rows: Vec<(Hit, Rect)> = Vec::new();
     let mut at = 0.0;
     let new_tab = |rows: &mut Vec<(Hit, Rect)>, at: &mut f32| {
@@ -441,8 +452,9 @@ fn list(input: &Input, out: &mut Layout, area: Rect, rail: bool) {
         match row {
             ListRow::Group(_) if rail => {}
             ListRow::Group(id) => {
-                rows.push((Hit::Group(id), Rect::new(area.x, at, area.w, 32.0)));
-                at += 32.0 + gap;
+                let height = if compact { 28.0 } else { 32.0 };
+                rows.push((Hit::Group(id), Rect::new(area.x, at, area.w, height)));
+                at += height + gap;
             }
             ListRow::Tab(id) => {
                 let grouped = !rail && !pinned && tab.is_some_and(|t| t.group.is_some());
@@ -450,7 +462,7 @@ fn list(input: &Input, out: &mut Layout, area: Rect, rail: bool) {
                 let r = Rect::new(area.x + indent, at, area.w - indent, tab_h);
                 rows.push((Hit::Tab(id), r));
                 if !pinned && !rail {
-                    let cross = Rect::new(r.right() - 30.0, at + 6.0, 24.0, 24.0);
+                    let cross = Rect::new(r.right() - 30.0, at + (tab_h - 24.0) / 2.0, 24.0, 24.0);
                     rows.push((Hit::CloseTab(id), cross));
                 } else if !pinned && state.active_id() == Some(id) {
                     let cross = Rect::new(r.right() - 16.0, at - 2.0, 18.0, 18.0);

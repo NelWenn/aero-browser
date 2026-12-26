@@ -5,10 +5,10 @@ use std::ptr;
 use std::rc::Rc;
 
 use windows::Win32::UI::Accessibility::{UIA_ButtonControlTypeId, UIA_TabItemControlTypeId};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+    DWMWA_CLOAK, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BLACKNESS, BeginPaint, DC_BRUSH, EndPaint, GetStockObject, HDC, InvalidateRect, OffsetRect,
@@ -29,11 +29,13 @@ use super::clipboard;
 use super::clock;
 use super::popup::{self, Kind, Look, Popup};
 use super::screen::Screen;
+use super::system;
 use super::util::{
     REPEAT, animations_enabled, char_key, client_size, cursor, key_down, memory_load, mods,
     monitor_rects, now, point, scale_of, system_dark, wide,
 };
 use crate::app::controller::{self, App};
+use crate::app::keeper;
 use crate::app::prefs::Placement;
 use crate::app::shortcuts::{Mods, shortcut};
 use crate::app::state::{
@@ -50,6 +52,8 @@ use crate::ui::shell::{self, Scene, title_is_cut};
 use crate::ui::tiles;
 use crate::ui::tips::{self, tip};
 use crate::ui::view::View;
+use crate::update::fetch;
+use crate::vault::Act;
 use crate::{log_debug, log_error, log_info, log_warn};
 
 mod float;
@@ -58,7 +62,7 @@ mod gestures;
 use float::Float;
 use gestures::Grip;
 
-const CLASS: &str = "AeroBrowserMainWindow";
+pub const CLASS: &str = "AeroBrowserMainWindow";
 
 /// Traite les événements déposés par les rappels CEF.
 pub const WM_APP_EVENTS: u32 = WM_APP + 1;
@@ -66,6 +70,16 @@ pub const WM_APP_EVENTS: u32 = WM_APP + 1;
 pub const WM_APP_FINISH: u32 = WM_APP + 2;
 /// Une image d'animation, au rythme de l'écran (`clock`).
 pub const WM_APP_FRAME: u32 = WM_APP + 3;
+/// L'installateur, qui a lancé AERO derrière sa propre fenêtre, le laisse paraître ; puis, une
+/// seconde fois, il lui laisse l'écran.
+pub const WM_APP_REVEAL: u32 = WM_APP + 4;
+/// Argument donné par l'installateur : la fenêtre attend `WM_APP_REVEAL` pour paraître.
+pub const CURTAIN: &str = "--curtain";
+/// Classe de la fenêtre de l'installateur.
+pub const INSTALLER: &str = "AeroSetupWindow";
+/// Propriété de la fenêtre dont la première page est chargée, lue par l'installateur : 2 si c'est
+/// l'accueil, dont il connaît l'image, puis 3 quand il est peint à l'écran ; 1 sinon.
+pub const READY: &str = "AERO.Ready";
 
 const TIMER_TIP: usize = 2;
 const TIMER_TOAST: usize = 3;
@@ -76,6 +90,11 @@ const TIMER_DRAG: usize = 6;
 const TIMER_PEEK: usize = 7;
 const TIMER_SAVE: usize = 8;
 const TIMER_TICK: usize = 9;
+const TIMER_REVEAL: usize = 10;
+/// Sans nouvelles de l'installateur, AERO paraît de lui-même.
+const REVEAL_DELAY: u32 = 8000;
+/// Parue sous le voile, sans nouvelles non plus : sa page s'anime d'elle-même.
+const SCENE_DELAY: u32 = 5000;
 /// Entre deux recherches d'onglets à décharger (ms).
 const TICK: u32 = 15_000;
 /// Mémoire vive prise, en pour cent, à partir de laquelle les onglets masqués partent plus tôt.
@@ -117,6 +136,8 @@ pub struct MainWindow {
     scale: Cell<f32>,
     focus: Cell<Focus>,
     menu: RefCell<Option<Rc<Popup>>>,
+    /// Comptes proposés sous un champ, ou proposition d'enregistrer. Le clavier reste à la page.
+    login: RefCell<Option<Rc<Popup>>>,
     /// Question d'une page, ici ou devant une fenêtre indépendante.
     question: RefCell<Option<Rc<Popup>>>,
     tip: RefCell<Option<Rc<Popup>>>,
@@ -135,6 +156,10 @@ pub struct MainWindow {
     naming: Cell<Option<Named>>,
     /// Présent en plein écran : état à rétablir.
     windowed: Cell<Option<Windowed>>,
+    /// Présent tant que l'installateur couvre AERO ; vrai si la fenêtre paraîtra agrandie.
+    veiled: Cell<Option<bool>>,
+    /// Rien de facultatif ne démarre avant cette heure : la carte graphique est à la marée.
+    quiet: Cell<f64>,
     /// Présent si la page a demandé le plein écran (vidéo) ; vrai si F11 l'avait précédée.
     page_fullscreen: Cell<Option<bool>>,
     title: RefCell<String>,
@@ -170,6 +195,7 @@ impl MainWindow {
             scale: Cell::new(scale),
             focus: Cell::new(Focus::Page),
             menu: RefCell::new(None),
+            login: RefCell::new(None),
             question: RefCell::new(None),
             tip: RefCell::new(None),
             toast: RefCell::new(None),
@@ -180,6 +206,9 @@ impl MainWindow {
             float: RefCell::new(None),
             near: Cell::new(0.0),
             naming: Cell::new(None),
+            // Dès maintenant : une fenêtre qui n'est pas encore montrée peut déjà prendre le clavier.
+            veiled: Cell::new(std::env::args_os().any(|arg| arg == CURTAIN).then_some(false)),
+            quiet: Cell::new(0.0),
             windowed: Cell::new(None),
             page_fullscreen: Cell::new(None),
             title: RefCell::new(String::new()),
@@ -191,7 +220,87 @@ impl MainWindow {
         })
     }
 
-    pub fn show(&self, maximized: bool) {
+    /// Montre la fenêtre, tout de suite ou quand l'installateur s'efface.
+    pub fn open(&self, maximized: bool) {
+        match self.veiled.get() {
+            // SAFETY: fenêtre vivante.
+            Some(_) => unsafe {
+                self.veiled.set(Some(maximized));
+                self.quiet.set(f64::INFINITY);
+                SetTimer(self.hwnd, TIMER_REVEAL, REVEAL_DELAY, None);
+                // Montrée mais voilée : tout s'y peint d'avance, et elle paraît ensuite d'un coup.
+                // Agrandie, elle prendrait le premier plan : elle attend cachée.
+                if !maximized {
+                    self.cloak(true);
+                    ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                }
+            },
+            None => self.show(maximized),
+        }
+    }
+
+    /// L'installateur s'efface en deux temps. La fenêtre paraît d'abord sous son voile et prend le
+    /// clavier, pendant que rien ne bouge ; ensuite, la scène finie, sa page s'anime. Vrai au second.
+    fn reveal(&self) -> bool {
+        let Some(maximized) = self.veiled.take() else {
+            // SAFETY: fenêtre vivante ; un délai absent est sans effet.
+            unsafe { KillTimer(self.hwnd, TIMER_REVEAL) };
+            self.quiet.set(now() + 1500.0);
+            return true;
+        };
+        // SAFETY: fenêtre vivante ; le délai remplace celui en cours. Windows peut refuser le premier plan.
+        unsafe {
+            SetTimer(self.hwnd, TIMER_REVEAL, SCENE_DELAY, None);
+            if IsWindowVisible(self.hwnd) == 0 {
+                self.show(maximized);
+            } else {
+                self.cloak(false);
+                SetForegroundWindow(self.hwnd);
+            }
+        }
+        false
+    }
+
+    /// Sous le voile, AERO ne prend le clavier qu'à l'installateur. Il en a besoin : Windows réserve
+    /// la carte graphique à la fenêtre active, et sans elle l'accueil se prépare deux fois moins vite.
+    fn may_focus(&self) -> bool {
+        let installer = wide(INSTALLER);
+        // SAFETY: simples lectures, nom terminé par zéro.
+        let (front, installer) =
+            unsafe { (GetForegroundWindow(), FindWindowW(installer.as_ptr(), ptr::null())) };
+        self.veiled.get().is_none() || front == self.hwnd || front == installer
+    }
+
+    fn cloak(&self, on: bool) {
+        let on = i32::from(on);
+        // SAFETY: fenêtre vivante, valeur de la taille annoncée.
+        unsafe { DwmSetWindowAttribute(self.hwnd, DWMWA_CLOAK as u32, (&raw const on).cast(), 4) };
+    }
+
+    /// Dit à l'installateur que la première page est là. Vrai si l'accueil attend sous le voile.
+    pub fn announce(&self, arriving: bool) -> bool {
+        let waits = arriving && self.veiled.get() == Some(false);
+        if self.veiled.get().is_some() {
+            // Le délai compte depuis que l'installateur peut agir, sinon il tomberait au milieu de la scène.
+            // SAFETY: fenêtre vivante ; ce délai remplace celui en cours.
+            unsafe { SetTimer(self.hwnd, TIMER_REVEAL, REVEAL_DELAY, None) };
+        }
+        self.tell(1 + isize::from(waits));
+        waits
+    }
+
+    /// Dit à l'installateur que l'accueil, dévoilé, est à l'écran.
+    pub fn painted(&self) {
+        self.tell(3);
+    }
+
+    fn tell(&self, page: isize) {
+        let name = wide(READY);
+        // SAFETY: fenêtre vivante, nom terminé par zéro ; Windows retire la propriété avec elle.
+        unsafe { SetPropW(self.hwnd, name.as_ptr(), page as HANDLE) };
+    }
+
+    fn show(&self, maximized: bool) {
         // SAFETY: fenêtre vivante.
         unsafe {
             ShowWindow(
@@ -490,7 +599,7 @@ pub fn page_window(
 }
 
 /// Pastille AERO dans la barre des tâches et Alt+Tab, dessinée aux tailles de cet écran.
-fn set_icons(hwnd: HWND, gfx: &Gfx, scale: f32) {
+pub fn set_icons(hwnd: HWND, gfx: &Gfx, scale: f32) {
     let dpi = (scale * 96.0).round() as u32;
     for (slot, metric) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
         // SAFETY: lecture d'une métrique système.
@@ -633,7 +742,7 @@ fn paint(app: &App) {
         w.hwnd,
         &w.screen,
         &ps.rcPaint,
-        |hwnd, size| Screen::new(&w.gfx, hwnd, size),
+        |hwnd, size| Screen::new(&w.gfx, hwnd, size, false),
         shell::paint,
     );
     show_loading(app, &w.screen, false);
@@ -794,9 +903,9 @@ fn leave_shell(app: &App, to: Focus) {
     w.focus.set(to);
     let left = clear_shell_focus(app);
     // Une question désactive la fenêtre et garde le clavier : WM_SETFOCUS le rendra à la page
-    // quand elle se fermera.
+    // quand elle se fermera. De même une fenêtre voilée, qui le prendrait à un autre programme.
     // SAFETY: fenêtre vivante, thread UI.
-    let enabled = unsafe { IsWindowEnabled(w.hwnd) } != 0;
+    let enabled = w.may_focus() && unsafe { IsWindowEnabled(w.hwnd) } != 0;
     if enabled {
         // Le focus passe d'abord à la fenêtre : la page n'est peut-être pas encore prête.
         // SAFETY: fenêtre vivante, thread UI.
@@ -813,9 +922,10 @@ fn leave_shell(app: &App, to: Focus) {
 }
 
 /// Vrai si le clavier revient à la page. Une page qui arrive ne doit ni refermer un menu sous le
-/// pointeur, ni couper une saisie dans une fenêtre indépendante.
+/// pointeur, ni couper une saisie dans une fenêtre indépendante, ni prendre le clavier à un autre programme.
 pub fn page_focus_allowed(app: &App) -> bool {
-    app.window.focus.get() == Focus::Page && active_elsewhere(app).is_none()
+    let w = &app.window;
+    w.focus.get() == Focus::Page && w.may_focus() && active_elsewhere(app).is_none()
 }
 
 /// La page a reçu le clavier, par un clic ou à la demande d'AERO.
@@ -1255,12 +1365,90 @@ pub fn set_active(app: &App, active: bool) {
     }
     if !active {
         hide_tip(app);
+        keeper::leave_field(app);
+    } else if !before {
+        app.returned();
     }
+}
+
+/// Ouvre un menu sous le pointeur.
+pub fn show_menu(app: &App, menu: Menu) {
+    open_menu(app, None, menu, |_| cursor());
+}
+
+/// Montre la surface des mots de passe : sous un champ de la page dont `field` donne la place en
+/// pixels, ou en haut à droite de la page. Un champ de place inconnue est sous le pointeur.
+pub fn show_login(app: &App, menu: Menu, field: Option<Option<[i32; 4]>>) {
+    let w = &app.window;
+    hide_login(app);
+    if w.page_fullscreen.get().is_some() {
+        return;
+    }
+    let page = w.layout.borrow().content;
+    let content = Content::menu(menu, None);
+    let popup = open_popup(app, w.hwnd, Kind::Suggestions, None, content, |size| {
+        let at = match field {
+            Some(Some([x, y, _, height])) => {
+                let origin = w.to_screen(page.x, page.y);
+                (origin.0 + x, origin.1 + y + height + 4)
+            }
+            Some(None) => cursor(),
+            None => {
+                let corner = w.to_screen(page.right(), page.y);
+                let gap = (12.0 * w.scale.get()).round() as i32;
+                (corner.0 - size.0 - gap, corner.1 + gap)
+            }
+        };
+        on_screen(w.hwnd, at, size)
+    });
+    if let Some(popup) = &popup {
+        accessibility::say(w.hwnd, &popup.summary());
+    }
+    *w.login.borrow_mut() = popup;
+}
+
+pub fn hide_login(app: &App) {
+    let open = app.window.login.borrow_mut().take();
+    if let Some(popup) = open {
+        popup.close(false);
+    }
+}
+
+/// La fenêtre a bougé : le champ aussi. Seule la proposition d'enregistrer revient, à sa place.
+fn follow_login(app: &App) {
+    if app.window.login.borrow().is_some() {
+        keeper::leave_field(app);
+        keeper::show(app);
+    }
+}
+
+/// Touche tapée dans la page pendant que la surface des mots de passe est ouverte. Vrai si elle
+/// lui revient.
+fn login_key(app: &App, key: u16, mods: Mods) -> bool {
+    let open = app.window.login.borrow().clone();
+    let Some(popup) = open.filter(|_| mods == Mods::default()) else {
+        return false;
+    };
+    match key {
+        VK_DOWN | VK_UP => popup.step(&app.window.gfx, key == VK_UP),
+        VK_RETURN => match popup.chosen() {
+            Some(line) => popup.choose_later(&app.window.gfx, line),
+            None => return false,
+        },
+        VK_ESCAPE => app.post(Event::Command(Command::Vault(Act::NotNow))),
+        _ => return false,
+    }
+    true
 }
 
 /// Un menu se ferme : son bouton reprend son aspect normal.
 pub fn popup_closed(app: &App, popup: &Popup) {
     let w = &app.window;
+    let login = (w.login.borrow().as_ref()).is_some_and(|p| p.hwnd == popup.hwnd);
+    if login {
+        *w.login.borrow_mut() = None;
+        return;
+    }
     let current = w
         .menu
         .borrow()
@@ -1346,7 +1534,7 @@ pub fn notice(app: &App, text: &'static str) {
 }
 
 pub fn toast(app: &App, text: &'static str) {
-    let w = &app.window;
+    let (w, text) = (&app.window, app.message(text));
     // Une page peut provoquer le même message en boucle : il reste simplement à l'écran.
     let shown = w.toast.borrow().as_ref().is_some_and(|p| p.is_toast(text));
     if !shown {
@@ -1382,7 +1570,7 @@ fn hide_toast(app: &App) {
 pub fn restyle_popups(app: &App) {
     let w = &app.window;
     let look = look(app);
-    let open: Vec<_> = [&w.menu, &w.question, &w.tip, &w.toast]
+    let open: Vec<_> = [&w.menu, &w.login, &w.question, &w.tip, &w.toast]
         .into_iter()
         .filter_map(|slot| slot.borrow().clone())
         .collect();
@@ -1480,6 +1668,12 @@ pub fn run(app: &App, command: &Command) -> bool {
             focus_page(app);
             if let Some(url) = url {
                 controller::command(Command::Navigate(url));
+            }
+        }
+        Command::Update(act) => fetch::run(app, *act),
+        Command::MakeDefault => {
+            if !system::choose_default(w.hwnd) {
+                toast(app, "Windows Settings couldn’t be opened");
             }
         }
         Command::Page(act) => app.tabs.act(act),
@@ -1668,6 +1862,9 @@ pub fn key(app: &App, key: u16, mods: Mods, repeat: bool) -> bool {
                 ' ' as LPARAM,
             )
         };
+        return true;
+    }
+    if login_key(app, key, mods) {
         return true;
     }
     // CEF laisse à l'application la sortie d'un plein écran demandé par la page.
@@ -2106,6 +2303,12 @@ unsafe extern "system" fn main_proc(
     handled.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) })
 }
 
+fn reveal(app: &App) {
+    if app.window.reveal() {
+        app.tabs.hush(false);
+    }
+}
+
 /// `None` : laisser Windows traiter le message.
 fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     let w = &app.window;
@@ -2115,6 +2318,7 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
         // Une page a pu ouvrir une fenêtre au dernier moment : sa fermeture relancera l'arrêt.
         WM_APP_FINISH if app.tabs.idle() => controller::finish(),
         WM_PAINT => paint(app),
+        WM_APP_REVEAL => reveal(app),
         WM_APP_FRAME if w.animating.get() => {
             frame(app);
             // `WM_PAINT` passe après tous les messages de CEF : l'image arriverait en retard.
@@ -2129,6 +2333,13 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
                 unsafe { KillTimer(hwnd, TIMER_TIP) };
                 show_tip(app);
             }
+            // Sans nouvelles de l'installateur, plus de scène à attendre : les deux temps d'un coup.
+            TIMER_REVEAL => {
+                if !w.reveal() {
+                    w.reveal();
+                }
+                app.tabs.hush(false);
+            }
             TIMER_TOAST => hide_toast(app),
             TIMER_DRAG => gestures::drag_scroll(app),
             TIMER_PEEK => gestures::peek(app),
@@ -2142,13 +2353,20 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
                 unsafe { KillTimer(hwnd, TIMER_SAVE) };
                 app.save_session();
             }
+            // Cette minuterie-là revient seule.
+            TIMER_SPARE if now() < w.quiet.get() => {}
             TIMER_SPARE => {
                 // SAFETY: minuterie à un coup.
                 unsafe { KillTimer(hwnd, TIMER_SPARE) };
-                app.tabs.prepare(app);
-                float::prepare(app);
-                if !w.rehearsed.replace(true) {
-                    rehearse(app);
+                // Ces préparatifs feraient hoqueter l'encre de l'accueil. Le quitter ramène ici.
+                let page = app.state.borrow().active().and_then(Tab::page);
+                if page != Some(Page::Welcome) {
+                    app.tabs.prepare(app);
+                    float::prepare(app);
+                    if !w.rehearsed.replace(true) {
+                        rehearse(app);
+                        fetch::start(app);
+                    }
                 }
             }
             TIMER_PAINT => {
@@ -2347,6 +2565,7 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
                 hide_toast(app);
                 relayout(app);
                 follow_command_bar(app);
+                follow_login(app);
                 w.invalidate_all();
                 // SAFETY: dessine sans attendre la fin du redimensionnement.
                 unsafe { UpdateWindow(hwnd) };
@@ -2358,6 +2577,7 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
             hide_tip(app);
             hide_toast(app);
             follow_command_bar(app);
+            follow_login(app);
         }
         WM_GETMINMAXINFO => {
             let (_, work) = monitor_rects(hwnd);

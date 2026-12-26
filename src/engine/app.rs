@@ -5,10 +5,11 @@ use cef::*;
 use crate::app::controller;
 use crate::app::prefs::Prefs;
 use crate::app::state::{Event, Flight};
-use crate::navigation::normalize_user_input;
+use crate::navigation::{file_url, normalize_user_input};
 use crate::settings::AeroSettings;
 use crate::{log_error, log_info};
 
+use super::forms::AeroRenderHandler;
 use super::scheme::{self, Pages};
 
 // `settings` est absent dans les sous-processus, qui n'ont besoin que du schéma.
@@ -58,16 +59,30 @@ wrap_app! {
             scheme::register(registrar);
         }
 
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+            Some(AeroRenderHandler::new())
+        }
+
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             self.settings.clone().map(AeroBrowserProcessHandler::new)
         }
     }
 }
 
-/// Valeur de `--url`, si elle est donnée.
+/// Adresse demandée : valeur de `--url`, ou le lien ou le fichier que Windows fait ouvrir.
 pub fn url_switch(command_line: &CommandLine) -> Option<String> {
     let value = command_line.switch_value(Some(&CefString::from("url")));
-    Some(CefString::from(&value).to_string()).filter(|url| !url.trim().is_empty())
+    let value = Some(CefString::from(&value).to_string()).filter(|url| !url.trim().is_empty());
+    value.or_else(|| {
+        let mut list = CefStringList::new();
+        command_line.arguments(Some(&mut list));
+        let first = list.into_iter().next()?;
+        let path = std::path::Path::new(&first);
+        Some(match path.is_absolute() && path.is_file() {
+            true => file_url(&first),
+            false => first,
+        })
+    })
 }
 
 wrap_browser_process_handler! {

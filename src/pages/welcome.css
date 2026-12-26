@@ -1,0 +1,164 @@
+/* Accueil. L'image est sur la toile, dessinée par tide.js. Ici, seulement le texte et les commandes,
+   posés sur le papier : ni carte ni filet, la distance suffit. Les tailles viennent de welcome.rs. */
+.welcome { overflow: hidden; background: var(--content); }
+.welcome main { width: 100%; padding: 0; }
+.tide { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; }
+.told { position: fixed; opacity: 0; pointer-events: none; }
+.welcome .step { --wide: 560px; display: none; position: fixed; left: var(--left); top: 0; width: min(var(--wide), max(52vw, 320px), 100vw - 2 * var(--left)); height: 100vh; margin: 0; padding-top: var(--top); flex-direction: column; }
+:root[data-step=hello] .step.hello, :root[data-step=import] .step.import, :root[data-step=passwords] .step.passwords,
+:root[data-step=look] .step.look, :root[data-step=flight] .step.flight, :root[data-step=ready] .step.ready { display: flex; }
+.welcome .hello { --wide: 760px; }
+.welcome .ready { padding-bottom: clamp(24px, 5vh, 44px); }
+
+.say { flex: none; }
+.welcome h1 { width: fit-content; font: 600 clamp(30px, 4.1vw, 45px)/1.12 var(--font-display); letter-spacing: -0.028em; text-wrap: balance; }
+.welcome h1:focus { outline: none; }
+.say p { max-width: 54ch; margin-top: 8px; font-size: 15px; line-height: 23px; color: var(--secondary); text-wrap: balance; }
+.welcome .hello h1 { font-size: var(--title); line-height: var(--line); letter-spacing: -0.022em; white-space: nowrap; }
+.hello .say p { max-width: none; margin-top: var(--gap); font-size: var(--text-size); line-height: var(--leading); text-wrap: balance; }
+
+.body { flex: 0 1 auto; min-height: 0; margin: clamp(14px, 3.4vh, 30px) -14px 0; padding: 4px 14px 22px; overflow-y: auto; scrollbar-width: thin; mask-image: linear-gradient(#000 calc(100% - 26px), transparent); }
+.hello .body, .hello nav span { display: none; }
+.step nav { display: flex; flex: none; align-items: center; gap: 10px; width: max-content; margin-top: auto; padding: 18px 0 clamp(24px, 5vh, 44px); font-size: 14px; color: var(--secondary); font-variant-numeric: tabular-nums; }
+.step:is(.hello, .ready) nav { margin-top: 0; padding: 24px 0 0; }
+.step nav span { margin-left: 8px; font-size: 13px; }
+.step:not(.hello) .go { min-width: 142px; justify-content: center; }
+.go { height: 42px; padding: 0 22px; border-radius: 21px; background: var(--text); color: var(--content); font-size: 14px; }
+.go:hover { background: color-mix(in srgb, var(--text) 86%, var(--content)); color: var(--content); }
+.quiet { padding: 10px 12px; border-radius: 20px; }
+
+/* Lignes : un nom, une explication, une commande. */
+.welcome .setting, .welcome .sources li, .welcome .guides details, .welcome .guides details + details { border: 0; }
+.welcome .setting, .welcome .sources li { min-height: 56px; padding: 9px 0; }
+.welcome .setting h3, .welcome .sources strong, .welcome .guides summary { font: 600 15px/20px var(--font-ui); }
+.welcome .setting p, .welcome .sources p { max-width: 42ch; font-size: 13px; line-height: 18px; text-wrap: balance; }
+.welcome .body .button { height: 34px; padding: 0 16px; border-radius: 17px; background: color-mix(in srgb, var(--text) 8%, transparent); box-shadow: none; font-size: 13px; }
+.welcome .body .button:hover { background: color-mix(in srgb, var(--text) 14%, transparent); }
+.welcome .body .primary, .welcome .body .primary:hover { background: var(--accent); color: var(--on-accent); }
+.welcome .choices { gap: 2px; margin-right: -13px; padding: 0; background: none; justify-content: flex-end; }
+.welcome .choices a { min-height: 32px; padding: 8px 13px; border-radius: 16px; font-size: 13px; }
+.welcome .choices a:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.welcome .choices [aria-current] { background: var(--accent-subtle); box-shadow: none; color: var(--accent-text); font-weight: 600; }
+.welcome .setting > svg, .welcome .sources > li > svg:last-child { width: 32px; color: var(--accent-text); }
+/* Peint mais invisible à l'œil : à zéro, Chromium ne le peindrait pas. */
+.warm { position: fixed; inset: 0; visibility: visible; opacity: 0.01; pointer-events: none; }
+.welcome .warm .step { display: flex; }
+.warm .step:not(.leaving) :is(.say, .body) { animation: arrive 460ms 120ms cubic-bezier(0.2, 0.7, 0.1, 1) backwards; }
+.welcome .warm * { animation-iteration-count: infinite !important; }
+/* L'encre qui passe est une bande qu'on glisse : un fond déplacé se repeindrait à chaque image. */
+.welcome progress { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 16%, transparent); }
+.welcome progress::-webkit-progress-bar { width: 400%; background: linear-gradient(90deg, transparent, var(--ink), transparent) 0 0 / 50% 100%; }
+
+/* Glissière : le canal se remplit d'encre. --v vient de tide.js. */
+.welcome .slide { width: min(220px, 44%); }
+.welcome [type=range] { height: 32px; }
+.welcome [type=range]::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: linear-gradient(90deg, var(--flap), var(--ink)) 0 0 / calc(11px + (100% - 22px) * var(--v, 0)) 100% no-repeat, color-mix(in srgb, var(--text) 10%, transparent); }
+.welcome [type=range]::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -6px; border-radius: 11px; box-shadow: 0 2px 7px color-mix(in srgb, var(--ink) 55%, transparent); }
+
+/* Marches à suivre */
+.welcome .guides summary { min-height: 48px; padding: 0; }
+.welcome .guides summary svg { color: var(--secondary); }
+.welcome .guides p { max-width: 54ch; margin: -2px 0 12px 26px; font-size: 14px; line-height: 21px; }
+.welcome .guides code { border-radius: 8px; background: color-mix(in srgb, var(--text) 7%, transparent); }
+.welcome .notice { border-radius: 20px; }
+.welcome .notice .button + p { margin-top: 12px; }
+
+/* Couleurs : sept gouttes. Celle qu'on a choisie est la plus grosse. */
+.inks { display: grid; grid-template-columns: repeat(7, 1fr); margin: 0 -6px; padding: 2px 0 14px; }
+.inks > * { position: relative; display: grid; justify-items: center; gap: 2px; padding-bottom: 4px; border-radius: 16px; font-size: 13px; line-height: 18px; color: var(--secondary); cursor: default; }
+.drop { width: 64px; max-width: 100%; aspect-ratio: 1; scale: 0.68; border-radius: 50%; }
+.inks > :hover .drop { scale: 0.78; }
+.inks [aria-current] { color: var(--text); font-weight: 600; }
+.inks [aria-current] .drop { scale: 1; }
+.inks input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.inks label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Allures */
+a.flight { display: grid; grid-template-columns: 24px 1fr auto; gap: 4px 16px; margin: 0 -10px; padding: 18px 10px; color: var(--secondary); }
+a.flight:focus-visible { border-radius: 16px; }
+a.flight i { width: 22px; height: 22px; margin-top: 7px; border-radius: 50%; background: color-mix(in srgb, var(--text) 12%, transparent); }
+a.flight[aria-checked=true] i { background: radial-gradient(circle at 32% 28%, var(--flap), var(--ink) 62%); }
+a.flight strong { font: 600 26px/34px var(--font-display); letter-spacing: -0.022em; }
+a.flight[aria-checked=true] :is(strong, b) { color: var(--text); }
+a.flight p { grid-column: 2; max-width: 34ch; font-size: 14px; line-height: 21px; text-wrap: pretty; }
+.figure { grid-area: 1 / 3 / 3; font-size: 14px; text-align: right; }
+.figure b { font: 600 26px/34px var(--font-display); letter-spacing: -0.022em; font-variant-numeric: tabular-nums; }
+.figure small { display: block; margin-top: 4px; font-size: 13px; line-height: 21px; }
+
+/* Gestes */
+.keys { grid-template-columns: max-content 1fr; gap: 0 22px; margin-top: 16px; padding: 0; border-radius: 0; background: none; line-height: 18px; }
+.keys > * { padding: 6px 0; }
+.keys dt { color: var(--text); font-weight: 600; font-size: 13px; }
+.keys dd { font-weight: 400; font-size: 13px; color: var(--secondary); }
+
+/* Sans carte graphique : le papier, et l'encre en un seul dégradé. */
+:root[data-flat] .tide { background: radial-gradient(farthest-side at 112% 88%, var(--ink) 12%, color-mix(in srgb, var(--ink) 74%, transparent) 26%, color-mix(in srgb, var(--ink) 34%, transparent) 40%, color-mix(in srgb, var(--ink) 9%, transparent) 53%, transparent 64%); }
+
+/* Le texte d'une étape arrive avec le courant, de la gauche. Une donnée qui change ne le rejoue pas. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-patched]) {
+    &[data-turned=flow] .step:not(.leaving) :is(.say, .body) { animation: arrive 460ms 120ms cubic-bezier(0.2, 0.7, 0.1, 1) backwards; }
+    &[data-turned=flow] .step:not(.leaving) .body { animation-delay: 190ms; }
+    &[data-turned=still] .step:not(.leaving) :is(.say, .body) { animation: appear 180ms 140ms backwards; }
+    /* La barre ne bouge pas d'une étape à l'autre ; là où elle change de place, l'encre passe d'abord. */
+    &[data-turned=flow]:is([data-from=hello], [data-from=ready], [data-step=hello], [data-step=ready]) .step:not(.leaving) nav { animation: appear 320ms 460ms backwards; }
+    /* La bande se couche ou se relève : elle balaie la barre, dont les mots s'effacent le temps qu'elle passe. */
+    &[data-turned=flow]:is([data-from=flight], [data-step=flight]) .step:not(.leaving) nav > :not(.go) { animation: appear 320ms 460ms backwards; }
+    &[data-turned=flow]:is([data-from=hello], [data-from=flight]) .step:not(.leaving) .body { animation: appear 380ms 400ms backwards; }
+  }
+  /* Le texte de l'étape quittée sort devant celui qui arrive. */
+  .welcome .step.leaving { display: flex; pointer-events: none; }
+  .welcome .leaving > * { animation: leave 150ms ease-in forwards; }
+  :root:not([data-step=hello], [data-step=ready]) .leaving:not(.hello, .ready) nav { visibility: hidden; }
+  :root:is([data-from=flight], [data-step=flight]) .leaving nav > :not(.go) { visibility: visible; }
+  :root:not([data-still]) .drop { transition: scale 200ms cubic-bezier(0.2, 0.7, 0.1, 1); }
+  :root:not([data-still]) .welcome progress::-webkit-progress-bar { animation: flow 1.4s linear infinite; }
+  :root[data-gone] main { opacity: 0; filter: blur(6px); translate: 40px 0; transition: opacity 220ms, filter 260ms, translate 320ms cubic-bezier(0.5, 0, 0.9, 0.4); }
+}
+@keyframes arrive { from { opacity: 0; filter: blur(8px); translate: -22px 0; } }
+@keyframes appear { from { opacity: 0; } }
+@keyframes leave { to { opacity: 0; filter: blur(6px); translate: 16px 0; } }
+@keyframes flow { from { translate: -50% 0; } }
+@media (min-height: 740px) {
+  .body { margin-top: 38px; }
+  .welcome .setting, .welcome .sources li { min-height: 68px; padding: 11px 0; }
+  .welcome .setting h3, .welcome .sources strong, .welcome .guides summary { font-size: 16px; line-height: 22px; }
+  .welcome .setting p, .welcome .sources p { font-size: 14px; line-height: 20px; }
+  .welcome .guides summary { min-height: 56px; }
+  .inks { padding-bottom: 24px; }
+  a.flight { padding-block: 22px; }
+  a.flight p { font-size: 15px; line-height: 23px; }
+  .keys { margin-top: 24px; }
+  .keys > *, .keys dt, .keys dd { padding: 7px 0; font-size: 14px; line-height: 20px; }
+}
+@media (min-width: 1500px) and (min-height: 860px) {
+  .welcome .step { --wide: 680px; }
+  .welcome .step:not(.hello) h1 { font-size: 56px; }
+  .welcome .step:not(.hello) .say p { font-size: 18px; line-height: 27px; }
+  .body { margin-top: 48px; }
+  .welcome .setting, .welcome .sources li { min-height: 78px; }
+  .welcome .setting h3, .welcome .sources strong, .welcome .guides summary { font-size: 18px; line-height: 26px; }
+  .welcome .setting p, .welcome .sources p, .welcome .guides p { font-size: 15px; line-height: 22px; }
+  .welcome .choices a, .welcome .body .button, .go { font-size: 15px; }
+  .drop { width: 76px; }
+}
+@media (max-height: 640px) {
+  .welcome .setting, .welcome .sources li { min-height: 42px; padding: 4px 0; }
+  .welcome .look .setting p { display: none; }
+  .welcome .guides summary { min-height: 40px; }
+  .inks { padding-bottom: 6px; }
+  .step nav { padding-top: 12px; }
+  a.flight { padding-block: 10px; }
+}
+@media (max-width: 860px) {
+  .ready .setting:has(.choices) { flex-direction: column; align-items: flex-start; gap: 6px; }
+  a.flight { grid-template-columns: 24px 1fr; }
+  .figure { grid-area: auto / 2; margin-top: 2px; text-align: left; }
+  .figure b { font-size: 22px; line-height: 30px; }
+  .figure small { display: inline; margin-left: 8px; }
+}
+@media (forced-colors: active) {
+  .inks [aria-current], a.flight[aria-checked=true] { outline: 2px solid; }
+  .welcome [type=range]::-webkit-slider-runnable-track { border: 1px solid; }
+  .welcome [type=range]::-webkit-slider-thumb { background: ButtonText; }
+}

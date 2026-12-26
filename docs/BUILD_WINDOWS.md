@@ -42,7 +42,7 @@ powershell -ExecutionPolicy Bypass -File scripts\win\build-arm64.ps1
 powershell -ExecutionPolicy Bypass -File scripts\win\build-arm64.ps1 -Profile release
 ```
 
-Sortie vérifiée : `dist\windows-arm64\AERO-Windows-ARM64\`.
+Sortie vérifiée : `dist\windows-arm64\AERO-Windows-ARM64\`. En `release`, l'installateur s'ajoute à côté : `AERO-Setup-arm64.exe`, ou `AERO-Setup-x64.exe` pour l'autre architecture. Compter deux à trois minutes de compression.
 
 ## 2. Compiler Windows x64 (cible de production)
 
@@ -57,6 +57,22 @@ powershell -ExecutionPolicy Bypass -File scripts\win\build-x64.ps1 -Profile rele
 Sortie vérifiée : `dist\windows-x64\AERO-Windows-x64\`.
 
 > **Statut réel** : la version **Windows ARM64** (`debug` et `release`) est compilée, packagée (`dist\windows-arm64\AERO-Windows-ARM64\`) et testée en local (`%LOCALAPPDATA%\AERO\AERO-Windows-ARM64\`). La version **Windows x64** est compilée en croisé (`debug` et `release`), packagée (`dist\windows-x64\AERO-Windows-x64\`) et a été lancée sous l'émulation x64 de Windows ARM64 : démarrage avec sandbox, navigation, sidebar, menu et fermeture. Ce n'est pas une validation x64 : elle reste à essayer sur un vrai PC x64.
+
+## Installateur et publication
+
+`package.ps1` prend `aero-setup.exe`, lui donne l'icône d'AERO et ajoute le package à sa suite (`--pack <dossier> <sortie>`), sans symboles de débogage ni langues inutilisées.
+
+| Commande | Effet |
+| --- | --- |
+| `AERO-Setup.exe` | Ouvre la fenêtre et installe dans `%LOCALAPPDATA%\Programs\AERO` |
+| `--update <pid> [--reopen]` | Attend la fin de cet AERO, le remplace, et le rouvre si demandé |
+| `--uninstall` | Se copie dans le dossier temporaire, puis propose de retirer AERO |
+
+AERO cherche ses mises à jour dans la dernière publication GitHub. Pour en faire une :
+
+1. Augmenter `version` dans `Cargo.toml`, compiler les deux architectures en `release`.
+2. Créer une publication dont l'étiquette est cette version (`v0.2.0`), sans la marquer « pre-release ».
+3. Y joindre `AERO-Setup-arm64.exe` et `AERO-Setup-x64.exe`, sous ces noms : AERO choisit le sien, et GitHub calcule l'empreinte qu'il vérifie.
 
 ## Option de diagnostic sans sandbox
 

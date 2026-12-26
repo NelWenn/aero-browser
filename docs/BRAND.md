@@ -66,6 +66,20 @@ AERO uses **Segoe UI Variable**, the typeface of Windows 11, and falls back to S
 
 The letters of the name are drawn for AERO and are not a font.
 
+## The tide
+
+One material introduces AERO: blue ink moving over luminous white paper. It wraps around the mark, which stays porcelain white because the ink never covers it.
+
+- **The ink is computed, not filmed.** The installer and the welcome solve the same fluid, frame after frame, from one source: `src/ui/tide/tide.glsl`. The mark really pushes it aside.
+- **It takes the accent.** Choosing a colour sends a wave of it across the page. In the dark theme, the same ink glows on Night.
+- **It tells the truth.** The figure on the card is the real progress, and the ink spreads over the desktop with it.
+- **One big moment.** When AERO is ready, the ink is drawn into the mark, a tide covers the whole screen, and it goes out over the real window. Nothing else tries to impress.
+- **Sound, once.** Five notes play when the installer opens, and the picture moves on them. Nothing in AERO makes a sound after that.
+- **No thin lines, no cards, no second illustration.** Folds are wide and soft. Text sits directly on the paper.
+- If Windows animations are turned off, or the graphics card is too slow, the same picture stands still.
+
+The installer and the welcome speak French when Windows is in French, and British English everywhere else.
+
 ## Shape and layout
 
 - One continuous surface, with the page floating on it: 8 px margin, 12 px corners, a soft halo. Navigation and address sit at the top of the page card, as plain text rather than a field.

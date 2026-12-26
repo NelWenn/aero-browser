@@ -8,6 +8,7 @@
 <p align="center"><strong>A fast, calm browser for Windows. Native shell in Rust, real Chromium inside.</strong></p>
 
 <p align="center">
+  <a href="#install-it">Install</a> &nbsp;&nbsp;
   <a href="#speed">Speed</a> &nbsp;&nbsp;
   <a href="#what-it-does">Features</a> &nbsp;&nbsp;
   <a href="#build-it">Build it</a> &nbsp;&nbsp;
@@ -27,7 +28,7 @@ Browsers like Arc and Dia changed what a browser can feel like on macOS: tabs in
 The window, sidebar, menus and command bar are drawn natively with Direct2D, with no web framework and no JavaScript. Chromium does the one thing it is best at: showing web pages.
 
 > [!NOTE]
-> AERO is in early development. There is no installer yet, so you build it from source. It runs on Windows 11 ARM64; the x64 build compiles and starts under emulation, but has not been tried on an x64 PC yet.
+> AERO is in early development. It runs on Windows 11 ARM64; the x64 build compiles and starts under emulation, but has not been tried on an x64 PC yet.
 
 ## What it does
 
@@ -38,6 +39,9 @@ The window, sidebar, menus and command bar are drawn natively with Direct2D, wit
 | **Tabs** | Pin, group, fold, and drag them where you want. Everything returns after a restart. |
 | **Command bar** | <kbd>Ctrl</kbd>+<kbd>L</kbd> to search, open an address or jump to an open tab. |
 | **Cruise and Glide** | Cruise is AERO as designed: animated, translucent, recent tabs back at once. Glide is for when you play: no animation, no transparency, and a tab left for a minute gives its memory back. |
+| **Yours** | Accent colour, translucency, film grain, compact or comfortable, light or dark. Everything changes as you touch it. |
+| **Your old browser** | Favourites and history come over from Chrome, Edge, Brave, Firefox and Zen in one click, or from an HTML file. |
+| **Passwords** | Saved, suggested and filled by AERO, encrypted by Windows for your account and unlocked with Windows Hello. Bring yours in from Apple Passwords or any other manager with a CSV file, and take them out the same way. |
 | **Downloads** | Pause, resume, cancel, and a file never overwrites another. |
 | **Windows 11** | Snap Layouts, translucent backdrop, light and dark themes, and window buttons where you expect them. |
 
@@ -45,6 +49,14 @@ The window, sidebar, menus and command bar are drawn natively with Direct2D, wit
   <img src="docs/images/command-bar.jpg" alt="The command bar open above the page, in the dark theme" width="49%">
   <img src="docs/images/immersive.jpg" alt="Immersive mode, with the sidebar floating over the page" width="49%">
 </p>
+
+## Install it
+
+Download `AERO-Setup-arm64.exe` or `AERO-Setup-x64.exe` from the [latest release](https://github.com/NelWenn/aero-browser/releases/latest) and open it. AERO installs for your account only and never asks for administrator rights. The installer and the welcome follow the language of Windows, in French or English.
+
+The installer is not signed yet, so Windows shows a SmartScreen warning the first time: choose "More info", then "Run anyway". Each release lists the SHA-256 of its files.
+
+AERO then looks for updates here, checks what it downloads and installs it when you close the browser. You can choose when, or turn it off, in Settings.
 
 ## Speed
 
@@ -77,7 +89,11 @@ AERO.exe          Chromium's sandboxed launcher
    ├─ ui/         geometry, colour, motion and drawing
    ├─ window/     Win32 windows, keyboard, mouse, accessibility
    ├─ engine/     Chromium, through CEF
-   └─ pages/      aero:// pages, plain HTML without JavaScript
+   ├─ pages/      aero:// pages, plain HTML
+   ├─ import/     favourites and history from other browsers
+   ├─ vault/      passwords
+   ├─ update/     new versions, from GitHub
+   └─ setup/      the installer, a program of its own
 ```
 
 Every click, key and page event goes through one function that takes an event and returns effects. It knows nothing about Windows or Chromium, so the behaviour of the browser is tested without opening a window.
@@ -104,7 +120,7 @@ powershell -ExecutionPolicy Bypass -File scripts\win\run-arm64.ps1
 On x64, start `LANCER-AERO.cmd` from `dist\windows-x64\AERO-Windows-x64`. The tests that need neither Windows nor Chromium run anywhere:
 
 ```bash
-cargo test --bin aero
+cargo test --bin aero-setup
 ```
 
 ## Shortcuts
@@ -125,7 +141,7 @@ cargo test --bin aero
 
 - Trials on an x64 PC, on several displays and at 125 and 150 % scaling
 - Narrator and high contrast
-- An installer
+- A signed installer
 
 ## Documentation
 

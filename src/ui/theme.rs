@@ -3,6 +3,14 @@
 //! en variables CSS.
 
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Couleur `RRGGBB`, avec ou sans dièse.
+pub fn parse_hex(text: &str) -> Option<u32> {
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    let hex = digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit());
+    hex.then(|| u32::from_str_radix(digits, 16).ok())?
+}
 
 /// Couleur sRGB, alpha non prémultiplié, composantes 0–1.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -56,6 +64,78 @@ impl Rgba {
         byte(self.b) << 16 | byte(self.g) << 8 | byte(self.r)
     }
 
+    /// `0xRRGGBB`, sans l'alpha.
+    pub fn hex(self) -> u32 {
+        byte(self.r) << 16 | byte(self.g) << 8 | byte(self.b)
+    }
+
+    /// Composantes proportionnelles à la lumière.
+    fn linear(self) -> [f32; 3] {
+        [self.r, self.g, self.b].map(|v| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    }
+
+    fn luminance(self) -> f32 {
+        let [r, g, b] = self.linear();
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    /// OKLab : la clarté, puis deux axes dont la direction est la teinte et la longueur la vivacité.
+    fn oklab(self) -> [f32; 3] {
+        let [r, g, b] = self.linear();
+        let l = (0.412_221_5 * r + 0.536_332_5 * g + 0.051_446 * b).cbrt();
+        let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_397 * b).cbrt();
+        let s = (0.088_302_5 * r + 0.281_718_8 * g + 0.629_978_7 * b).cbrt();
+        [
+            0.210_454_3 * l + 0.793_617_8 * m - 0.004_072 * s,
+            1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+            0.025_904 * l + 0.782_771_8 * m - 0.808_675_8 * s,
+        ]
+    }
+
+    /// Teinte tournée de `turn` radians, à cette clarté et avec cette vivacité.
+    fn toned(self, light: f32, chroma: f32, turn: f32) -> Rgba {
+        let [_, a, b] = self.oklab();
+        let k = chroma / a.hypot(b).max(1e-4);
+        let (sin, cos) = turn.sin_cos();
+        let (a, b) = ((a * cos - b * sin) * k, (a * sin + b * cos) * k);
+        let l = (light + 0.396_337_8 * a + 0.215_803_8 * b).powi(3);
+        let m = (light - 0.105_561_3 * a - 0.063_854_2 * b).powi(3);
+        let s = (light - 0.089_484_2 * a - 1.291_485_5 * b).powi(3);
+        let encode = |v: f32| {
+            let v = v.clamp(0.0, 1.0);
+            if v <= 0.003_130_8 {
+                v * 12.92
+            } else {
+                1.055 * v.powf(1.0 / 2.4) - 0.055
+            }
+        };
+        Rgba {
+            r: encode(4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_9 * s),
+            g: encode(-1.268_438 * l + 2.609_757_4 * m - 0.341_319_4 * s),
+            b: encode(-0.004_196_1 * l - 0.703_418_6 * m + 1.707_614_7 * s),
+            a: 1.0,
+        }
+    }
+
+    /// Contraste WCAG entre deux couleurs opaques.
+    pub fn contrast(self, other: Rgba) -> f32 {
+        let (x, y) = (self.luminance(), other.luminance());
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// Avance vers `to` juste assez pour rester lisible sur `on` (WCAG AA).
+    fn readable(self, on: Rgba, to: Rgba) -> Rgba {
+        let steps = (0..=25).map(|step| self.lerp(to, step as f32 / 25.0));
+        let mut steps = steps.skip_while(|c| c.contrast(on) < AA);
+        steps.next().unwrap_or(to)
+    }
+
     pub fn css(self) -> String {
         if self.a >= 1.0 {
             format!(
@@ -75,6 +155,11 @@ impl Rgba {
         }
     }
 }
+
+const WHITE: Rgba = rgb(0xFFFFFF);
+const BLACK: Rgba = rgb(0x000000);
+/// Contraste d'un texte courant.
+const AA: f32 = 4.5;
 
 macro_rules! palette {
     ($($name:ident),+ $(,)?) => {
@@ -172,10 +257,117 @@ pub static DARK: Palette = Palette {
     tile_hover: rgba(0xFFFFFF, 0.14),
 };
 
-/// Fond de la fenêtre, de haut en bas : la palette teintée par la couleur de l'espace. Sans fond
-/// translucide de Windows, il est opaque.
-pub fn backdrop(p: &Palette, hue: Rgba, dark: bool, glass: bool) -> [Rgba; 2] {
-    let a = if glass { p.sidebar.a } else { 1.0 };
+/// Apparence choisie dans les Paramètres.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    /// Couleur de toute l'interface, `0xRRGGBB` ; sans elle, chaque espace a la sienne.
+    pub accent: Option<u32>,
+    /// Transparence du fond de la fenêtre, de 0 (opaque) à 100.
+    pub clarity: u8,
+    /// Grain posé sur ce fond, de 0 à 100.
+    pub grain: u8,
+    /// Lignes de la sidebar resserrées.
+    pub compact: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            accent: None,
+            clarity: 50,
+            grain: 20,
+            compact: false,
+        }
+    }
+}
+
+impl Look {
+    /// Couleur de l'interface en thème clair, puis en thème sombre.
+    pub fn tint(self, space: WorkspaceColor) -> [Rgba; 2] {
+        match self.accent.map(rgb) {
+            None => [space.color(false), space.color(true)],
+            Some(base) => match WorkspaceColor::ALL.iter().find(|c| c.color(false) == base) {
+                Some(known) => [base, known.color(true)],
+                None => [
+                    base.readable(WHITE, BLACK),
+                    base.lerp(WHITE, 0.35).readable(DARK.raised, WHITE),
+                ],
+            },
+        }
+    }
+}
+
+/// Teinte en cours (`Look::tint`), lue aussi par les pages internes depuis un autre thread.
+static TINT: [AtomicU32; 2] = [AtomicU32::new(0x2E63E7), AtomicU32::new(0x8FB4FF)];
+
+/// Encre de l'accueil (`ui::tide`) dans une couleur.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ink {
+    pub main: Rgba,
+    /// Éclat voisin, rare et large.
+    pub spark: Rgba,
+    /// Pouvoir couvrant.
+    pub force: f32,
+    /// Volet du logo.
+    pub flap: Rgba,
+}
+
+/// Les six encres d'AERO sont choisies à l'œil ; toute autre couleur donne la sienne.
+pub fn ink(accent: Rgba) -> Ink {
+    let known = WorkspaceColor::ALL
+        .into_iter()
+        .find(|c| c.color(false) == accent);
+    let (main, spark, force, flap) = match known {
+        Some(WorkspaceColor::Blue) => (0x2E63E7, 0x1FB6F2, 1.0, 0x8FB4FF),
+        Some(WorkspaceColor::Sage) => (0x2F7657, 0x2FA6A0, 0.8, 0x7FC8A2),
+        Some(WorkspaceColor::Amber) => (0xB06A0C, 0xE0A21A, 0.7, 0xE2A857),
+        Some(WorkspaceColor::Coral) => (0xC9503F, 0xE8873C, 0.85, 0xF08F84),
+        Some(WorkspaceColor::Plum) => (0x724596, 0x4F63D8, 0.85, 0xC39BE0),
+        Some(WorkspaceColor::Slate) => (0x566273, 0x4F86A8, 0.85, 0xA9B4C4),
+        None => {
+            let [light, a, b] = accent.oklab();
+            let chroma = a.hypot(b);
+            // Un jaune vif reste clair ; un gris, lui, disparaîtrait dans le papier.
+            let light = light.clamp(0.45, 0.70 + chroma.min(0.14));
+            // L'éclat va vers la teinte vive la plus proche : le jaune ou le cyan.
+            let turn = if (-2.2..0.0).contains(&b.atan2(a)) {
+                -0.6
+            } else {
+                0.5
+            };
+            return Ink {
+                main: accent.toned(light, chroma, 0.0),
+                spark: accent.toned(light + 0.10, chroma * 0.9, turn),
+                force: 0.85,
+                flap: accent.toned((light + 0.06).max(0.79), chroma * 0.6, 0.0),
+            };
+        }
+    };
+    Ink {
+        main: rgb(main),
+        spark: rgb(spark),
+        force,
+        flap: rgb(flap),
+    }
+}
+
+/// Teinte en cours, en thème clair.
+pub fn current_tint() -> Rgba {
+    rgb(TINT[0].load(Ordering::Relaxed))
+}
+
+/// Change la teinte. Faux si c'est déjà celle-là.
+pub fn set_tint(tint: [Rgba; 2]) -> bool {
+    let changed = |(slot, c): (&AtomicU32, Rgba)| slot.swap(c.hex(), Ordering::Relaxed) != c.hex();
+    TINT.iter().zip(tint).map(changed).fold(false, |a, b| a | b)
+}
+
+/// Fond de la fenêtre, de haut en bas : la palette teintée par `hue`. `clarity` : sa transparence,
+/// quand Windows floute ce qui est derrière.
+pub fn backdrop(p: &Palette, hue: Rgba, dark: bool, clarity: Option<u8>) -> [Rgba; 2] {
+    // Le milieu de la glissière donne l'opacité de la palette.
+    let clear = f32::from(clarity.unwrap_or(0)) / 50.0;
+    let a = 1.0 - (1.0 - p.sidebar.a) * clear;
     // Les teintes du thème sombre sont claires : une petite part suffit.
     let tint = if dark { [0.05, 0.13] } else { [0.10, 0.22] };
     tint.map(|k| Rgba {
@@ -192,8 +384,45 @@ pub const TOOLTIP_BG: Rgba = rgb(0x1A1E24);
 pub const TOOLTIP_TEXT: Rgba = rgb(0xFFFFFF);
 pub const TOOLTIP_SUB: Rgba = rgba(0xFFFFFF, 0.64);
 
-pub fn palette(dark: bool) -> &'static Palette {
-    if dark { &DARK } else { &LIGHT }
+/// Palette du thème, à la teinte choisie.
+pub fn palette(dark: bool) -> Palette {
+    let base = if dark { DARK } else { LIGHT };
+    let tint = [0, 1].map(|i| rgb(TINT[i].load(Ordering::Relaxed)));
+    if tint == [LIGHT.accent, DARK.indicator] {
+        return base;
+    }
+    tinted(base, tint, dark)
+}
+
+fn tinted(base: Palette, [wing, flap]: [Rgba; 2], dark: bool) -> Palette {
+    if dark {
+        let accent = wing.lerp(WHITE, 0.06).readable(WHITE, BLACK);
+        let accent_subtle = base.raised.lerp(accent, 0.28);
+        let light = flap.readable(accent_subtle, WHITE);
+        Palette {
+            accent,
+            accent_hover: accent.lerp(WHITE, 0.08).readable(WHITE, BLACK),
+            accent_pressed: accent.lerp(BLACK, 0.12),
+            accent_subtle,
+            accent_text: light,
+            indicator: light,
+            focus: light,
+            ..base
+        }
+    } else {
+        let accent = wing.readable(WHITE, BLACK);
+        let accent_subtle = WHITE.lerp(accent, 0.13);
+        Palette {
+            accent,
+            accent_hover: accent.lerp(BLACK, 0.16),
+            accent_pressed: accent.lerp(BLACK, 0.30),
+            accent_subtle,
+            accent_text: accent.readable(accent_subtle, BLACK),
+            indicator: accent,
+            focus: accent,
+            ..base
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -298,20 +527,38 @@ pub const TOOLTIP_SHADOW: &[Shadow] = &[
 mod tests {
     use super::*;
 
-    fn luminance(c: Rgba) -> f32 {
-        let l = |v: f32| {
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * l(c.r) + 0.7152 * l(c.g) + 0.0722 * l(c.b)
+    fn contrast(a: Rgba, b: Rgba) -> f32 {
+        a.contrast(b)
     }
 
-    fn contrast(a: Rgba, b: Rgba) -> f32 {
-        let (x, y) = (luminance(a), luminance(b));
-        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    #[test]
+    fn any_colour_gives_an_ink_of_its_hue() {
+        assert_eq!(ink(rgb(0x2E63E7)).spark.hex(), 0x1FB6F2);
+        for accent in [0xFFE600, 0x00FF88, 0xFF2D78, 0x2E63E8, 0x7A00FF] {
+            let Ink {
+                main, spark, flap, ..
+            } = ink(rgb(accent));
+            let hue = |c: Rgba| {
+                let [_, a, b] = c.oklab();
+                b.atan2(a)
+            };
+            let apart = |c| (hue(c) - hue(rgb(accent)) + 9.0).rem_euclid(std::f32::consts::TAU);
+            let near = |c, most| (apart(c) - 9.0f32.rem_euclid(std::f32::consts::TAU)).abs() < most;
+            // Une couleur trop vive pour l'écran s'y range, à une teinte près.
+            assert!(
+                near(main, 0.35) && near(flap, 0.35) && !near(spark, 0.2),
+                "{accent:06X}"
+            );
+            assert!(flap.luminance() > main.luminance(), "{accent:06X}");
+        }
+        // Un gris reste gris, le noir et le blanc donnent encore une encre.
+        for gray in [0x000000, 0x808080, 0xFFFFFF] {
+            let main = ink(rgb(gray)).main;
+            assert!(
+                (main.r - main.b).abs() < 0.02 && main.contrast(WHITE) > 2.0,
+                "{gray:06X}"
+            );
+        }
     }
 
     #[test]
@@ -321,7 +568,7 @@ mod tests {
             ..bg.lerp(Rgba { a: 1.0, ..c }, c.a)
         };
         for (p, dark) in [(&LIGHT, false), (&DARK, true)] {
-            let hues = WorkspaceColor::ALL.map(|c| backdrop(p, c.color(dark), dark, false));
+            let hues = WorkspaceColor::ALL.map(|c| backdrop(p, c.color(dark), dark, None));
             let tinted = hues.as_flattened().iter().flat_map(|&bg| {
                 let on = |c| over(bg, c);
                 [bg, on(p.selected), on(p.tile), on(p.tile_hover)]
@@ -336,6 +583,34 @@ mod tests {
             }
             assert!(contrast(p.on_accent, p.accent) >= 4.5);
         }
+    }
+
+    #[test]
+    fn any_accent_stays_readable() {
+        for accent in [0xFFE600, 0x000000, 0xFFFFFF, 0x00FF88, 0xFF2D78, 0x2F7657] {
+            let look = Look {
+                accent: Some(accent),
+                ..Look::default()
+            };
+            let tint = look.tint(WorkspaceColor::Blue);
+            for (base, dark) in [(LIGHT, false), (DARK, true)] {
+                let p = tinted(base, tint, dark);
+                for on in [p.accent, p.accent_hover, p.accent_pressed] {
+                    assert!(contrast(p.on_accent, on) >= AA, "{accent:06X} {}", on.css());
+                }
+                assert!(
+                    contrast(p.accent_text, p.accent_subtle) >= AA,
+                    "{accent:06X}"
+                );
+                assert!(contrast(p.indicator, p.raised) >= 3.0, "{accent:06X}");
+            }
+        }
+        // Le milieu de la glissière garde le fond d'origine ; tout à gauche, il est opaque.
+        let alpha = |clarity| backdrop(&LIGHT, LIGHT.accent, false, clarity)[0].a;
+        assert_eq!(
+            (alpha(Some(50)), alpha(Some(0)), alpha(None)),
+            (0.74, 1.0, 1.0)
+        );
     }
 
     #[test]

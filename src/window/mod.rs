@@ -5,11 +5,12 @@
 
 mod accessibility;
 mod address;
-mod clipboard;
-mod clock;
+pub mod clipboard;
+pub mod clock;
 mod loading;
 pub mod popup;
-mod screen;
+pub mod screen;
+pub mod system;
 pub mod util;
 pub mod win32;
 

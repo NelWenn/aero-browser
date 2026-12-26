@@ -66,10 +66,17 @@ AERO.exe (bootstrap.exe CEF)
 | `src/window/popup.rs` | Menus, suggestions, questions, infobulles et notifications en fenêtres superposées | `windows-sys` |
 | `src/window/address.rs` | Champ `EDIT` natif de la barre d'adresse (IME, sélection, presse-papiers) | `windows-sys` |
 | `src/window/accessibility.rs` | Fournisseurs UI Automation de la coque et des menus (ADR-017) | `windows` |
-| `src/pages/` | Pages internes : HTML autonome, sans JavaScript, CSP à nonce ; `manage.rs` celles qui agissent, `actions.rs` leurs actions | pur |
+| `src/pages/` | Pages internes : HTML autonome, CSP à nonce ; `manage.rs` et `passwords.rs` celles qui agissent, `actions.rs` leurs actions, `setup.rs` les réglages d'apparence, `welcome.rs` l'accueil, `french.rs` ses phrases en français | pur |
+| `src/import/` | Favoris et historique des autres navigateurs, lus sans rien y écrire (ADR-028) | pur ; `sqlite.rs` : `winsqlite3` |
+| `src/vault/` | Coffre des mots de passe : règles, fichier, CSV ; `seal.rs` chiffre par DPAPI (ADR-029) | pur ; `seal.rs` : `windows-sys` |
+| `src/app/keeper.rs` | Quand proposer, remplir, montrer, copier ou exporter un mot de passe | tous |
+| `src/engine/{forms.rs,forms.js,fill.js}` | Repérage des champs de connexion et remplissage | CEF |
+| `src/update/` | Dernière publication, téléchargement et vérification (ADR-030) | pur ; `fetch.rs` : WinHTTP |
+| `src/ui/tide/` | La marée (ADR-031) : `tide.glsl` les passes, communes à l'accueil et à l'installateur ; `tide.js` l'accueil | WebGL 2 |
+| `src/setup/` | Installateur : `install.rs` fichiers et registre, `pack.rs` archive, `stage.rs` fenêtres et textes, `show.rs` et `show.glsl` la mise en scène, `tide.rs` Direct3D 11, `sound.rs` le son | `windows-sys`, `windows` |
 | `src/navigation.rs` | Normalisation des adresses, recherche, liste blanche `aero://`, échappement HTML | pur |
 | `src/settings.rs`, `src/logging.rs` | Chemins locaux et options ; journal logfmt et assainissement des URL | std |
-| `build.rs` | Convertit les SVG Lucide de `assets/icons/lucide/` en tracés Rust | std |
+| `build.rs` | Convertit les SVG Lucide de `assets/icons/lucide/` en tracés Rust ; compile les passes de la marée pour Direct3D | std |
 
 « Pur » : sans Win32 ni CEF, donc testé par `cargo test` sur Mac comme sous Windows.
 
@@ -95,7 +102,7 @@ Le plafond vaut quel que soit le nombre d'onglets : l'onglet affiché, les ongle
 - **Architecture multi-processus préservée** : les processus `renderer`, `gpu-process` et `utility` restent séparés et isolés.
 - **Sandbox activé par défaut** (`feature = "sandbox"`). Sur Windows, `cef-rs 158` utilise l'architecture officielle `bootstrap.exe` (renommé en `AERO.exe`) + `AERO.dll` exportant `RunWinMain`.
 - **Contrainte NTFS locale** : le sandbox Chromium peut bloquer l'exécution depuis un partage réseau. Les scripts `run-arm64.ps1` et `LANCER-AERO.cmd` copient donc automatiquement le package et placent le profil Chromium sous `%LOCALAPPDATA%\AERO\`.
-- **Pages internes** : `aero://` est isolé (`DISPLAY_ISOLATED`), limité à une liste blanche et refusé à toute navigation venue d'une page web. Ces pages n'ont pas de JavaScript ; aucun pont JavaScript → Rust n'existe (ADR-013). Leurs boutons sont des liens à clé, interceptés avant la navigation (ADR-022).
+- **Pages internes** : `aero://` est isolé (`DISPLAY_ISOLATED`), limité à une liste blanche et refusé à toute navigation venue d'une page web. Deux courts scripts à nonce font exception : `tide.js` dessine l'accueil, `live.js` anime les glissières et le filtre des mots de passe. Leurs demandes passent par les mêmes liens à clé ; aucun pont JavaScript → Rust n'existe (ADR-013). Leurs boutons sont des liens à clé, interceptés avant la navigation (ADR-022).
 - **Adresse affichée** : une page ne peut pas faire apparaître une adresse qui n'a pas répondu, et la ligne de commande n'accepte que `--url=` et `--demo` (ADR-018).
 - **Fermer un onglet** : `close_browser()` laisse la page demander confirmation (`beforeunload`). `do_close()` ne détruit que la surface de cet onglet, jamais la fenêtre principale ; `on_before_close()` retire le navigateur de la liste. La question d'une page qui retient des modifications est dessinée par AERO, qui garde le rappel CEF et y répond quand l'utilisateur a choisi (ADR-011).
 - **Fenêtres indépendantes** : `window.open` avec des dimensions (connexion à un compte, par exemple) garde une vraie fenêtre Windows, au thème et à l'icône d'AERO. Son titre commence toujours par le site, elle s'ouvre entière à l'écran, reçoit le clavier et se ferme avec `Ctrl+W` ; `Échap` y quitte le plein écran demandé par la page.

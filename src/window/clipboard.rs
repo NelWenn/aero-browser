@@ -4,11 +4,11 @@ use std::ptr;
 
 use windows_sys::Win32::Foundation::{GlobalFree, HWND};
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{
-    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+    GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 
 use super::util::wide;
@@ -55,7 +55,45 @@ pub fn read(owner: HWND) -> Option<String> {
 
 /// Faux si une autre application tient le presse-papiers.
 pub fn write(owner: HWND, text: &str) -> bool {
-    let units = wide(text);
+    put(owner, text, false)
+}
+
+/// Copie un mot de passe, que Windows ne garde ni dans l'historique du presse-papiers ni en ligne.
+/// Renvoie de quoi l'effacer ensuite.
+pub fn write_secret(owner: HWND, text: &str) -> Option<u32> {
+    // SAFETY: simple lecture d'état.
+    put(owner, text, true).then(|| unsafe { GetClipboardSequenceNumber() })
+}
+
+/// Vide le presse-papiers si rien n'y a été copié depuis.
+pub fn clear(owner: HWND, copy: u32) {
+    // SAFETY: presse-papiers fermé sur tous les chemins.
+    unsafe {
+        if GetClipboardSequenceNumber() == copy && OpenClipboard(owner) != 0 {
+            EmptyClipboard();
+            CloseClipboard();
+        }
+    }
+}
+
+/// Formats que lisent l'historique et la synchronisation de Windows : zéro les refuse.
+const PRIVATE: [&str; 3] = [
+    "CanIncludeInClipboardHistory",
+    "CanUploadToCloudClipboard",
+    "ExcludeClipboardContentFromMonitorProcessing",
+];
+
+fn put(owner: HWND, text: &str, private: bool) -> bool {
+    let mut units = wide(text);
+    let given = put_units(owner, &units, private);
+    if private {
+        units.iter_mut().for_each(|unit| *unit = 0);
+        std::hint::black_box(&units);
+    }
+    given
+}
+
+fn put_units(owner: HWND, units: &[u16], private: bool) -> bool {
     // SAFETY: le bloc a la taille copiée ; il passe à Windows, ou est libéré en cas d'échec.
     unsafe {
         let block = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2);
@@ -72,6 +110,14 @@ pub fn write(owner: HWND, text: &str) -> bool {
         let mut given = false;
         if OpenClipboard(owner) != 0 {
             EmptyClipboard();
+            // D'abord les refus : rien ne lit le texte sans eux.
+            for name in PRIVATE.iter().filter(|_| private) {
+                let no = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4);
+                let format = RegisterClipboardFormatW(wide(name).as_ptr());
+                if format == 0 || SetClipboardData(format, no).is_null() {
+                    GlobalFree(no);
+                }
+            }
             given = !SetClipboardData(TEXT, block).is_null();
             CloseClipboard();
         }

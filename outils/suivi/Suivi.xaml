@@ -153,6 +153,7 @@
         <DockPanel>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
             <Button x:Name="Demo" Content="Ouvrir la démo" Margin="0,0,8,0" ToolTip="AERO avec les onglets d'exemple des maquettes"/>
+            <Button x:Name="Installer" Content="Tester l'installateur" Margin="0,0,8,0" ToolTip="Installe AERO dans un dossier à part, comme sur un PC neuf. Ton AERO, tes onglets et tes mots de passe ne sont pas touchés. Chaque essai repart de zéro."/>
             <Button x:Name="Ouvrir" Style="{StaticResource Principal}" Content="Ouvrir AERO"/>
           </StackPanel>
           <TextBlock Text="Avancement" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="28" FontWeight="SemiBold"/>

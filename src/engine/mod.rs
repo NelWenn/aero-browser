@@ -16,6 +16,7 @@ use crate::{log_debug, log_error, log_info};
 
 pub mod app;
 pub mod downloads;
+pub mod forms;
 mod handler;
 pub mod scheme;
 pub mod tabs;
@@ -174,6 +175,7 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
     );
 
     controller::destroy_leftover(leftover_window);
+    crate::update::fetch::install();
     log_info!(
         "session_stop",
         code = 0,

@@ -71,8 +71,18 @@ impl AeroSettings {
     }
 }
 
+/// Dossier d'un essai de l'installateur (`AERO_TRIAL`, donné par « AERO Suivi »). Programme et
+/// données y vivent à part ; l'AERO en place, ses raccourcis et le registre ne sont pas touchés.
+pub fn trial() -> Option<PathBuf> {
+    let folder = PathBuf::from(std::env::var_os("AERO_TRIAL")?);
+    folder.is_absolute().then_some(folder)
+}
+
 /// Retourne le répertoire de données local d'AERO (`%LOCALAPPDATA%\AERO` sous Windows).
 pub fn default_local_data_dir() -> PathBuf {
+    if let Some(folder) = trial() {
+        return folder.join("AERO");
+    }
     #[cfg(target_os = "windows")]
     {
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {

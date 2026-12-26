@@ -7,9 +7,11 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use super::state::{Flight, Options, SIDEBAR_DEFAULT, SIDEBAR_RANGE, SidebarMode};
+use super::state::{
+    Flight, Options, SIDEBAR_DEFAULT, SIDEBAR_RANGE, SidebarMode, Updates,
+};
 use crate::navigation::Engine;
-use crate::ui::theme::ThemeMode;
+use crate::ui::theme::{ThemeMode, parse_hex};
 
 /// Rectangle de la fenêtre restaurée, en pixels écran.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +92,20 @@ impl Prefs {
                         .find(|e| e.label() == value)
                         .unwrap_or(prefs.options.engine);
                 }
+                "accent" => prefs.options.look.accent = parse_hex(value),
+                "clarity" => {
+                    prefs.options.look.clarity = percent(value, prefs.options.look.clarity)
+                }
+                "grain" => prefs.options.look.grain = percent(value, prefs.options.look.grain),
+                "compact" => prefs.options.look.compact = value == "1",
+                "passwords" => prefs.options.passwords = value != "0",
+                "hello" => prefs.options.hello = value != "0",
+                "updates" => {
+                    prefs.options.updates = Updates::ALL
+                        .into_iter()
+                        .find(|u| u.key() == value)
+                        .unwrap_or(prefs.options.updates);
+                }
                 "window" => prefs.window = parse_placement(value),
                 _ => {}
             }
@@ -109,6 +125,21 @@ impl Prefs {
             u8::from(self.options.ask),
             self.options.engine.label(),
         );
+        let look = self.options.look;
+        out += &format!(
+            "accent={}\nclarity={}\ngrain={}\ncompact={}\n",
+            look.accent
+                .map_or("space".into(), |hex| format!("{hex:06X}")),
+            look.clarity,
+            look.grain,
+            u8::from(look.compact),
+        );
+        out += &format!(
+            "passwords={}\nhello={}\nupdates={}\n",
+            u8::from(self.options.passwords),
+            u8::from(self.options.hello),
+            self.options.updates.key(),
+        );
         if let Some(w) = self.window {
             out += &format!(
                 "window={},{},{},{},{}\n",
@@ -117,6 +148,11 @@ impl Prefs {
         }
         out
     }
+}
+
+/// Pourcentage, ou `fallback` si ce n'en est pas un.
+fn percent(value: &str, fallback: u8) -> u8 {
+    value.parse().ok().filter(|n| *n <= 100).unwrap_or(fallback)
 }
 
 /// Écrit puis renomme : une coupure ne laisse pas un fichier tronqué.
@@ -150,6 +186,7 @@ fn parse_placement(value: &str) -> Option<Placement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::Look;
 
     #[test]
     fn round_trips_and_survives_garbage() {
@@ -163,6 +200,15 @@ mod tests {
                 history: false,
                 ask: true,
                 engine: Engine::Qwant,
+                look: Look {
+                    accent: Some(0x00FF88),
+                    clarity: 0,
+                    grain: 100,
+                    compact: true,
+                },
+                passwords: false,
+                hello: false,
+                updates: Updates::Notify,
             },
             window: Some(Placement {
                 x: -1200,
@@ -174,7 +220,9 @@ mod tests {
         };
         assert_eq!(Prefs::parse(&prefs.serialize()), prefs);
         assert_eq!(
-            Prefs::parse("theme=rose\nsidebar\nsidebar_width=NaN\nwindow=1,2,3\n\u{0}"),
+            Prefs::parse(
+                "theme=rose\nsidebar\nsidebar_width=NaN\nwindow=1,2,3\naccent=+12345\ngrain=101\n\u{0}"
+            ),
             Prefs::default()
         );
         assert_eq!(Prefs::parse("sidebar_width=9999").sidebar_width, 320.0);

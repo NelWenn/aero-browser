@@ -20,6 +20,8 @@ const DOMAIN: Font = Font::new(13.0, 500).tracked(-2);
 /// Symboles des boutons de fenêtre.
 const GLYPH: Font = Font::symbol(10.0);
 const DISABLED: f32 = 0.35;
+/// Opacité du grain quand la glissière est au bout.
+const GRAIN: f32 = 0.16;
 
 pub struct Scene<'a> {
     pub state: &'a State,
@@ -156,6 +158,7 @@ pub fn paint_floating(c: &Canvas, scene: &Scene, dirty: Rect) {
     // Posée sur la page, elle est opaque.
     let [top, bottom] = painter.backdrop(false);
     c.gradient(r, PAGE_RADIUS, 160.0, &[(0.0, top), (1.0, bottom)]);
+    painter.grain(r, PAGE_RADIUS);
     c.ring(r, PAGE_RADIUS, 1.0, p.popover_border);
     painter.sidebar();
 }
@@ -239,9 +242,16 @@ impl Painter<'_> {
 
     /// Couleurs du fond, de haut en bas, teintées par l'espace.
     fn backdrop(&self, glass: bool) -> [Rgba; 2] {
-        let color = self.s.state.space().color.color(self.dark);
-        let hue = self.s.view.hue(color, self.s.now);
-        backdrop(&self.p, hue, self.dark, glass)
+        let hue = self.s.state.tint()[usize::from(self.dark)];
+        let hue = self.s.view.hue(hue, self.s.now);
+        let clarity = self.s.state.options.look.clarity;
+        backdrop(&self.p, hue, self.dark, glass.then_some(clarity))
+    }
+
+    /// Grain choisi dans les Paramètres, posé sur un fond.
+    fn grain(&self, r: Rect, radius: f32) {
+        let grain = f32::from(self.s.state.options.look.grain) / 100.0;
+        self.c.grain(r, radius, grain * GRAIN);
     }
 
     /// Ombre d'un DIP par cercle : bien moins chère qu'un vrai flou sur toute la page.
@@ -267,6 +277,7 @@ impl Painter<'_> {
         }
         let [top, bottom] = self.backdrop(self.s.glass);
         c.gradient(layout.window, 0.0, 160.0, &[(0.0, top), (1.0, bottom)]);
+        self.grain(layout.window, 0.0);
         if !self.visible(r) {
             return;
         }

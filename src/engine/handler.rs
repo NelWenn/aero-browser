@@ -25,6 +25,7 @@ use crate::window::util::{REPEAT, wide};
 use crate::window::win32;
 use crate::{log_debug, log_info, log_warn};
 
+use super::forms;
 use super::tabs::{Origin, steps};
 
 /// Côté minimal demandé pour un favicon : net à 200 % dans une pastille de 20 DIP.
@@ -136,6 +137,20 @@ wrap_client! {
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(AeroMenuHandler::new(self.key))
         }
+
+        fn on_process_message_received(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            source_process: ProcessId,
+            message: Option<&mut ProcessMessage>,
+        ) -> i32 {
+            let form = frame.zip(message).and_then(|(frame, message)| forms::read(frame, message));
+            if let Some(form) = form.filter(|_| source_process == ProcessId::RENDERER) {
+                notify(self.key, |tab| Event::Form { tab, form });
+            }
+            1
+        }
     }
 }
 
@@ -172,6 +187,23 @@ wrap_display_handler! {
                 return name_window(browser, &url, Some(&title));
             }
             notify(self.key, |tab| Event::Title { tab, title });
+        }
+
+        /// L'accueil n'a que ce mot à dire à AERO ; rien d'autre n'est lu ni gardé.
+        fn on_console_message(
+            &self,
+            _browser: Option<&mut Browser>,
+            _level: LogSeverity,
+            message: Option<&CefString>,
+            _source: Option<&CefString>,
+            _line: i32,
+        ) -> i32 {
+            if let Some((app, _)) = attached(self.key) {
+                if app.state.borrow().arriving() && text(message) == "aero:painted" {
+                    app.window.painted();
+                }
+            }
+            0
         }
 
         fn on_favicon_urlchange(&self, browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
@@ -345,6 +377,10 @@ wrap_load_handler! {
             let (can_back, can_forward) = (can_go_back != 0 && back.is_some(), can_go_forward != 0 && forward.is_some());
             log_info!("loading_state", loading = loading, can_go_back = can_back, can_go_forward = can_forward);
             if let Some((app, _)) = attached(self.key).filter(|_| !loading) {
+                let arriving = app.state.borrow().arriving();
+                if app.window.announce(arriving) {
+                    app.tabs.hush(true);
+                }
                 app.tabs.loaded(self.key);
             }
             notify(self.key, |tab| Event::Loading { tab, loading, can_back, can_forward });
@@ -442,7 +478,7 @@ wrap_request_handler! {
                 }
                 return 1;
             }
-            app.refresh_pages();
+            app.refresh_pages(tab, parse_internal(&url).map(|(page, _)| page));
             0
         }
 

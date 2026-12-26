@@ -43,7 +43,8 @@ use crate::ui::tiles::Tile;
 const CLASS: &str = "AeroPopup";
 /// Distance parcourue vers le haut à l'ouverture et vers le bas à la fermeture, en DIP.
 const SLIDE: f32 = 8.0;
-/// Une question peut s'ouvrir en pleine frappe ou sous un double clic, qui n'y répondent pas (ms).
+/// Une question ou des comptes peuvent s'ouvrir en pleine frappe ou sous un double clic, qui n'y
+/// répondent pas (ms). Une page choisit où s'ouvrent les comptes : elle ne choisit pas pour vous.
 const SETTLE: f64 = 500.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -408,7 +409,7 @@ impl Popup {
 
     /// Ligne que la touche Entrée choisit : celle du clavier ou, dans un menu, à défaut celle
     /// de la souris.
-    fn chosen(&self) -> Option<usize> {
+    pub fn chosen(&self) -> Option<usize> {
         match &*self.content.borrow() {
             Content::Menu {
                 selected, hovered, ..
@@ -499,6 +500,15 @@ impl Popup {
         }
     }
 
+    /// Texte lu quand une surface qui ne prend pas le clavier s'ouvre.
+    pub fn summary(&self) -> String {
+        match &*self.content.borrow() {
+            Content::Menu { menu, .. } => menu.summary(),
+            Content::Toast(text) => text.to_string(),
+            _ => String::new(),
+        }
+    }
+
     /// Nombre de lignes activables.
     pub fn lines(&self) -> usize {
         match &*self.content.borrow() {
@@ -580,9 +590,9 @@ impl Popup {
         }
     }
 
-    /// Vrai tant qu'une question vient de s'ouvrir.
+    /// Vrai tant que la surface vient de s'ouvrir.
     fn settling(&self) -> bool {
-        self.kind == Kind::Question && now() - self.opened.get() < SETTLE
+        matches!(self.kind, Kind::Question | Kind::Suggestions) && now() - self.opened.get() < SETTLE
     }
 
     /// Exécute la commande d'une ligne.

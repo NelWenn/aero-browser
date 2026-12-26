@@ -199,6 +199,33 @@ public static class Aero
         }
     }
 
+    /// Lance le dernier installateur dans un dossier à part, vidé avant chaque essai. Rend un message, ou "".
+    public static string Installer(string racine)
+    {
+        var source = Path.Combine(racine, "dist", "windows-" + Arch.ToLowerInvariant(), "AERO-Setup-" + Arch.ToLowerInvariant() + ".exe");
+        if (!File.Exists(source)) return "Aucun installateur pour Windows " + Arch + " dans le dossier dist.";
+        var essai = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AERO-Essai");
+        var copie = Path.Combine(essai, "AERO-Setup.exe");
+        foreach (var exe in new[] { copie, Path.Combine(essai, "Programs", "AERO", "AERO.exe") })
+        {
+            if (!File.Exists(exe)) continue;
+            // Windows refuse d'écrire dans un programme ouvert : on le sait avant d'effacer quoi que ce soit.
+            try { File.Open(exe, FileMode.Open, FileAccess.Write).Close(); }
+            catch (Exception e)
+            {
+                if (e is IOException || e is UnauthorizedAccessException) return "L'essai précédent est encore ouvert : ferme-le, puis réessaie.";
+                throw;
+            }
+        }
+        if (Directory.Exists(essai)) Directory.Delete(essai, true);
+        Directory.CreateDirectory(essai);
+        File.Copy(source, copie);
+        var infos = new ProcessStartInfo(copie) { UseShellExecute = false, WorkingDirectory = essai };
+        infos.EnvironmentVariables["AERO_TRIAL"] = essai;
+        Process.Start(infos).Dispose();
+        return "";
+    }
+
     public static BitmapSource Photographier()
     {
         var p = Fenetre();
@@ -274,6 +301,7 @@ public class Fenetre
         };
         N<Button>("Ouvrir").Click += delegate { Lancer(""); };
         N<Button>("Demo").Click += delegate { Lancer("--demo"); };
+        N<Button>("Installer").Click += delegate { Installer(); };
         N<ItemsControl>("Retours").AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((o, e) =>
         {
             var nom = Path.GetFileName((e.OriginalSource as FrameworkElement).Tag as string ?? "");
@@ -345,6 +373,17 @@ public class Fenetre
         catch (Exception e) { Dire("AERO ne s'ouvre pas : " + e.Message); }
         a.Content = "Ouvrir AERO";
         a.IsEnabled = b.IsEnabled = true;
+    }
+
+    async void Installer()
+    {
+        var b = N<Button>("Installer");
+        b.IsEnabled = false;
+        b.Content = "Préparation…";
+        try { Dire(await Task.Run(() => Aero.Installer(racine))); }
+        catch (Exception e) { Dire("L'installateur ne s'ouvre pas : " + e.Message); }
+        b.Content = "Tester l'installateur";
+        b.IsEnabled = true;
     }
 
     async void Actualiser()

@@ -90,6 +90,17 @@ pub fn suggest(state: &State, input: &str) -> Vec<Suggestion> {
         tag: "Favourite",
         command: Command::Navigate(f.url.clone()),
     }));
+    let filed = (state.bookmarks.iter())
+        .filter(|b| matches(&b.link.title, &b.link.url))
+        .take(PER_SECTION);
+    out.extend(filed.map(|b| Suggestion {
+        section: "Bookmarks",
+        glyph: site(&b.link.url, &None),
+        title: b.link.title.clone(),
+        sub: short(&b.link.url),
+        tag: "Bookmark",
+        command: Command::Navigate(b.link.url.clone()),
+    }));
     let tabs = space
         .tabs
         .iter()

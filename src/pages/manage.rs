@@ -2,13 +2,12 @@
 
 use std::fmt::Write as _;
 
-use super::actions::{SIDEBARS, href};
-use super::{Snapshot, links, sheet};
+use super::actions::href;
+use super::{Link, Snapshot, links, sheet};
 use crate::app::dates::{DAY, day_label, unix_now};
-use crate::app::state::{Download, Fetch, Flight, VISIBLE_FAVORITES};
-use crate::navigation::{Engine, Page, escape_html, host_of, is_web};
+use crate::app::state::{Download, Fetch, VISIBLE_FAVORITES};
+use crate::navigation::{Page, escape_html, host_of, is_web};
 use crate::ui::icons::Icon;
-use crate::ui::theme::ThemeMode;
 
 /// Lignes d'historique affichées : au-delà, la page deviendrait lente.
 const VISIBLE_VISITS: usize = 500;
@@ -19,7 +18,7 @@ pub fn favorites(data: &Snapshot, tiles: &mut Vec<String>) -> String {
         Page::Favorites.title(),
         "To add a favourite, open the page and click the star (Ctrl+D), or drop its tab on the \
          favourites in the sidebar.",
-        &match &data.favorites[..] {
+        &(match &data.favorites[..] {
             [] => super::NO_FAVORITES.to_string(),
             all => {
                 let tools = |index, url: &str, title: &str| favorite_tools(data, index, url, title);
@@ -32,8 +31,42 @@ pub fn favorites(data: &Snapshot, tiles: &mut Vec<String>) -> String {
                 }
                 out
             }
-        },
+        } + &folders(data, tiles)),
     )
+}
+
+/// Favoris repris d'un autre navigateur, dans leurs dossiers repliés.
+fn folders(data: &Snapshot, tiles: &mut Vec<String>) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for bookmark in &data.bookmarks {
+        if !names.contains(&bookmark.folder.as_str()) {
+            names.push(&bookmark.folder);
+        }
+    }
+    let mut out = String::new();
+    for name in names {
+        let inside = data.bookmarks.iter().filter(|b| b.folder == name);
+        let all: Vec<Link> = inside.map(|b| b.link.clone()).collect();
+        let remove = |_, url: &str, title: &str| {
+            format!(
+                "<a class=\"remove\" role=\"button\" aria-label=\"Remove {title}\" href=\"{}\">{}</a>",
+                href(&data.key, "unfile", url),
+                Icon::X.svg(16)
+            )
+        };
+        let name = escape_html(name);
+        let _ = write!(
+            out,
+            "<details class=\"folder\" data-k=\"{name}\"><summary>{}{name}<span>{}</span></summary>{}</details>",
+            Icon::ChevronRight.svg(16),
+            all.len(),
+            links("rows", &all, tiles, remove)
+        );
+    }
+    if out.is_empty() {
+        return out;
+    }
+    format!("<section><div class=\"head\"><h2>Folders</h2></div>{out}</section>")
 }
 
 /// Boutons d'un favori : le ranger, le renommer, changer son adresse, le retirer.
@@ -75,7 +108,7 @@ fn favorite_tools(data: &Snapshot, index: usize, url: &str, title: &str) -> Stri
 }
 
 /// Bouton qui exécute une action.
-fn button(data: &Snapshot, class: &str, (action, value): (&str, &str), content: &str) -> String {
+pub fn button(data: &Snapshot, class: &str, (action, value): (&str, &str), content: &str) -> String {
     let href = href(&data.key, action, value);
     format!("<a class=\"button {class}\" role=\"button\" href=\"{href}\">{content}</a>")
 }
@@ -91,7 +124,7 @@ pub fn history(data: &Snapshot, tiles: &mut Vec<String>) -> String {
     } else {
         // Un clic ne suffit pas à tout effacer : la confirmation se déplie.
         let mut out = format!(
-            "<details><summary class=\"button\">Clear history</summary>\
+            "<details data-k=\"clear\"><summary class=\"button\">Clear history</summary>\
              <p>Every page you visited will be forgotten. This can’t be undone.</p>{}</details>",
             button(data, "danger", ("clear", ""), "Clear everything")
         );
@@ -234,121 +267,6 @@ pub fn downloads(data: &Snapshot) -> String {
         escape_html(&data.folder)
     );
     sheet(Icon::Download, Page::Downloads.title(), &intro, &content)
-}
-
-/// Réglage à choix unique : `(valeur, nom, choisi)`.
-fn setting<'a>(
-    data: &Snapshot,
-    (name, help): (&str, &str),
-    action: &str,
-    choices: impl IntoIterator<Item = (&'a str, &'a str, bool)>,
-) -> String {
-    let mut out = format!(
-        "<div class=\"setting\"><div><h3 id=\"{action}\">{name}</h3><p>{help}</p></div>\
-         <div class=\"choices\" role=\"group\" aria-labelledby=\"{action}\">"
-    );
-    for (value, label, on) in choices {
-        let current = if on { " aria-current=\"true\"" } else { "" };
-        let href = href(&data.key, action, value);
-        let _ = write!(out, "<a href=\"{href}\"{current}>{label}</a>");
-    }
-    out + "</div></div>"
-}
-
-pub fn settings(data: &Snapshot) -> String {
-    let options = data.options;
-    let switch = |on: bool| [("1", "Yes", on), ("0", "No", !on)];
-    let section = |name: &str, settings: &[String]| {
-        format!(
-            "<section><div class=\"head\"><h2>{name}</h2></div><div class=\"options\">{}</div></section>",
-            settings.concat()
-        )
-    };
-    let folder = format!("Otherwise, AERO saves to {}.", escape_html(&data.folder));
-    let content = [
-        section(
-            "Performance",
-            &[setting(
-                data,
-                (
-                    "Mode",
-                    "Cruise is animated, and recent tabs come back at once. Glide is for playing: no animation or transparency, and a tab left for a minute is unloaded, unless it plays sound or holds something you typed. It saves the most once AERO has restarted.",
-                ),
-                "flight",
-                Flight::ALL.map(|f| (f.key(), f.label(), f == options.flight)),
-            )],
-        ),
-        section(
-            "Appearance",
-            &[
-                setting(
-                    data,
-                    ("Theme", "“System” follows the Windows setting."),
-                    "theme",
-                    ThemeMode::ALL.map(|m| (m.key(), m.label(), m == data.theme)),
-                ),
-                setting(
-                    data,
-                    (
-                        "Sidebar",
-                        "In immersive mode, it floats over the page when the pointer touches the left edge.",
-                    ),
-                    "sidebar",
-                    SIDEBARS.map(|(m, label)| (m.key(), label, m == data.sidebar)),
-                ),
-            ],
-        ),
-        section(
-            "Start-up and privacy",
-            &[
-                setting(
-                    data,
-                    (
-                        "Reopen my tabs",
-                        "AERO starts where you left off. Pinned tabs always come back.",
-                    ),
-                    "restore",
-                    switch(options.restore),
-                ),
-                setting(
-                    data,
-                    (
-                        "Keep history",
-                        "Otherwise, it is forgotten when AERO closes.",
-                    ),
-                    "history",
-                    switch(options.history),
-                ),
-            ],
-        ),
-        section(
-            "Search",
-            &[setting(
-                data,
-                (
-                    "Search engine",
-                    "Used by the address bar and the New tab page.",
-                ),
-                "engine",
-                Engine::ALL.map(|e| (e.label(), e.label(), e == options.engine)),
-            )],
-        ),
-        section(
-            "Downloads",
-            &[setting(
-                data,
-                ("Ask where to save", &folder),
-                "ask",
-                switch(options.ask),
-            )],
-        ),
-    ];
-    sheet(
-        Icon::Settings,
-        Page::Settings.title(),
-        "Every choice applies straight away.",
-        &content.concat(),
-    )
 }
 
 #[cfg(test)]

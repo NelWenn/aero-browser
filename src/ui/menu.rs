@@ -6,6 +6,7 @@ use super::layout::Rect;
 use super::theme::{ThemeMode, WorkspaceColor};
 use crate::app::state::{Command, Named, PageAct, State, Tab, TabId, Target as PageTarget, Trust};
 use crate::app::suggest::Suggestion;
+use crate::vault::Act;
 use crate::navigation::{Page, display_parts, engine, is_web, keep_end, search_url};
 
 pub const PAD: f32 = 6.0;
@@ -86,6 +87,22 @@ pub struct MenuLayout {
 }
 
 impl Menu {
+    /// Son texte sans action, puis le nom de ses lignes.
+    pub fn summary(&self) -> String {
+        let mut words = Vec::new();
+        for row in &self.rows {
+            match row {
+                Row::Note { title, lines, .. } => {
+                    words.push(title.clone());
+                    words.extend(lines.iter().cloned());
+                }
+                Row::Entry(entry) => words.push(entry.label.clone()),
+                _ => {}
+            }
+        }
+        words.join(", ")
+    }
+
     pub fn layout(&self) -> MenuLayout {
         let mut out = MenuLayout::default();
         let mut y = PAD;
@@ -661,6 +678,100 @@ pub fn site_menu(tab: &Tab, certificate: Option<(String, String)>, paste: bool) 
                 "Ctrl+L",
                 Command::FocusAddress,
             ),
+        ],
+    }
+}
+
+/// Nom affiché d'un compte : certains sites n'en demandent pas.
+fn user_label(user: &str) -> String {
+    let named = !user.is_empty();
+    keep_end(if named { user } else { "No user name" }, 34)
+}
+
+/// Texte d'un compte en tête d'un menu. `site` vient de l'adresse connue du moteur.
+fn login_note(title: String, lines: Vec<String>) -> Row {
+    Row::Note {
+        icon: Icon::Lock,
+        warn: false,
+        title,
+        lines,
+    }
+}
+
+/// Comptes proposés sous un champ de connexion. `fresh` : le champ attend un nouveau mot de passe.
+pub fn login_menu(site: &str, logins: &[(u32, String)], fresh: bool) -> Menu {
+    let mut rows = vec![login_note(keep_end(site, 34), Vec::new())];
+    if fresh {
+        rows.push(plain("Use a strong password", "", true, Command::Vault(Act::Strong)));
+    }
+    for (id, user) in logins.iter().take(6) {
+        rows.push(plain(&user_label(user), "", true, Command::Vault(Act::Fill(*id))));
+    }
+    rows.push(Row::Separator);
+    let page = Command::OpenPage(Page::Passwords);
+    rows.push(plain("Manage passwords", "", true, page));
+    Menu {
+        width: 300.0,
+        compact: true,
+        rows,
+    }
+}
+
+/// Proposition d'enregistrer un compte. `change` : il a déjà un mot de passe.
+pub fn save_menu(site: &str, user: &str, change: bool) -> Menu {
+    let (title, verb) = if change {
+        ("Update this password?", "Update")
+    } else {
+        ("Save this password?", "Save")
+    };
+    let act = |label, act| plain(label, "", true, Command::Vault(act));
+    let lines = vec![keep_end(site, 38), user_label(user)];
+    let mut rows = vec![
+        login_note(title.into(), lines),
+        Row::Separator,
+        act(verb, Act::Save),
+        act("Not now", Act::NotNow),
+    ];
+    if !change {
+        rows.push(act("Never for this site", Act::Never));
+    }
+    Menu {
+        width: 300.0,
+        compact: true,
+        rows,
+    }
+}
+
+/// Un mot de passe en clair, le temps que ce menu reste ouvert.
+pub fn password_menu(id: u32, site: &str, user: &str, password: &str) -> Menu {
+    let mut lines = vec![user_label(user)];
+    let chars: Vec<char> = password.chars().collect();
+    lines.extend(chars.chunks(32).map(String::from_iter));
+    Menu {
+        width: 320.0,
+        compact: true,
+        rows: vec![
+            login_note(keep_end(site, 34), lines),
+            Row::Separator,
+            entry(Icon::Copy, "Copy password", "", Command::Vault(Act::Copy(id))),
+        ],
+    }
+}
+
+/// Une suppression est définitive : elle se confirme.
+pub fn remove_menu(id: u32, site: &str, user: &str) -> Menu {
+    let lines = vec![
+        keep_end(site, 38),
+        user_label(user),
+        "This can’t be undone.".into(),
+    ];
+    Menu {
+        width: 300.0,
+        compact: true,
+        rows: vec![
+            login_note("Remove this password?".into(), lines),
+            Row::Separator,
+            entry(Icon::X, "Remove", "", Command::Vault(Act::Remove(id))),
         ],
     }
 }

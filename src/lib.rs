@@ -10,11 +10,15 @@
 mod app;
 #[cfg(windows)]
 mod engine;
+mod import;
+mod json;
 mod logging;
 mod navigation;
 mod pages;
 mod settings;
 mod ui;
+mod update;
+mod vault;
 #[cfg(windows)]
 mod window;
 
