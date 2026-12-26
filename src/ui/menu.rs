@@ -4,14 +4,17 @@
 use super::icons::Icon;
 use super::layout::Rect;
 use super::theme::{ThemeMode, WorkspaceColor};
+use crate::ai::Finder;
 use crate::app::state::{Command, Named, PageAct, State, Tab, TabId, Target as PageTarget, Trust};
-use crate::app::suggest::Suggestion;
+use crate::app::suggest::{Kind, Suggestion, says};
 use crate::lang::{fill, tr};
 use crate::navigation::{Page, display_parts, engine, is_web, keep_end, search_url};
 use crate::vault::{Act, DRAFT};
 
 pub const PAD: f32 = 6.0;
 pub const RADIUS: f32 = 14.0;
+/// Hauteur de `Row::Field`.
+pub const FIELD_ROW: f32 = 48.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
@@ -49,6 +52,8 @@ pub enum Row {
         title: String,
         lines: Vec<String>,
     },
+    /// À qui peut aller la recherche, et à qui elle ira.
+    Finders(Finder),
     Suggestion(Suggestion),
     Keys,
     Question {
@@ -109,7 +114,7 @@ impl Menu {
         let mut y = PAD;
         for row in &self.rows {
             let height = match row {
-                Row::Field(_) => 48.0,
+                Row::Field(_) => FIELD_ROW,
                 Row::Colors(..) => 40.0,
                 Row::Note { lines, .. } => 40.0 + 17.0 * lines.len() as f32,
                 Row::Brand => 29.0,
@@ -118,8 +123,9 @@ impl Menu {
                 Row::Entry(_) => 34.0,
                 Row::Separator => 8.0,
                 Row::Appearance => 79.0,
-                Row::Suggestion(_) => 40.0,
-                Row::Keys => 43.0,
+                Row::Finders(..) => 40.0,
+                Row::Suggestion(_) => 36.0,
+                Row::Keys => 36.0,
                 Row::Question { .. } => 154.0,
             };
             let rect = Rect::new(PAD, y, self.width - 2.0 * PAD, height);
@@ -135,11 +141,29 @@ impl Menu {
                     command: entry.command.clone(),
                     enabled: entry.enabled,
                 }),
+                Row::Finders(chosen) => {
+                    for (index, finder) in Finder::ALL.into_iter().enumerate() {
+                        let mark = if finder == *chosen {
+                            tr(", selected")
+                        } else {
+                            ""
+                        };
+                        out.targets.push(Target {
+                            name: says(finder) + mark,
+                            help: "",
+                            rect: finder_segment(rect, index),
+                            command: Command::SearchWith(finder),
+                            enabled: true,
+                        });
+                    }
+                }
                 Row::Suggestion(s) => {
+                    // Le titre vient de la page : seul le domaine dit où mène la ligne.
+                    let words = [&s.title, &s.sub, &s.tag].map(String::as_str);
+                    let words: Vec<_> = words.into_iter().filter(|w| !w.is_empty()).collect();
                     out.targets.push(Target {
-                        // Le titre vient de la page : seul le domaine dit où mène la ligne.
-                        name: format!("{}, {}", s.title, s.sub),
-                        help: s.tag,
+                        name: words.join(", "),
+                        help: "",
                         rect,
                         command: s.command.clone(),
                         enabled: true,
@@ -205,6 +229,18 @@ fn segments(row: Rect) -> [Rect; 3] {
     [0.0, 1.0, 2.0].map(|i| Rect::new(track.x + i * (width + 2.0), track.y, width, track.h))
 }
 
+/// Fond du sélecteur de destination.
+pub fn finder_track(row: Rect) -> Rect {
+    let wide = (Finder::ALL.len() as f32 * 106.0 + 4.0).min(row.w - 16.0);
+    Rect::new(row.x + 8.0, row.y + 4.0, wide, 32.0)
+}
+
+fn finder_segment(row: Rect, index: usize) -> Rect {
+    let track = finder_track(row).inset(3.0, 3.0);
+    let step = (track.w + 2.0) / Finder::ALL.len() as f32;
+    Rect::new(track.x + index as f32 * step, track.y, step - 2.0, track.h)
+}
+
 /// Boutons d'une question, alignés à droite : « Annuler » puis l'action.
 fn buttons(row: Rect) -> [Rect; 2] {
     [2.0, 1.0].map(|n| {
@@ -220,13 +256,20 @@ impl MenuLayout {
             .position(|t| t.enabled && t.rect.contains(x, y))
     }
 
-    /// Cible suivante au clavier, en boucle, en sautant les entrées désactivées.
+    /// `line`, si c'est encore une ligne ici, et non une destination.
+    pub fn same_rank(&self, line: usize) -> Option<usize> {
+        let lines = self.step(None, false)?..self.targets.len();
+        lines.contains(&line).then_some(line)
+    }
+
+    /// Cible suivante au clavier, en boucle, en sautant les entrées désactivées. Les flèches vont d'une
+    /// suggestion à l'autre : la destination se change avec Tab.
     pub fn step(&self, from: Option<usize>, back: bool) -> Option<usize> {
         let usable: Vec<usize> = self
             .targets
             .iter()
             .enumerate()
-            .filter(|(_, t)| t.enabled)
+            .filter(|(_, t)| t.enabled && !matches!(t.command, Command::SearchWith(_)))
             .map(|(i, _)| i)
             .collect();
         let last = usable.len().checked_sub(1)?;
@@ -988,7 +1031,8 @@ pub fn question(site: &str, reload: bool) -> Menu {
 
 /// Champ de saisie dans sa ligne `row`. Le contrôle `EDIT` a exactement cette taille.
 pub fn field(row: Rect) -> Rect {
-    Rect::new(row.x + 44.0, row.y + 12.0, row.w - 44.0 - 14.0, 24.0)
+    // Deux DIP de marge dans le contrôle : le texte est à 50 du bord, comme dans la page.
+    Rect::new(row.x + 48.0, row.y + 12.0, row.w - 48.0 - 14.0, 24.0)
 }
 
 /// Même champ dans une barre de commande dont `bar` donne le coin et la largeur.
@@ -1017,15 +1061,14 @@ pub fn naming_bar(named: Named, width: f32) -> Menu {
     }
 }
 
-/// Barre de commande : la saisie, puis les suggestions s'il y en a.
-pub fn command_bar(list: Vec<Suggestion>, width: f32) -> Menu {
-    let mut rows = vec![Row::Field(Icon::Search)];
+/// Barre de commande : la saisie, sa destination, puis les suggestions s'il y en a.
+pub fn command_bar(list: Vec<Suggestion>, chosen: Finder, width: f32) -> Menu {
+    let mut rows = vec![Row::Field(Icon::Search), Row::Finders(chosen)];
     let keys = !list.is_empty();
-    let mut section = "";
-    for suggestion in list {
-        if suggestion.section != section {
-            section = suggestion.section;
-            rows.push(Row::Section(section));
+    let known = list.iter().position(|s| s.kind == Kind::Known);
+    for (index, suggestion) in list.into_iter().enumerate() {
+        if known == Some(index) {
+            rows.push(Row::Separator);
         }
         rows.push(Row::Suggestion(suggestion));
     }
@@ -1043,6 +1086,81 @@ pub fn command_bar(list: Vec<Suggestion>, width: f32) -> Menu {
 mod tests {
     use super::*;
     use crate::app::state::WARM_TABS;
+    use crate::app::suggest::{MOST, suggest};
+    use crate::pages::FIELD;
+    use crate::ui::layout::{Layout, MIN_WINDOW};
+
+    /// Page de la plus petite fenêtre, sidebar repliée, et la barre d'un nouvel onglet, pleine.
+    fn smallest() -> (Rect, Rect, MenuLayout) {
+        let mut state = State::new(WARM_TABS);
+        state.seed_demo();
+        let guesses: Vec<_> = (0..8).map(|i| format!("a mot {i}")).collect();
+        let list = suggest(&state, "a", Finder::Engine, &guesses);
+        assert_eq!(list.len(), MOST);
+        let content = Rect::new(8.0, 52.0, MIN_WINDOW.0 - 16.0, MIN_WINDOW.1 - 60.0);
+        let layout = Layout {
+            content,
+            ..Layout::default()
+        };
+        let bar = layout.command(true);
+        let menu = command_bar(list, Finder::Engine, bar.w);
+        (content, bar, menu.layout())
+    }
+
+    #[test]
+    fn the_command_bar_fits_the_smallest_window_over_the_field_of_a_new_tab() {
+        let (page, bar, layout) = smallest();
+        assert!(bar.y + layout.height <= page.bottom(), "{}", layout.height);
+        // Le champ de la barre recouvre celui de la page.
+        let (row, (top, height, most)) = (layout.rows[0], FIELD);
+        assert_eq!(bar.y + row.center().1, page.y + top + height / 2.0);
+        assert_eq!(row.w, most.min(page.w - 48.0));
+        assert_eq!(bar.x + row.center().0, page.center().0);
+        let field = field_in(bar);
+        assert_eq!((field.x, field.w), (bar.x + row.x + 48.0, row.w - 62.0));
+        assert!(finder_track(layout.rows[1]).right() < row.right() - 100.0);
+    }
+
+    #[test]
+    fn arrows_walk_the_suggestions_and_never_the_destinations() {
+        let (.., layout) = smallest();
+        let chosen = |i: usize| layout.targets[i].command.clone();
+        assert_eq!(chosen(1), Command::SearchWith(Finder::Engine));
+        let first = Finder::ALL.len();
+        let last = first + MOST - 1;
+        assert_eq!(layout.step(None, false), Some(first));
+        assert_eq!(layout.step(Some(first), true), Some(last));
+        assert_eq!(layout.step(Some(last), false), Some(first));
+        assert_eq!(chosen(first), Command::Navigate(Finder::Engine.url("a")));
+        for (i, target) in layout.targets.iter().enumerate() {
+            let (x, y) = target.rect.center();
+            assert_eq!(layout.hit(x, y), Some(i));
+        }
+        // Rien n'est tapé : les destinations seules, que rien ne désigne.
+        let menu = command_bar(Vec::new(), Finder::Aero, 480.0);
+        assert_eq!(menu.layout().step(None, false), None);
+        // Un nom ne se cherche nulle part.
+        let naming = naming_bar(Named::Space(0), 480.0);
+        assert!(naming.layout().targets.is_empty());
+    }
+
+    #[test]
+    fn the_chosen_line_survives_a_change_of_destination() {
+        let state = State::new(WARM_TABS);
+        let first = Finder::ALL.len();
+        for finder in Finder::ALL {
+            let list = suggest(&state, "zz", finder, &["zz b".into(), "zz c".into()]);
+            let layout = command_bar(list, finder, 480.0).layout();
+            for (line, text) in (first..).zip(["zz", "zz b", "zz c"]) {
+                assert_eq!(layout.same_rank(line), Some(line));
+                let go = Command::Navigate(finder.url(text));
+                assert_eq!(layout.targets[line].command, go);
+            }
+            // Une destination n'est pas une ligne, et une ligne partie ne laisse pas sa place.
+            assert_eq!(layout.same_rank(first - 1), None);
+            assert_eq!(layout.same_rank(first + 3), None);
+        }
+    }
 
     #[test]
     fn main_menu_matches_the_mockup_and_loops_with_the_keyboard() {

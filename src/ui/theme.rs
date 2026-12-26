@@ -35,6 +35,15 @@ pub const fn rgba(hex: u32, a: f32) -> Rgba {
     }
 }
 
+/// Lumière d'AERO dans le verre de la barre de commande et du champ d'un nouvel onglet : distance au
+/// bord droit et hauteur de son centre, portée, couleur, force en clair puis en sombre. Elle vient de
+/// la droite, où le texte arrive rarement, et s'éteint avant les suggestions.
+pub const GLOW: [(f32, f32, f32, Rgba, [f32; 2]); 3] = [
+    (90.0, -60.0, 200.0, rgb(0x2E63E7), [0.34, 0.60]),
+    (280.0, -90.0, 220.0, rgb(0x8FB4FF), [0.55, 0.30]),
+    (450.0, -80.0, 180.0, rgb(0xB06AD8), [0.16, 0.22]),
+];
+
 fn byte(v: f32) -> u32 {
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32
 }

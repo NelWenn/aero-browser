@@ -6,7 +6,6 @@
 // (clé hors ligne) protégerait aussi d'un compte volé ; à ajouter avec un certificat.
 
 use std::cell::RefCell;
-use std::ffi::c_void;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -14,7 +13,6 @@ use std::process::Command;
 use std::ptr;
 use std::sync::{Mutex, PoisonError};
 
-use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCryptCreateHash, BCryptDestroyHash,
     BCryptFinishHash, BCryptHashData,
@@ -25,8 +23,8 @@ use super::{Act, DOWNLOADS, MAX_SIZE, REPO, Release, Status, asset, latest};
 use crate::app::controller::{App, deliver};
 use crate::app::state::Updates;
 use crate::navigation::Page;
+use crate::net::{self, Call};
 use crate::settings::default_local_data_dir;
-use crate::window::util::wide;
 use crate::window::win32;
 use crate::{log_info, log_warn};
 
@@ -51,7 +49,11 @@ impl Updater {
 }
 
 /// Empreinte SHA-256, en hexadécimal.
-pub fn sha256(mut from: impl Read) -> Option<String> {
+pub fn sha256(from: impl Read) -> Option<String> {
+    digest(from).map(|bytes| bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+pub fn digest(mut from: impl Read) -> Option<[u8; 32]> {
     struct Hash(BCRYPT_HASH_HANDLE);
     impl Drop for Hash {
         fn drop(&mut self) {
@@ -89,90 +91,7 @@ pub fn sha256(mut from: impl Read) -> Option<String> {
     let mut out = [0u8; 32];
     // SAFETY: SHA-256 produit exactement 32 octets.
     let status = unsafe { BCryptFinishHash(hash.0, out.as_mut_ptr(), 32, 0) };
-    (status == 0).then(|| out.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-struct Handle(*mut c_void);
-
-impl Handle {
-    fn new(raw: *mut c_void) -> Option<Self> {
-        (!raw.is_null()).then_some(Self(raw))
-    }
-}
-
-impl Drop for Handle {
-    fn drop(&mut self) {
-        // SAFETY: poignée de WinHTTP possédée, fermée une seule fois.
-        unsafe { WinHttpCloseHandle(self.0) };
-    }
-}
-
-/// Lit une adresse et rend le code de la réponse. `each` reçoit les octets, et arrête tout en
-/// renvoyant faux. WinHTTP suit les redirections, jamais de https vers http, et vérifie le
-/// certificat.
-fn get(url: &str, mut each: impl FnMut(&[u8]) -> bool) -> Option<u32> {
-    let (secure, rest) = match url.strip_prefix("https://") {
-        Some(rest) => (true, rest),
-        // Un serveur d'essai, sur cet ordinateur : voir `feed`.
-        None if cfg!(debug_assertions) => (false, url.strip_prefix("http://")?),
-        None => return None,
-    };
-    let (host, path) = rest.split_once('/')?;
-    let (host, port) = match host.split_once(':') {
-        Some((host, port)) => (host, port.parse().ok()?),
-        None => (host, if secure { 443 } else { 80 }),
-    };
-    let agent = wide(concat!("AERO-Browser/", env!("CARGO_PKG_VERSION")));
-    let (host, path, verb) = (wide(host), wide(&format!("/{path}")), wide("GET"));
-    // SAFETY: chaînes terminées par zéro, poignées gardées vivantes jusqu'à la fin de la lecture,
-    // tampons annoncés avec leur taille.
-    unsafe {
-        let proxy = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
-        let session = WinHttpOpen(agent.as_ptr(), proxy, ptr::null(), ptr::null(), 0);
-        let session = Handle::new(session)?;
-        WinHttpSetTimeouts(session.0, 10_000, 10_000, 30_000, 30_000);
-        let server = Handle::new(WinHttpConnect(session.0, host.as_ptr(), port, 0))?;
-        let request = Handle::new(WinHttpOpenRequest(
-            server.0,
-            verb.as_ptr(),
-            path.as_ptr(),
-            ptr::null(),
-            ptr::null(),
-            ptr::null(),
-            if secure { WINHTTP_FLAG_SECURE } else { 0 },
-        ))?;
-        if WinHttpSendRequest(request.0, ptr::null(), 0, ptr::null(), 0, 0, 0) == 0
-            || WinHttpReceiveResponse(request.0, ptr::null_mut()) == 0
-        {
-            return None;
-        }
-        let (mut code, mut size) = (0u32, 4u32);
-        let ok = WinHttpQueryHeaders(
-            request.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            ptr::null(),
-            (&raw mut code).cast(),
-            &mut size,
-            ptr::null_mut(),
-        );
-        if ok == 0 {
-            return None;
-        }
-        let mut buffer = vec![0u8; 1 << 16];
-        loop {
-            let mut read = 0;
-            let (to, room) = (buffer.as_mut_ptr().cast(), buffer.len() as u32);
-            if WinHttpReadData(request.0, to, room, &mut read) == 0 {
-                return None;
-            }
-            if read == 0 {
-                return Some(code);
-            }
-            if !each(&buffer[..read as usize]) {
-                return None;
-            }
-        }
-    }
+    (status == 0).then_some(out)
 }
 
 /// Adresse de la dernière publication, et début attendu de celle de ses fichiers. Une compilation
@@ -187,10 +106,17 @@ fn feed() -> (String, String) {
     (api, DOWNLOADS.into())
 }
 
+fn call(url: &str) -> Call<'_> {
+    Call {
+        url,
+        ..Call::default()
+    }
+}
+
 fn ask() -> Result<Option<Release>, ()> {
     let (url, downloads) = feed();
     let mut body = Vec::new();
-    let code = get(&url, |bytes| {
+    let code = net::send(call(&url), |_, bytes| {
         body.extend_from_slice(bytes);
         body.len() <= MAX_REPLY
     });
@@ -232,7 +158,7 @@ fn download(release: &Release) -> Option<PathBuf> {
     let part = path.with_extension("part");
     let mut file = File::create(&part).ok()?;
     let (mut done, mut shown) = (0u64, 0u8);
-    let code = get(&release.url, |bytes| {
+    let code = net::send(call(&release.url), |_, bytes| {
         done += bytes.len() as u64;
         let percent = (done * 100 / release.size.clamp(1, MAX_SIZE)) as u8;
         if percent > shown {

@@ -56,6 +56,7 @@ pub fn shortcut(key: u16, mods: Mods) -> Option<Command> {
             (Some('R'), _) => Command::Reload { hard: true },
             (Some('O'), _) => Command::OpenPage(Page::Favorites),
             (Some('C'), _) => Command::CopyAddress,
+            (Some('A'), _) => Command::ToggleAssistant,
             (_, vk::PAGE_UP) => Command::ShiftTab { back: true },
             (_, vk::PAGE_DOWN) => Command::ShiftTab { back: false },
             (_, vk::TAB) => Command::Cycle { back: true },
@@ -105,6 +106,11 @@ mod tests {
             shortcut(vk::COMMA, ctrl),
             Some(Command::OpenPage(Page::Settings))
         );
+        let both = Mods {
+            shift: true,
+            ..ctrl
+        };
+        assert_eq!(shortcut(b'A'.into(), both), Some(Command::ToggleAssistant));
         assert_eq!(
             shortcut(
                 vk::F6,

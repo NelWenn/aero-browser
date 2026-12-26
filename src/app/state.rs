@@ -6,11 +6,13 @@
 use std::rc::Rc;
 
 use super::dates::unix_now;
+use crate::ai::{self, Finder};
 use crate::import::{Haul, Profile};
 use crate::lang::{Language, fill, tr};
 use crate::navigation::{
     CRASHED, Engine, Page, display_parts, error_page_url, host_of, icon_key, is_address, is_web,
-    normalize_user_input, parse_internal, query_param, resume_at, set_engine, without_credentials,
+    normalize_user_input, parse_internal, query_param, question_in, resume_at, set_engine,
+    without_credentials,
 };
 use crate::pages::Link;
 use crate::pages::welcome::Step;
@@ -291,6 +293,11 @@ impl Tab {
         }
     }
 
+    /// La question à laquelle répond cet onglet : la barre la propose, et non son adresse.
+    pub fn question(&self) -> Option<String> {
+        question_in(self.shown_url())
+    }
+
     /// Nouvel onglet où rien n'est encore demandé.
     pub fn is_blank(&self) -> bool {
         matches!(parse_internal(self.shown_url()), Some((Page::NewTab, _)))
@@ -484,6 +491,10 @@ pub struct Options {
     /// Demander où enregistrer chaque téléchargement.
     pub ask: bool,
     pub engine: Engine,
+    /// À qui va une recherche quand on appuie sur Entrée.
+    pub finder: Finder,
+    /// Demander des prédictions au moteur pendant la frappe.
+    pub predict: bool,
     pub look: Look,
     /// Proposer d'enregistrer les mots de passe.
     pub passwords: bool,
@@ -531,7 +542,9 @@ impl Default for Options {
             restore: true,
             history: true,
             ask: false,
-            engine: Engine::DuckDuckGo,
+            engine: Engine::Google,
+            finder: Finder::Engine,
+            predict: true,
             look: Look::default(),
             passwords: true,
             hello: true,
@@ -853,6 +866,10 @@ pub enum Command {
     Vault(vault::Act),
     /// Traité par `update::fetch`.
     Update(update::Act),
+    /// Traité par `app::assistant`, dans la conversation de l'onglet affiché.
+    Assistant(ai::Act),
+    /// Ouvre ou ferme le panneau de l'assistant.
+    ToggleAssistant,
     /// Ouvre le réglage de Windows qui choisit le navigateur.
     MakeDefault,
     ForgetVisit(String),
@@ -868,6 +885,8 @@ pub enum Command {
     Quit,
     // Traités par la fenêtre, sans effet sur le modèle.
     FocusAddress,
+    /// Ouvre la barre de recherche, réglée sur cette destination.
+    SearchWith(Finder),
     CycleFocus {
         back: bool,
     },
@@ -938,6 +957,8 @@ pub enum Event {
         away: bool,
         sounding: bool,
     },
+    /// Une session ChatGPT est ouverte dans AERO, ou ne l'est plus.
+    ChatGpt(bool),
     /// Réponse à `Effect::Probe`.
     Probed {
         tab: TabId,
@@ -1077,6 +1098,10 @@ pub struct State {
     pub system_dark: bool,
     pub sidebar: SidebarMode,
     pub sidebar_width: f32,
+    /// Le panneau de l'assistant est ouvert.
+    pub chat: bool,
+    /// Une session ChatGPT est ouverte dans AERO.
+    pub chatgpt: bool,
     /// Onglet interrogé avant de fermer la fenêtre. Sa fermeture vaut accord, `Stays` refus.
     asked: Option<(TabId, Asked)>,
     /// Fermer AERO interromprait un téléchargement : l'utilisateur en est averti.
@@ -1098,6 +1123,16 @@ pub struct State {
 }
 
 impl State {
+    /// L'onglet affiché est lui-même sa conversation : le panneau n'aurait rien à y ajouter.
+    pub fn answering(&self) -> bool {
+        self.active().and_then(Tab::page) == Some(Page::Ask)
+    }
+
+    /// Le panneau est visible.
+    pub fn chatting(&self) -> bool {
+        self.chat && self.active().is_some() && !self.answering()
+    }
+
     pub fn new(warm_limit: usize) -> Self {
         let mut personal = Space::new(tr("Personal"), WorkspaceColor::Blue);
         personal.favorites = starters(SHOPS[0].1);
@@ -1113,6 +1148,8 @@ impl State {
             system_dark: false,
             sidebar: SidebarMode::Expanded,
             sidebar_width: SIDEBAR_DEFAULT,
+            chat: false,
+            chatgpt: false,
             asked: None,
             warned: false,
             warm_limit,
@@ -1499,6 +1536,7 @@ impl State {
             }
             Event::Form { .. } => {}
             Event::Sources(profiles) => self.set_sources(profiles),
+            Event::ChatGpt(open) => self.chatgpt = open,
             Event::Imported { source, haul } => {
                 let progress =
                     haul.map_or(Progress::Failed, |haul| Progress::Done(self.take(haul)));
@@ -2082,10 +2120,13 @@ impl State {
                     self.close_window(fx);
                 }
             }
+            Command::ToggleAssistant => self.chat ^= !self.answering(),
             Command::Vault(_)
+            | Command::Assistant(_)
             | Command::Update(_)
             | Command::MakeDefault
             | Command::FocusAddress
+            | Command::SearchWith(_)
             | Command::CycleFocus { .. }
             | Command::OpenMainMenu
             | Command::OpenSpaceMenu
@@ -2724,7 +2765,8 @@ fn starters(shop: &str) -> Vec<Favorite> {
 
 fn fallback_title(url: &str) -> String {
     match parse_internal(url) {
-        Some((page, _)) => page.title().to_string(),
+        // Chaque réponse porte sa question.
+        Some((page, _)) => ai::question(url).unwrap_or_else(|| page.title().into()),
         None => display_parts(url).0,
     }
 }
@@ -3445,6 +3487,22 @@ mod tests {
         assert_eq!((&*shown.title, shown.name()), ("History", "Historique"));
         run(&mut state, Command::NewSpace);
         assert_eq!(state.space().name, "Espace 2");
+    }
+
+    #[test]
+    fn an_answer_is_named_by_its_question() {
+        let (mut state, _) = with_tabs(1);
+        for (url, name) in [
+            ("aero://ask/?q=%C3%A9cran+27", "écran 27"),
+            ("aero://ask/", "Answer"),
+        ] {
+            run(&mut state, Command::OpenInNewTab(url.into()));
+            let tab = state.active_id().unwrap();
+            assert_eq!(state.tab(tab).unwrap().title, name);
+            let title = "Réponse".to_string();
+            state.update(Event::Title { tab, title });
+            assert_eq!(state.tab(tab).unwrap().title, name);
+        }
     }
 
     #[test]

@@ -57,7 +57,7 @@ Une fois copié dans `%LOCALAPPDATA%\AERO\AERO-Windows-ARM64\`, vous pouvez auss
 1. **Démarrage** : la fenêtre s'ouvre sur « New tab » ; le menu ⋯ → « About AERO » affiche `ARM64`, la version CEF et l'état du sandbox, sans caractère mal encodé.
 2. **Processus Chromium** : dans le Gestionnaire des tâches, vérifier la présence de plusieurs processus `AERO.exe` (principal, GPU, renderer, utility).
 3. **Navigation** : `Ctrl+L`, saisir `rust-lang.org`, `Entrée` — `https://` est ajouté, l'adresse, le titre et le favicon se mettent à jour ; Retour, Suivant et Actualiser fonctionnent, et Actualiser devient Arrêter pendant le chargement.
-4. **Recherche** : saisir deux mots (ex. `rust cef`) et valider — résultats DuckDuckGo.
+4. **Recherche** : saisir deux mots (ex. `rust cef`), choisir le moteur avec `Tab` et valider — résultats Google.
 5. **Onglets ouverts par une page** : clic du milieu, `Ctrl+clic` et `window.open` ouvrent un onglet ; une fenêtre à dimensions imposées (connexion OAuth) reste une fenêtre.
 6. **Son en fond** : une vidéo lancée dans un favori continue de s'entendre pendant dix minutes sur un autre onglet, même avec dix onglets ouverts ensuite.
 7. **Limite de navigateurs** : ouvrir 10 onglets — `tab_lifecycle … alive=` ne dépasse pas 3 (4 pendant un échange) ; revenir au premier onglet le recharge.
@@ -98,12 +98,21 @@ Comparer chaque point aux maquettes `docs/mockups/png/01` à `08`.
 14. **Favoris du haut** : clic droit sur une tuile (renommer, changer l'adresse, déplacer, envoyer dans un autre espace, retirer) ; glisser une tuile pour la ranger ; glisser un onglet sur la grille l'ajoute à l'endroit visé et le laisse dans la liste. Au clavier : `F6`, flèches, `Maj+F10` pour le menu, `Suppr` pour retirer. La page Favoris suit chaque changement.
 15. **Allures** : le planeur en bas de la sidebar, `Ctrl+Shift+G` ou « Settings » passent de « Cruise » à « Glide ». En Glide : fond opaque, aucun mouvement, planeur bleu ; un onglet quitté depuis une minute est déchargé et son icône pâlit, sauf s'il joue un son, filme ou garde un texte tapé. Réduire la fenêtre plus d'une minute décharge aussi la page affichée, qui revient à la restauration. L'allure est gardée au lancement suivant.
 
+## Checklist : recherche par IA et assistant
+
+1. **Barre** : les prédictions du moteur arrivent pendant la frappe et ne déplacent jamais la ligne choisie ; `Tab` change la destination, la première ligne dit ce que fera `Entrée`. Taper un e-mail, un numéro ou une adresse : aucune prédiction.
+2. **Réponse** : sans compte, les sources s'affichent puis « Connecter ». Après l'accord d'OpenRouter, la réponse s'écrit d'elle-même ; chaque numéro ouvre sa source. Fermer puis rouvrir AERO : la question est là, rien n'est reposé.
+3. **Assistant** : `Ctrl+Shift+A` sur un article, un produit, une documentation ; résumer, demander un détail, puis comparer avec un produit absent de la page. La croix de la pastille retire la page. `F11` cache le panneau et le rend.
+4. **Limites** : couper le réseau, arrêter une réponse, dépasser 50 questions, tomber sur des modèles saturés — un message clair et une autre voie à chaque fois ; Google IA et ChatGPT s'ouvrent avec la question, jamais avec la page.
+5. **Google IA et ChatGPT** : toujours proposés dans la barre, la page Nouvel onglet et sous la question. Sans compte, chacun répond tout de suite ; ChatGPT connecté, la question est remplie, il reste à appuyer sur `Entrée`.
+6. **Connecté à Google** : ouvrir ChatGPT, puis un site qui propose « Continuer en tant que… » (Reddit, Notion). AERO reste ouvert, le site montre son bouton de connexion.
+
 ## Checklist : installation, accueil, mots de passe
 
 1. **Ouverture** : l'encre traverse l'écran et ouvre la carte, avec le son, joué une seule fois. Les textes sont en français si Windows est en français, en anglais sinon. `Entrée` installe, `Échap` ferme, `Tab` entoure la commande choisie. Sans les animations de Windows : ni film ni son, l'image est fixe.
 2. **Installation** : le pourcentage ne recule jamais et finit à 100 % ; la fenêtre reste fixe et l'encre n'en sort pas. À la fin, la carte s'envole : une vague y découvre la page d'AERO, la barre latérale se déplie, sans éclair, ni saut quand l'installateur s'efface, ni arrêt visible, sans second son. AERO a le clavier dès la fin de l'envol, et garde sa taille s'il était agrandi. Recommencer en passant à un autre programme pendant la copie : ni envol, ni clavier pris. Recommencer sans les animations de Windows : la carte garde son encre et son logo, immobiles. AERO est dans « Applications installées », le menu Démarrer et, si la case est cochée, sur le bureau.
 3. **AERO ouvert** : relancer l'installateur propose de le fermer, puis continue.
-4. **Accueil** : six étapes, toutes facultatives ; l'encre est lisse, sans stries, et contourne le logo ; `Précédent` et `Suivant` du clavier passent de l'une à l'autre ; thèmes clair et sombre ; couleur, transparence, grain et densité se voient tout de suite ; Glide arrête l'encre.
+4. **Accueil** : sept étapes, toutes facultatives ; « Continuer avec Google » ouvre la page d'OpenRouter, passe seul chez Google et ne coche rien ; `Précédent` depuis Google laisse la main ; après l'accord, l'accueil revient et dit « Compte connecté » ; l'encre est lisse, sans stries, et contourne le logo ; `Précédent` et `Suivant` du clavier passent de l'une à l'autre ; thèmes clair et sombre ; couleur, transparence, grain et densité se voient tout de suite ; Glide arrête l'encre.
 5. **Import** : chaque navigateur trouvé, ouvert ou fermé ; un fichier HTML choisi à la main ; importer deux fois n'ajoute rien.
 6. **Mots de passe** : import d'un CSV, proposition d'enregistrer après une connexion, remplissage, « Suggest a password », Windows Hello, copie effacée du presse-papiers, export. Rien n'est proposé sur un sous-domaine différent, ni dans un cadre d'un autre site.
 7. **Mise à jour** : `off`, à la main et automatique depuis les Paramètres ; le profil est intact après l'échange.

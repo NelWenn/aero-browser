@@ -11,6 +11,7 @@
 
 #![cfg_attr(feature = "sandbox", allow(dead_code))]
 
+pub mod ai;
 pub mod app;
 #[cfg(windows)]
 pub mod engine;
@@ -19,6 +20,8 @@ pub mod json;
 pub mod lang;
 pub mod logging;
 pub mod navigation;
+#[cfg(windows)]
+pub mod net;
 pub mod pages;
 pub mod settings;
 mod setup;

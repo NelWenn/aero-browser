@@ -1,8 +1,10 @@
 //! Géométrie de la coque en DIP (ADR-025) : une surface continue où flotte la carte de la page,
 //! avec sa barre. Une seule liste de zones sert au dessin, au test de clic et au parcours clavier.
 
+use super::menu;
 use crate::app::state::{Command, ListRow, Place, State, TabId, VISIBLE_FAVORITES};
 use crate::navigation::Page;
+use crate::pages::FIELD;
 
 /// Barre en haut de la carte de la page.
 pub const BAR: f32 = 44.0;
@@ -34,6 +36,9 @@ const BUTTONS: [Hit; 3] = [Hit::Minimize, Hit::Maximize, Hit::Close];
 const TOOLS: [Hit; 4] = [Hit::History, Hit::Downloads, Hit::Settings, Hit::Flight];
 pub const MIN_WINDOW: (f32, f32) = (980.0, 640.0);
 pub const DEFAULT_WINDOW: (f32, f32) = (1360.0, 860.0);
+/// Panneau de l'assistant : largeur la plus petite et la plus grande, et ce qu'il laisse à la page.
+const CHAT: (f32, f32) = (280.0, 372.0);
+const CHAT_PAGE: f32 = 340.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -155,6 +160,8 @@ pub enum Hit {
     /// Icône de sécurité, au début de l'adresse.
     Site,
     Star,
+    /// Ouvre ou ferme le panneau de l'assistant.
+    Assistant,
     Menu,
     Minimize,
     Maximize,
@@ -214,6 +221,7 @@ impl Hit {
                 | Hit::Address
                 | Hit::Site
                 | Hit::Star
+                | Hit::Assistant
                 | Hit::Menu
         );
         !bar && !self.window_button()
@@ -240,6 +248,7 @@ impl Hit {
             Hit::Address => Command::FocusAddress,
             Hit::Site => Command::OpenSiteMenu,
             Hit::Star => Command::ToggleFavorite,
+            Hit::Assistant => Command::ToggleAssistant,
             Hit::Menu => Command::OpenMainMenu,
             Hit::Minimize => Command::Minimize,
             Hit::Maximize => Command::ToggleMaximize,
@@ -270,6 +279,9 @@ pub struct Layout {
     pub bar: Rect,
     /// Page, sous la barre.
     pub content: Rect,
+    /// Panneau de l'assistant, à sa place définitive : la page le découvre en glissant. Vide s'il
+    /// est fermé.
+    pub chat: Rect,
     /// Rayon de la carte ; nul en plein écran.
     pub radius: f32,
     /// Les trois boutons de fenêtre, jusqu'au coin de l'écran.
@@ -292,6 +304,9 @@ pub struct Input<'a> {
     pub fold: f32,
     /// Largeur visible à côté de la page, animée.
     pub sidebar_w: f32,
+    /// Place du panneau de l'assistant (`chat_room`), nulle s'il est fermé, et part déjà cédée
+    /// par la page, animée.
+    pub chat: (f32, f32),
     /// La sidebar masquée est revenue devant la page, le temps d'un survol.
     pub floating: bool,
     pub scroll: f32,
@@ -305,6 +320,15 @@ pub fn page((width, height): (f32, f32), sidebar_w: f32) -> Rect {
     let (left, top) = (sidebar_w.max(GAP), GAP + BAR);
     let (w, h) = (width - left - GAP, height - top - GAP);
     Rect::new(left, top, w.max(0.0), h.max(0.0))
+}
+
+/// Largeur que le panneau de l'assistant prend à une page, marges comprises. Dans une petite
+/// fenêtre, c'est lui qui se serre le premier ; dans une minuscule, ils partagent.
+pub fn chat_room(page_w: f32) -> f32 {
+    let margins = 2.0 * GAP;
+    (page_w - CHAT_PAGE)
+        .clamp(CHAT.0 + margins, CHAT.1 + margins)
+        .min(page_w / 2.0)
 }
 
 /// Largeur d'une sidebar plus ou moins repliée.
@@ -369,6 +393,18 @@ pub fn compute(input: &Input) -> Layout {
         }
     }
     bar(input, &mut out, 1.0 - side / panel);
+    // Après la barre : elle garde toute la carte, et les boutons de Windows leur coin.
+    let (room, open) = input.chat;
+    if room > 0.0 {
+        let page = out.content;
+        out.chat = Rect {
+            x: page.right() - room,
+            w: room,
+            ..page
+        }
+        .inset(GAP, GAP);
+        out.content.w -= room * open;
+    }
     out
 }
 
@@ -554,7 +590,8 @@ fn bar(input: &Input, out: &mut Layout, hidden: f32) {
     }
     let edge = page.right() - BUTTON * BUTTONS.len() as f32;
     let menu = button(edge - GAP - 30.0);
-    let star = button(menu.x - 32.0);
+    let chat = button(menu.x - 32.0);
+    let star = button(chat.x - 32.0);
     // Pas plus large que son texte : le reste de la barre déplace la fenêtre.
     let (start, side) = (x + 4.0, (28.0, 12.0));
     let width = (side.0 + input.address_w + side.1).min(star.x - GAP - start);
@@ -571,6 +608,7 @@ fn bar(input: &Input, out: &mut Layout, hidden: f32) {
     out.add(Hit::Address, address);
     out.add(Hit::Site, Rect { w: 28.0, ..address });
     out.add(Hit::Star, star);
+    out.add(Hit::Assistant, chat);
     out.add(Hit::Menu, menu);
     // Derniers au clavier. La souris les atteint jusqu'au coin de la fenêtre.
     for (i, hit) in BUTTONS.into_iter().enumerate() {
@@ -605,12 +643,17 @@ impl Layout {
         }
     }
 
-    /// Coin haut-gauche et largeur de la barre de commande, au-dessus de la page.
-    pub fn command(&self) -> Rect {
-        let page = self.content;
-        let width = (page.w - 48.0).clamp(280.0, 660.0);
-        let y = page.y + (page.h * 0.16).max(24.0);
-        Rect::new(page.x + (page.w - width) / 2.0, y, width, 0.0)
+    /// Coin haut-gauche et largeur de la barre de commande, au-dessus de la page. Sur un nouvel onglet
+    /// (`blank`), sa ligne de saisie recouvre exactement le champ de la page.
+    pub fn command(&self, blank: bool) -> Rect {
+        let (page, (top, height, most)) = (self.content, FIELD);
+        let width = (page.w - 48.0).clamp(280.0, most) + 2.0 * menu::PAD;
+        let y = if blank {
+            top + (height - menu::FIELD_ROW) / 2.0 - menu::PAD
+        } else {
+            (page.h * 0.16).max(24.0)
+        };
+        Rect::new(page.x + (page.w - width) / 2.0, page.y + y, width, 0.0)
     }
 
     pub fn hit(&self, x: f32, y: f32) -> Option<Hit> {
@@ -842,7 +885,7 @@ mod tests {
         }
     }
 
-    use crate::app::state::{Event, SidebarMode, WARM_TABS};
+    use crate::app::state::{Event, SIDEBAR_DEFAULT, SidebarMode, WARM_TABS};
 
     fn demo() -> State {
         let mut state = State::new(WARM_TABS);
@@ -863,6 +906,7 @@ mod tests {
             size,
             fold,
             sidebar_w,
+            chat: (0.0, 0.0),
             floating: false,
             scroll: 0.0,
             fullscreen: false,
@@ -1006,7 +1050,57 @@ mod tests {
         let first = l.next_focus(None, false).unwrap();
         assert_eq!(first, Hit::SidebarToggle);
         assert_eq!(l.next_focus(Some(first), true), Some(Hit::Close));
-        assert_eq!(l.next_focus(Some(Hit::Star), false), Some(Hit::Menu));
+        assert_eq!(l.next_focus(Some(Hit::Star), false), Some(Hit::Assistant));
+        assert_eq!(l.next_focus(Some(Hit::Assistant), false), Some(Hit::Menu));
+    }
+
+    #[test]
+    fn the_assistant_takes_its_room_from_the_page_and_nothing_else() {
+        let mut state = demo();
+        for (mode, wide) in [
+            (SidebarMode::Expanded, 320.0),
+            (SidebarMode::Expanded, SIDEBAR_DEFAULT),
+            (SidebarMode::Rail, SIDEBAR_DEFAULT),
+            (SidebarMode::Hidden, SIDEBAR_DEFAULT),
+        ] {
+            (state.sidebar, state.sidebar_width) = (mode, wide);
+            for size in [MIN_WINDOW, DEFAULT_WINDOW] {
+                let closed = compute(&input(&state, size));
+                let room = chat_room(closed.content.w);
+                let at = |open| {
+                    compute(&Input {
+                        chat: (room, open),
+                        ..input(&state, size)
+                    })
+                };
+                let open = at(1.0);
+                // La barre et les boutons de Windows ne bougent pas.
+                assert_eq!((open.card(), &open.items), (closed.card(), &closed.items));
+                assert_eq!(open.rect(Hit::Close).unwrap().right(), size.0 - GAP);
+                let (page, chat) = (open.content, open.chat);
+                assert!(
+                    page.w >= 340.0 && chat.w >= 280.0,
+                    "{mode:?} {page:?} {chat:?}"
+                );
+                assert_eq!(page.right() + GAP, chat.x);
+                assert_eq!(chat.right() + GAP, closed.content.right());
+                assert_eq!(chat.y, open.bar.bottom() + GAP);
+                assert_eq!(chat.bottom() + GAP, closed.content.bottom());
+                // En chemin, seul le bord de la page se déplace.
+                let half = at(0.5);
+                assert_eq!((half.chat, half.content.w), (chat, page.w + room / 2.0));
+            }
+        }
+        let wide = chat_room(1088.0);
+        assert_eq!(wide, 372.0 + 2.0 * GAP);
+        // Un écran minuscule : chacun sa moitié, jamais rien de nul ni de négatif.
+        assert_eq!(chat_room(368.0), 184.0);
+        let full = compute(&Input {
+            chat: (wide, 1.0),
+            fullscreen: true,
+            ..input(&state, DEFAULT_WINDOW)
+        });
+        assert_eq!((full.chat.w, full.content), (0.0, full.window));
     }
 
     #[test]

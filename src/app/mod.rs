@@ -2,6 +2,8 @@
 //! `controller` touche à Windows et au moteur ; le reste est pur et testé partout.
 
 #[cfg(windows)]
+pub mod assistant;
+#[cfg(windows)]
 pub mod controller;
 pub mod dates;
 pub mod files;

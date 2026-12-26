@@ -14,11 +14,47 @@ pub fn speaks(language: u16) -> bool {
 
 /// Les phrases, telles qu'elles sont dans le code. `{}` : ce qui change, gardé dans le même ordre.
 pub static WORDS: &[(&str, &str)] = &[
-    // Titres et phrases des six étapes.
+    // Titres et phrases des sept étapes.
     ("This is AERO", "Voici AERO"),
     (
-        "A fast, calm browser for Windows. Five short steps follow, and all of them can wait.",
-        "Un navigateur rapide et calme pour Windows. Cinq étapes, et toutes peuvent attendre.",
+        "A fast, calm browser for Windows. Six short steps follow, and all of them can wait.",
+        "Un navigateur rapide et calme pour Windows. Six étapes, et toutes peuvent attendre.",
+    ),
+    ("Sign in with Google", "Se connecter avec Google"),
+    (
+        "Once, for your Google sites and for AERO’s answers. You type your password on Google’s own page.",
+        "Une seule fois, pour vos sites Google et pour les réponses d’AERO. Votre mot de passe se tape sur la page de Google.",
+    ),
+    ("Google sites", "Sites Google"),
+    (
+        "Gmail, YouTube and Drive open signed in.",
+        "Gmail, YouTube et Drive s’ouvrent déjà connectés.",
+    ),
+    (
+        "They come from {}. Its free account is created with your Google one: up to 50 questions a day, no card, 18 and over.",
+        "Elles viennent de {}. Son compte gratuit se crée avec celui de Google\u{A0}: jusqu’à 50 questions par jour, sans carte, dès 18\u{A0}ans.",
+    ),
+    (
+        "Then Tab, to have AERO answer a search",
+        "Puis Tab, pour qu’AERO réponde à une recherche",
+    ),
+    (
+        "Asks about the page you are reading",
+        "Pose une question sur la page que vous lisez",
+    ),
+    (
+        "AERO brings you back here once it is done.",
+        "AERO vous ramène ici dès que c’est fait.",
+    ),
+    ("AERO can answer you", "AERO peut vous répondre"),
+    (
+        "Your {} account is connected.",
+        "Votre compte {} est connecté.",
+    ),
+    ("What is shared", "Ce qui est transmis"),
+    (
+        "Google gives {} your name, email address and picture, once you agree. The company that runs the model may keep your questions and learn from them.",
+        "Google donne à {} votre nom, votre adresse e\u{2011}mail et votre photo, une fois votre accord donné. L’hébergeur du modèle peut garder vos questions et s’en servir pour l’améliorer.",
     ),
     ("Import from another browser", "Reprendre vos favoris"),
     (
@@ -57,7 +93,7 @@ pub static WORDS: &[(&str, &str)] = &[
     ("Continue", "Continuer"),
     ("Back", "Retour"),
     ("Start browsing", "Commencer à naviguer"),
-    ("{} of 6", "{} sur 6"),
+    ("{} of 7", "{} sur 7"),
     // Favoris et historique.
     ("Bookmarks and history", "Favoris et historique"),
     ("Import: {}", "Importer\u{A0}: {}"),
@@ -295,6 +331,8 @@ pub static WORDS: &[(&str, &str)] = &[
     ("Passwords", "Mots de passe"),
     ("Welcome", "Bienvenue"),
     ("About AERO", "À propos d’AERO"),
+    ("Answer", "Réponse"),
+    ("Assistant", "Assistant"),
     ("Page unavailable", "Page indisponible"),
     // Nouvel onglet, favoris.
     ("Where to?", "Où va-t-on\u{A0}?"),
@@ -604,10 +642,7 @@ pub static WORDS: &[(&str, &str)] = &[
         "Un navigateur rapide et calme pour Windows.",
     ),
     // Suggestions de la barre d'adresse.
-    ("Search for “{}”", "Rechercher «\u{A0}{}\u{A0}»"),
     ("Open {}", "Ouvrir {}"),
-    ("Bookmarks", "Favoris importés"),
-    ("Open tabs", "Onglets ouverts"),
     ("Favourite", "Favori"),
     ("Bookmark", "Favori"),
     ("Tab", "Onglet"),
@@ -802,6 +837,266 @@ pub static WORDS: &[(&str, &str)] = &[
         "Stop asking before filling in passwords",
         "Ne plus demander avant d’utiliser un mot de passe",
     ),
+    // Réponse par IA et panneau : pages.
+    ("What do you want to know?", "Que voulez-vous savoir\u{A0}?"),
+    (
+        "What do you want to know about this page?",
+        "Que voulez-vous savoir sur cette page\u{A0}?",
+    ),
+    (
+        "AERO searches the web, reads the best pages and answers with its sources.",
+        "AERO cherche sur le web, lit les meilleures pages et répond en citant ses sources.",
+    ),
+    ("Ask a question", "Poser une question"),
+    ("Ask another question", "Poser une autre question"),
+    ("Send", "Envoyer"),
+    ("Sources", "Sources"),
+    ("Stop", "Arrêter"),
+    (
+        "Your question goes to a web search.",
+        "Votre question part vers une recherche web.",
+    ),
+    (
+        "Goes to a web search, then to {}.",
+        "Part vers une recherche web, puis chez {}.",
+    ),
+    ("Goes to {} with this page.", "Part chez {} avec la page."),
+    ("Reads this page", "Lit cette page"),
+    ("Stop reading this page", "Ne plus lire cette page"),
+    ("Add this page", "Ajouter cette page"),
+    ("New conversation", "Nouvelle conversation"),
+    ("Summarise this article", "Résumez cet article"),
+    ("Summarise this page", "Résumez cette page"),
+    ("What should I remember?", "Que faut-il en retenir\u{A0}?"),
+    (
+        "Explain it in simple words",
+        "Expliquez-le avec des mots simples",
+    ),
+    ("What can I do here?", "Que peut-on faire ici\u{A0}?"),
+    (
+        "What are the main features?",
+        "Quelles sont ses caractéristiques\u{A0}?",
+    ),
+    (
+        "Compare it with similar products",
+        "Comparez-le à des produits proches",
+    ),
+    ("What do the reviews say?", "Que disent les avis\u{A0}?"),
+    ("What is this page for?", "À quoi sert cette page\u{A0}?"),
+    ("Show me a simple example", "Montrez-moi un exemple simple"),
+    (
+        "What are the usual mistakes?",
+        "Quelles sont les erreurs fréquentes\u{A0}?",
+    ),
+    ("Suggested questions", "Questions proposées"),
+    ("Reading this page", "Lecture de cette page"),
+    ("Reading one page", "Lecture d’une page"),
+    ("Reading {} pages", "Lecture de {} pages"),
+    ("Searching the web", "Recherche sur le web"),
+    ("Preparing the answer", "Préparation de la réponse"),
+    ("Stopped before the end", "Arrêtée avant la fin"),
+    (
+        "AERO never asks again by itself",
+        "AERO ne repose jamais une question tout seul",
+    ),
+    ("One page found on the web", "Une page trouvée sur le web"),
+    ("{} pages found on the web", "{} pages trouvées sur le web"),
+    ("Nothing found on the web", "Rien trouvé sur le web"),
+    ("From one web page", "D’après une page web"),
+    ("From {} web pages", "D’après {} pages web"),
+    ("From this page", "D’après cette page"),
+    (
+        "From this page and one web page",
+        "D’après cette page et une page web",
+    ),
+    (
+        "From this page and {} web pages",
+        "D’après cette page et {} pages web",
+    ),
+    ("From {}", "D’après {}"),
+    ("From {} and one web page", "D’après {} et une page web"),
+    ("From {} and {} web pages", "D’après {} et {} pages web"),
+    ("See on {}", "Voir sur {}"),
+    ("Continue on", "Continuer sur"),
+    (
+        "Your question goes there without the page.",
+        "Votre question y part sans la page.",
+    ),
+    (
+        "This question had no answer",
+        "Cette question est restée sans réponse",
+    ),
+    (
+        "No AI account was connected at the time.",
+        "Aucun compte d’IA n’était connecté à ce moment-là.",
+    ),
+    (
+        "Your {} free questions for today are used up",
+        "Vos {} questions gratuites du jour sont épuisées",
+    ),
+    (
+        "Today’s free questions are used up",
+        "Les questions gratuites du jour sont épuisées",
+    ),
+    (
+        "New ones come every day.",
+        "De nouvelles arrivent chaque jour.",
+    ),
+    ("New ones come at {}.", "De nouvelles arrivent à {}."),
+    (
+        "The free models are busy",
+        "Les modèles gratuits sont très demandés",
+    ),
+    (
+        "Many people are using them right now.",
+        "Beaucoup de personnes s’en servent en ce moment.",
+    ),
+    ("Try again in a moment.", "Réessayez dans un instant."),
+    (
+        "Google AI and ChatGPT can answer for free, on their own site.",
+        "Google IA et ChatGPT peuvent répondre gratuitement, sur leur propre site.",
+    ),
+    (
+        "Until then, Google AI and ChatGPT answer for free on their own site.",
+        "D’ici là, Google IA et ChatGPT répondent gratuitement sur leur propre site.",
+    ),
+    (
+        "Your account blocks the free models",
+        "Votre compte bloque les modèles gratuits",
+    ),
+    (
+        "Allow free models in the privacy settings of {}, then ask again.",
+        "Autorisez les modèles gratuits dans les réglages de confidentialité de {}, puis reposez la question.",
+    ),
+    (
+        "Your account has a negative balance",
+        "Votre compte a un solde négatif",
+    ),
+    (
+        "{} refuses even free models until it is above zero.",
+        "{} refuse même les modèles gratuits tant qu’il n’est pas repassé au-dessus de zéro.",
+    ),
+    ("Open the settings", "Ouvrir les réglages"),
+    ("AERO couldn’t connect", "AERO n’a pas pu se connecter"),
+    (
+        "Check your Wi-Fi or Ethernet connection, then ask again.",
+        "Vérifiez votre connexion Wi-Fi ou Ethernet, puis reposez la question.",
+    ),
+    (
+        "The answer couldn’t be read",
+        "La réponse n’a pas pu être lue",
+    ),
+    (
+        "Ask again, or word the question differently.",
+        "Reposez la question, ou formulez-la autrement.",
+    ),
+    ("Accept in the {} tab", "Acceptez dans l’onglet {}"),
+    (
+        "AERO brings you back here, and the answer continues by itself.",
+        "AERO vous ramène ici, et la réponse reprend toute seule.",
+    ),
+    ("Open that tab again", "Rouvrir cet onglet"),
+    ("Connect a free AI", "Connectez une IA gratuite"),
+    (
+        "It writes the answers from the pages AERO finds. Once only: pick your account, accept, and AERO brings you back here. Up to 50 questions a day with {}, no payment card, adults only.",
+        "Elle rédige les réponses à partir des pages trouvées par AERO. Une seule fois\u{A0}: choisissez votre compte, acceptez, et AERO vous ramène ici. Jusqu’à 50 questions par jour avec {}, sans carte bancaire, réservé aux adultes.",
+    ),
+    (
+        "Your questions go to a web search, Parallel or Exa, then with the pages found to {} and to the company that runs the model, which may keep them and learn from them. The page you have open only goes to a company that keeps nothing.",
+        "Vos questions partent vers une recherche web, Parallel ou Exa, puis avec les pages trouvées chez {} et chez l’hébergeur du modèle, qui peut les garder et s’en servir pour l’améliorer. La page que vous avez ouverte ne part que chez un hébergeur qui ne garde rien.",
+    ),
+    ("Continue with Google", "Continuer avec Google"),
+    ("GitHub or email", "GitHub ou e-mail"),
+    // Champ d'un nouvel onglet, réglages de la recherche.
+    (
+        "Ask a question or enter an address",
+        "Poser une question ou saisir une adresse",
+    ),
+    ("Enter goes to", "Entrée cherche avec"),
+    (
+        "In the bar, Tab picks another one for a single search. Google AI and ChatGPT open on their own site, for free. An address always opens.",
+        "Dans la barre, Tab en choisit un autre pour une seule recherche. Google IA et ChatGPT s’ouvrent sur leur propre site, gratuitement. Une adresse s’ouvre toujours.",
+    ),
+    ("Search predictions", "Prédictions de recherche"),
+    (
+        "{} receives a search as you type it. AERO holds back what looks like a web address, an email, a password or a phone number.",
+        "{} reçoit la recherche pendant que vous la tapez. AERO retient ce qui ressemble à une adresse web, un e-mail, un mot de passe ou un numéro de téléphone.",
+    ),
+    (
+        "{} has none to offer, so nothing is sent while you type.",
+        "{} n’en propose pas\u{A0}: rien ne part pendant que vous tapez.",
+    ),
+    ("AERO’s answers", "Réponses d’AERO"),
+    (
+        "Free with your own {} account: up to 50 questions a day, no card, 18 and over.",
+        "Gratuites avec votre compte {}\u{A0}: jusqu’à 50 questions par jour, sans carte, dès 18 ans.",
+    ),
+    (
+        "Your question goes to a web search, Parallel or Exa, then to {} with the results and the page open beside the assistant. Without a page, the company that runs the model may keep your question and learn from it.",
+        "Votre question part vers une recherche web, Parallel ou Exa, puis vers {} avec les résultats et la page ouverte à côté de l’assistant. Sans page, l’hébergeur du modèle peut garder votre question et s’en servir pour l’améliorer.",
+    ),
+    (
+        "{} is waiting for your agreement in its own tab.",
+        "{} attend votre accord dans son onglet.",
+    ),
+    ("Connected to {}.", "Compte {} connecté."),
+    (
+        "Connected to {}. Questions left today: {} of {}.",
+        "Compte {} connecté. Questions restantes aujourd’hui\u{A0}: {} sur {}.",
+    ),
+    ("Show the tab", "Voir l’onglet"),
+    ("Disconnect", "Déconnecter"),
+    (
+        "You are signed in. Your question opens there, and ChatGPT waits for one more Enter.",
+        "Compte connecté. Votre question s’y ouvre, et il faut encore appuyer sur Entrée.",
+    ),
+    (
+        "Your question opens on its site, with your free account or without one. Once you are signed in, ChatGPT waits for one more Enter.",
+        "Votre question s’ouvre sur son site, avec votre compte gratuit ou sans compte. Une fois connecté, il faut encore appuyer sur Entrée.",
+    ),
+    ("Sign in", "Se connecter"),
+    // Barre de recherche : destinations et prédictions.
+    ("Ask AERO", "Demander à AERO"),
+    ("Google AI", "Google IA"),
+    ("Ask Google AI", "Demander à Google IA"),
+    ("Ask ChatGPT", "Demander à ChatGPT"),
+    ("Search with {}", "Rechercher sur {}"),
+    ("change", "changer"),
+    // Assistant : bouton, panneau et raccourci.
+    ("Ask about this page", "Poser une question sur cette page"),
+    ("Ctrl+Shift+A", "Ctrl+Maj+A"),
+    (
+        "The conversation is on this page",
+        "La conversation est sur cette page",
+    ),
+    ("Open the assistant", "Ouvrir l’assistant"),
+    ("Close the assistant", "Fermer l’assistant"),
+    ("Assistant opened", "Assistant ouvert"),
+    ("Assistant closed", "Assistant fermé"),
+    (
+        "The assistant couldn’t be opened",
+        "L’assistant n’a pas pu s’ouvrir",
+    ),
+    (
+        "The assistant stopped. Open it again to carry on",
+        "L’assistant s’est arrêté. Rouvrez-le pour continuer",
+    ),
+    // Assistant : messages et compte.
+    ("Answer copied", "Réponse copiée"),
+    ("Your account is connected", "Votre compte est connecté"),
+    (
+        "The account couldn’t be connected. Try again.",
+        "Le compte n’a pas pu être connecté. Réessayez.",
+    ),
+    ("Account disconnected", "Compte déconnecté"),
+    (
+        "AERO can’t read this page",
+        "AERO ne peut pas lire cette page",
+    ),
+    (
+        "Its text is out of reach, as in some PDFs, or still loading. Ask again, or remove the page above to search the web instead.",
+        "Son texte est inaccessible, comme dans certains PDF, ou se charge encore. Reposez la question, ou retirez la page en haut pour chercher sur le web.",
+    ),
 ];
 
 /// La page, ses phrases en français. Une phrase inconnue reste en anglais.
@@ -894,11 +1189,13 @@ fn fill(text: &str, en: &str, fr: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::{Finder, Mind};
     use crate::app::dates::{DAY, unix_now};
     use crate::app::state::{Bookmark, Download, Fetch, Progress, Source, Summary};
     use crate::import::{Browser, Profile};
     use crate::lang::{same, take_missed};
-    use crate::navigation::{CRASHED, Page, error_page_url, escape_html};
+    use crate::navigation::{CRASHED, Engine, Page, error_page_url, escape_html, percent_encode};
+    use crate::pages::talk::tests::desks;
     use crate::pages::{Link, Rendered, Snapshot, render, respond};
     use crate::settings::{ENGINE, target_arch_label};
     use crate::update::Status;
@@ -1010,10 +1307,36 @@ mod tests {
             Status::Ready(version()),
             Status::Failed,
         ];
-        let updates = updates.map(|update| Snapshot { update, ..empty.clone() });
+        let updates = updates.map(|update| Snapshot {
+            update,
+            ..empty.clone()
+        });
+        // Chaque destination, et chaque état des comptes d'IA.
+        let mut asked = Vec::new();
+        for (finder, mind) in [
+            (Finder::Aero, Mind::Linking),
+            (Finder::ChatGpt, Mind::Ready(None)),
+            (Finder::Engine, Mind::Ready(Some((38, 50)))),
+        ] {
+            let mut data = empty.clone();
+            data.options.finder = finder;
+            data.options.engine = Engine::Startpage;
+            data.chatgpt = finder == Finder::Engine;
+            data.desk.mind = mind;
+            asked.push(data);
+        }
         let mut all = Vec::new();
-        for data in [full, other, empty].into_iter().chain(updates) {
+        for data in [full, other, empty].into_iter().chain(updates).chain(asked) {
             all.extend(Page::ALL.map(|page| (page.url(), data.clone())));
+        }
+        for desk in desks(own) {
+            let data = Snapshot {
+                french: true,
+                chatgpt: true,
+                desk,
+                ..Default::default()
+            };
+            all.extend([Page::Ask, Page::Chat].map(|page| (page.url(), data.clone())));
         }
         for code in [-105, -106, -7, -102, -200, -2, CRASHED] {
             all.push((error_page_url(code, url), Snapshot { french: true, ..Default::default() }));
@@ -1044,7 +1367,9 @@ mod tests {
             assert_eq!(french.len(), english.len(), "{url}");
             for (en, fr) in english.iter().zip(&french) {
                 // Adresse, donnée de la personne, nom de fabrique, pastille ou code d'erreur.
-                let own = !en.contains(' ') && (en.contains('§') || en.contains("exemple.fr"));
+                // Un renvoi se lit « 1, exemple.fr ».
+                let site = en.trim_start_matches("1, ");
+                let own = !site.contains(' ') && (en.contains('§') || en.contains("exemple.fr"));
                 let code = en.starts_with("ERR_") || en.starts_with("Code -");
                 let about = [ENGINE, target_arch_label(), env!("CARGO_PKG_VERSION")];
                 let kept = own || code || same(en) || about.contains(&en.as_str());
@@ -1062,8 +1387,11 @@ mod tests {
         let hostile = "\"><b title=\"Yes\">Yes";
         for own in ["Search", "Yes", "No downloads", "Version 2 is available.", hostile] {
             for ((url, named), (_, marked)) in pages(own).iter().zip(&pages("§")) {
-                let marked = shown(url, marked).main;
-                assert!(shown(url, named).main == marked.replace('§', &escape_html(own)), "{url} {own}");
+                let marked = shown(url, marked).main.replace('§', &escape_html(own));
+                assert!(
+                    shown(url, named).main == marked.replace("%C2%A7", &percent_encode(own)),
+                    "{url} {own}"
+                );
             }
         }
     }

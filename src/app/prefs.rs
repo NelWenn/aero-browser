@@ -7,9 +7,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use super::state::{
-    Flight, Options, SIDEBAR_DEFAULT, SIDEBAR_RANGE, SidebarMode, Updates,
-};
+use super::state::{Flight, Options, SIDEBAR_DEFAULT, SIDEBAR_RANGE, SidebarMode, Updates};
+use crate::ai::Finder;
 use crate::lang::Language;
 use crate::navigation::Engine;
 use crate::ui::theme::{ThemeMode, parse_hex};
@@ -99,6 +98,13 @@ impl Prefs {
                         .find(|e| e.label() == value)
                         .unwrap_or(prefs.options.engine);
                 }
+                "finder" => {
+                    prefs.options.finder = Finder::ALL
+                        .into_iter()
+                        .find(|f| f.key() == value)
+                        .unwrap_or(prefs.options.finder);
+                }
+                "predict" => prefs.options.predict = value != "0",
                 "accent" => prefs.options.look.accent = parse_hex(value),
                 "clarity" => {
                     prefs.options.look.clarity = percent(value, prefs.options.look.clarity)
@@ -122,7 +128,7 @@ impl Prefs {
 
     fn serialize(&self) -> String {
         let mut out = format!(
-            "theme={}\nsidebar={}\nsidebar_width={}\nlanguage={}\nflight={}\nrestore={}\nhistory={}\nask={}\nengine={}\n",
+            "theme={}\nsidebar={}\nsidebar_width={}\nlanguage={}\nflight={}\nrestore={}\nhistory={}\nask={}\nengine={}\nfinder={}\npredict={}\n",
             self.theme.key(),
             self.sidebar.key(),
             self.sidebar_width,
@@ -132,6 +138,8 @@ impl Prefs {
             u8::from(self.options.history),
             u8::from(self.options.ask),
             self.options.engine.label(),
+            self.options.finder.key(),
+            u8::from(self.options.predict),
         );
         let look = self.options.look;
         out += &format!(
@@ -209,6 +217,8 @@ mod tests {
                 history: false,
                 ask: true,
                 engine: Engine::Qwant,
+                finder: Finder::ChatGpt,
+                predict: false,
                 look: Look {
                     accent: Some(0x00FF88),
                     clarity: 0,

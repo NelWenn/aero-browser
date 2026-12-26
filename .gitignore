@@ -12,6 +12,9 @@
 # Configuration locale spécifique à une machine
 /config/aero.env.ps1
 
+# Réglages locaux de Claude Code
+/.claude/
+
 # État local de l'outil Freebuff Desktop
 /.freebuff/
 

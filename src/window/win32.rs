@@ -36,6 +36,8 @@ use super::util::{
     REPEAT, animations_enabled, char_key, client_size, contrast_theme, cursor, key_down,
     memory_load, mods, monitor_rects, now, point, scale_of, system_dark, wide,
 };
+use crate::ai::guess::{self, Memory};
+use crate::ai::{self, Finder};
 use crate::app::controller::{self, App};
 use crate::app::keeper;
 use crate::app::prefs::Placement;
@@ -43,10 +45,11 @@ use crate::app::shortcuts::{Mods, shortcut};
 use crate::app::state::{
     Command, Event, Life, Named, Place, SIDEBAR_DEFAULT, SidebarMode, State, Tab, TabId,
 };
-use crate::app::suggest::suggest;
-use crate::lang::tr;
+use crate::app::suggest::{aim, says, suggest};
+use crate::lang::{french, tr};
 use crate::logging::span;
-use crate::navigation::{Page, normalize_user_input, without_credentials};
+use crate::navigation::{Page, engine, without_credentials};
+use crate::net::{self, Call};
 use crate::ui::layout::{self, DEFAULT_WINDOW, Hit, Input, Layout, MIN_WINDOW, Rect, SPILL};
 use crate::ui::menu::{self, Menu};
 use crate::ui::popup::Content;
@@ -95,6 +98,11 @@ const TIMER_PEEK: usize = 7;
 const TIMER_SAVE: usize = 8;
 const TIMER_TICK: usize = 9;
 const TIMER_REVEAL: usize = 10;
+/// Comme `TIMER_PAINT`, pour le panneau de l'assistant.
+pub const TIMER_PANEL: usize = 11;
+const TIMER_GUESS: usize = 12;
+/// Pause dans la frappe avant de demander des prédictions (ms).
+const GUESS_DELAY: u32 = 110;
 /// Sans nouvelles de l'installateur, AERO paraît de lui-même.
 const REVEAL_DELAY: u32 = 8000;
 /// Parue sous le voile, sans nouvelles non plus : sa page s'anime d'elle-même.
@@ -124,6 +132,8 @@ const WHEEL_STEP: f32 = 48.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Focus {
     Page,
+    /// Panneau de l'assistant.
+    Chat,
     Address,
     Shell,
 }
@@ -132,6 +142,18 @@ enum Focus {
 struct Windowed {
     style: isize,
     place: WINDOWPLACEMENT,
+}
+
+/// Recherche en cours de frappe. Rien n'en reste une fois la barre fermée.
+#[derive(Default)]
+struct Search {
+    /// Destination choisie pour cette ouverture.
+    finder: Cell<Finder>,
+    /// Change à chaque frappe : une prédiction plus ancienne n'est plus attendue.
+    turn: Cell<u32>,
+    memory: RefCell<Memory>,
+    /// Prédictions montrées.
+    guesses: RefCell<Vec<String>>,
 }
 
 pub struct MainWindow {
@@ -164,6 +186,7 @@ pub struct MainWindow {
     near: Cell<f64>,
     /// Ce que le champ renomme, au lieu de chercher une adresse.
     naming: Cell<Option<Named>>,
+    search: Search,
     /// Présent en plein écran : état à rétablir.
     windowed: Cell<Option<Windowed>>,
     /// Présent tant que l'installateur couvre AERO ; vrai si la fenêtre paraîtra agrandie.
@@ -219,6 +242,7 @@ impl MainWindow {
             float: RefCell::new(None),
             near: Cell::new(0.0),
             naming: Cell::new(None),
+            search: Search::default(),
             // Dès maintenant : une fenêtre qui n'est pas encore montrée peut déjà prendre le clavier.
             veiled: Cell::new(
                 std::env::args_os()
@@ -687,16 +711,21 @@ pub fn relayout(app: &App) {
         return; // Fenêtre réduite dans la barre des tâches.
     }
     let (scale, time) = (w.scale.get(), w.time());
-    let (layout, page, editing) = {
+    let (active, layout, page, editing) = {
         let state = app.state.borrow();
         let view = w.view.borrow();
         let (fold, sidebar_w) = view.sidebar(&state, time);
         let size = (width as f32 / scale, height as f32 / scale);
+        let settled = layout::page(size, view.page_side(sidebar_w, time));
+        // Mesurée sur la page au repos : la sidebar qui se replie ne le redimensionne qu'une fois.
+        let chat =
+            (view.chat(time)).map_or((0.0, 0.0), |open| (layout::chat_room(settled.w), open));
         let layout = layout::compute(&Input {
             state: &state,
             size,
             fold,
             sidebar_w,
+            chat,
             floating: view.peek,
             scroll: view.scroll,
             fullscreen: view.fullscreen,
@@ -704,12 +733,15 @@ pub fn relayout(app: &App) {
         });
         let mut page = layout.content;
         if !view.fullscreen {
-            let settled = layout::page(size, view.page_side(sidebar_w, time));
-            (page.w, page.h) = (settled.w, settled.h);
+            (page.w, page.h) = (settled.w - chat.0 * view.page_chat(time), settled.h);
         }
-        (layout, page, view.editing)
+        (state.active_id(), layout, page, view.editing)
     };
-    // Rayon de la carte, bord de la fenêtre et bord droit de la carte, en pixels.
+    let chat = (layout.chat.w > 0.0).then(|| {
+        let radius = (layout::PAGE_RADIUS * scale).round() as i32;
+        (w.px(layout.chat), radius)
+    });
+    // Rayon de la carte, bord de la fenêtre et bord droit de la page, en pixels.
     let edge = w.px(layout.content).right;
     let shape = ((layout.radius * scale).round() as i32, height, edge);
     let held = w.view.borrow().focus;
@@ -728,13 +760,20 @@ pub fn relayout(app: &App) {
             accessibility::focused(w.hwnd, Id::Zone(hit));
         }
     }
-    app.tabs.place(w.px(page), shape);
+    app.tabs.place(active, w.px(page), shape);
+    app.tabs.place_panel(app, chat);
     float::follow(app);
     if editing {
         // Après la page, qui passe devant tout ce qui l'entoure.
-        let bar = w.layout.borrow().command();
+        let bar = command_place(app);
         w.address.place(menu::field_in(bar), scale);
         frame_field(app, true);
+        // La page a pu changer de place, de largeur ou de nature sous la barre : elle suit son champ.
+        let at = w.to_screen(bar.x, bar.y);
+        let moved = |popup: Rc<Popup>| popup.origin.get() != at || popup.width(&w.gfx) != bar.w;
+        if suggestions(app).is_some_and(moved) {
+            follow_command_bar(app);
+        }
     }
 }
 
@@ -877,12 +916,19 @@ fn frame(app: &App) {
     w.late.set(w.late.get() + (gap - LONGEST_STEP).max(0.0));
     let time = w.time();
     let folding = w.view.borrow().panel_moving();
-    if folding {
+    let sliding = w.view.borrow().chat_moving();
+    if folding || sliding {
         relayout(app);
     }
     let (rects, mut more) = w.view.borrow_mut().frame(&w.layout.borrow(), time);
     for r in rects {
         w.invalidate(r);
+    }
+    if sliding {
+        // La page vient de découvrir une bande du panneau : sans attendre `WM_PAINT`, comme
+        // `Tabs::uncover`, sinon le gris de Chromium s'y voit le temps d'une image.
+        // SAFETY: fenêtre vivante, aucun emprunt en cours.
+        unsafe { UpdateWindow(w.hwnd) };
     }
     if folding && !w.view.borrow().panel_moving() {
         // Repliée, la liste commence par les favoris : l'onglet affiché n'y est plus au même endroit.
@@ -898,6 +944,11 @@ fn frame(app: &App) {
         clock::stop(w.hwnd);
         // Dernière image d'une animation de panneau : la page prend sa taille définitive.
         relayout(app);
+        if sliding {
+            // Refermé, il est encore dessiné sous la page.
+            let card = w.layout.borrow().card();
+            w.invalidate(card);
+        }
     }
 }
 
@@ -927,12 +978,18 @@ pub fn settle_focus(app: &App) {
     };
     if editing {
         if !typed || w.address.is_empty() {
-            // Le champ montrait l'adresse de l'onglet précédent.
+            // Le champ montrait l'adresse de l'onglet précédent, ou sa question.
+            let before = w.address.text();
             fill_address(app);
             w.address.select_all();
+            if w.address.text() != before {
+                w.search.finder.set(own_finder(app));
+                show_command_bar(app, Keep::First);
+            }
         }
-    } else if held {
-        // `relayout` passe l'anneau à la zone voisine si la sienne disparaît.
+    } else if held || w.focus.get() == Focus::Chat {
+        // `relayout` passe l'anneau à la zone voisine si la sienne disparaît, et le panneau reste
+        // ouvert : `chat_changed` rend le clavier quand il se ferme.
     } else if active_elsewhere(app).is_some() {
         // WM_SETFOCUS suivra ce choix au retour.
         w.focus.set(resting_focus(app));
@@ -963,8 +1020,10 @@ fn leave_shell(app: &App, to: Focus) {
         unsafe { SetFocus(w.hwnd) };
     }
     end_edit(app);
-    if to == Focus::Page && enabled {
-        app.tabs.focus();
+    match to {
+        Focus::Page if enabled => app.tabs.focus(),
+        Focus::Chat if enabled => app.tabs.focus_panel(true),
+        _ => {}
     }
     if to == Focus::Shell && left {
         // La fenêtre avait déjà le clavier : Windows n'annonce rien.
@@ -975,14 +1034,67 @@ fn leave_shell(app: &App, to: Focus) {
 /// Vrai si le clavier revient à la page. Une page qui arrive ne doit ni refermer un menu sous le
 /// pointeur, ni couper une saisie dans une fenêtre indépendante, ni prendre le clavier à un autre programme.
 pub fn page_focus_allowed(app: &App) -> bool {
-    let w = &app.window;
-    w.focus.get() == Focus::Page && w.may_focus() && active_elsewhere(app).is_none()
+    focus_allowed(app, Focus::Page)
 }
 
-/// La page a reçu le clavier, par un clic ou à la demande d'AERO.
-pub fn page_focused(app: &App) {
-    app.window.focus.set(Focus::Page);
+/// De même pour le panneau de l'assistant.
+pub fn chat_focus_allowed(app: &App) -> bool {
+    focus_allowed(app, Focus::Chat)
+}
+
+fn focus_allowed(app: &App, to: Focus) -> bool {
+    let w = &app.window;
+    w.focus.get() == to && w.may_focus() && active_elsewhere(app).is_none()
+}
+
+/// La page, ou le panneau (`chat`), a reçu le clavier, par un clic ou à la demande d'AERO.
+pub fn page_focused(app: &App, chat: bool) {
+    let to = match chat {
+        false => Focus::Page,
+        true if app.state.borrow().chatting() => Focus::Chat,
+        // Un clic pendant qu'il se ferme : masqué, il rendra le clavier à la fenêtre, et elle à
+        // la page.
+        true => resting_focus(app),
+    };
+    app.window.focus.set(to);
     clear_shell_focus(app);
+}
+
+/// Le panneau de l'assistant paraît ou s'en va. `asked` : on l'a demandé ; sinon il ne fait que
+/// suivre l'onglet affiché, et le clavier reste où il est.
+pub fn chat_changed(app: &App, on: bool, asked: bool) {
+    let w = &app.window;
+    if !on && w.focus.get() == Focus::Chat {
+        // Avant de le masquer : Windows rendrait le clavier à la fenêtre, qui le lui redonnerait.
+        focus_page(app);
+    }
+    relayout(app);
+    let card = w.layout.borrow().card();
+    w.invalidate(card);
+    // SAFETY: même raison que dans `frame` ; sans animation, tout le panneau paraît ici.
+    unsafe { UpdateWindow(w.hwnd) };
+    w.animate();
+    if on && asked {
+        leave_shell(app, Focus::Chat);
+    }
+    if asked {
+        let news = if on {
+            "Assistant opened"
+        } else {
+            "Assistant closed"
+        };
+        accessibility::say(w.hwnd, tr(news));
+    }
+}
+
+/// Échap dans le panneau : arrête la réponse en cours, puis le ferme.
+pub fn leave_chat(app: &App) -> Command {
+    let state = app.state.borrow();
+    if app.assistant.desk(state.active()).talk.busy() {
+        Command::Assistant(ai::Act::Stop)
+    } else {
+        Command::ToggleAssistant
+    }
 }
 
 /// Vrai si une zone de la coque était désignée.
@@ -1070,7 +1182,7 @@ pub fn leave(app: &App, from: Option<Hit>, back: bool) {
     }
 }
 
-/// F6 : barre latérale, adresse, page.
+/// F6 : barre latérale, adresse, page, panneau de l'assistant.
 fn cycle_focus(app: &App, back: bool) {
     let w = &app.window;
     let first = {
@@ -1079,10 +1191,15 @@ fn cycle_focus(app: &App, back: bool) {
         // Repliée ou masquée, elle garde au moins son bouton.
         active.or_else(|| layout.next_focus(None, false))
     };
+    // Celui qui se ferme se voit encore ; en plein écran, celui qui est ouvert ne se voit pas.
+    let chat = w.layout.borrow().chat.w > 0.0 && app.state.borrow().chatting();
     let order = match (w.focus.get(), back) {
-        (Focus::Page, false) | (Focus::Address, true) => first,
+        (Focus::Page, false) | (Focus::Shell, true) if chat => {
+            return leave_shell(app, Focus::Chat);
+        }
+        (Focus::Page | Focus::Chat, false) | (Focus::Address, true) => first,
         (Focus::Shell, false) | (Focus::Page, true) => Some(Hit::Address),
-        (Focus::Address, false) | (Focus::Shell, true) => None,
+        (Focus::Address, false) | (Focus::Shell | Focus::Chat, true) => None,
     };
     match order {
         Some(Hit::Address) => begin_edit(app),
@@ -1096,25 +1213,80 @@ fn cycle_focus(app: &App, back: bool) {
 /// Ouvre la saisie d'adresse, texte entièrement sélectionné.
 pub fn begin_edit(app: &App) {
     let w = &app.window;
-    if w.view.borrow().editing {
-        if w.naming.take().is_some() {
-            fill_address(app);
-            show_command_bar(app);
-        }
+    if w.view.borrow().editing && w.naming.get().is_none() {
         return w.address.open();
     }
-    if w.page_fullscreen.get().is_some() {
-        return;
+    open_bar(app, own_finder(app));
+}
+
+/// Destination du réglage, ou celle de la question à laquelle répond la page affichée.
+fn own_finder(app: &App) -> Finder {
+    let state = app.state.borrow();
+    match state.active().and_then(Tab::question) {
+        Some(_) => Finder::Aero,
+        None => state.options.finder,
     }
-    // En plein écran (F11), la barre d'adresse revient avec la fenêtre.
-    set_fullscreen(app, false);
-    clear_shell_focus(app);
-    w.focus.set(Focus::Address);
-    fill_address(app);
-    w.view.borrow_mut().editing = true;
-    relayout(app);
+}
+
+fn open_bar(app: &App, finder: Finder) {
+    let w = &app.window;
+    // Un menu qui se ferme rend le clavier : avant la barre, il ne lui prend rien.
+    if suggestions(app).is_none() {
+        close_menu(app);
+    }
+    w.search.finder.set(finder);
+    if w.view.borrow().editing {
+        w.naming.set(None);
+        fill_address(app);
+    } else {
+        if w.page_fullscreen.get().is_some() {
+            return;
+        }
+        // En plein écran (F11), la barre d'adresse revient avec la fenêtre.
+        set_fullscreen(app, false);
+        clear_shell_focus(app);
+        w.focus.set(Focus::Address);
+        fill_address(app);
+        w.view.borrow_mut().editing = true;
+        relayout(app);
+    }
     w.address.open();
-    show_command_bar(app);
+    show_command_bar(app, Keep::First);
+    if w.naming.get().is_none() {
+        // Où mène Entrée se voit : cela s'entend aussi.
+        accessibility::say(w.hwnd, &says(finder));
+    }
+    // Sur un nouvel onglet, la barre se pose sur le champ de la page : elle revient en haut.
+    let blank = |tab: &&Tab| tab.is_blank();
+    let blank = app.state.borrow().active().filter(blank).map(|t| t.id);
+    if let Some(tab) = blank {
+        app.tabs.patch(tab, "scrollTo(0,0)");
+    }
+}
+
+/// Envoie la recherche en cours à cette destination, ou ouvre la barre sur elle.
+fn search_with(app: &App, finder: Finder) {
+    let w = &app.window;
+    if !w.view.borrow().editing || w.naming.get().is_some() {
+        return open_bar(app, finder);
+    }
+    w.search.finder.set(finder);
+    w.address.set_hint(tr(finder.hint()));
+    show_command_bar(app, Keep::Rank);
+    accessibility::say(w.hwnd, &says(finder));
+}
+
+/// Tab dans le champ passe à la destination suivante (ADR-017). Un nom n'en a pas : Tab le quitte.
+pub fn next_finder(app: &App, back: bool) {
+    let w = &app.window;
+    if w.naming.get().is_some() {
+        return leave(app, Some(Hit::Address), back);
+    }
+    let chosen = w.search.finder.get();
+    let all = Finder::ALL;
+    let at = all.iter().position(|&f| f == chosen).unwrap_or(0);
+    let step = if back { all.len() - 1 } else { 1 };
+    search_with(app, all[(at + step) % all.len()]);
 }
 
 /// Ouvre le champ sur le nom d'un groupe ou d'un espace.
@@ -1131,7 +1303,8 @@ pub fn ask_name(app: &App, named: Named) {
     }
 }
 
-/// Met dans le champ l'adresse de l'onglet affiché, ou le nom à changer.
+/// Met dans le champ l'adresse de l'onglet affiché, la question à laquelle il répond, ou le nom à
+/// changer.
 fn fill_address(app: &App) {
     let w = &app.window;
     let naming = w.naming.get();
@@ -1140,14 +1313,17 @@ fn fill_address(app: &App) {
         let tab = state.active().filter(|t| !t.is_blank());
         match naming {
             Some(named) => state.name_of(named).map(str::to_string),
-            None => tab.map(|t| without_credentials(t.shown_url())),
+            None => tab.map(|t| {
+                let own = || without_credentials(t.shown_url());
+                t.question().unwrap_or_else(own)
+            }),
         }
         .unwrap_or_default()
     };
     w.address.set_hint(tr(match naming {
         Some(Named::Address(_)) => "Address",
         Some(_) => "Name",
-        None => "Search or enter an address",
+        None => w.search.finder.get().hint(),
     }));
     w.address.set_text(&text);
     w.view.borrow_mut().typed = text.is_empty();
@@ -1160,6 +1336,8 @@ fn end_edit(app: &App) {
         return;
     }
     w.naming.set(None);
+    forget_guesses(app);
+    w.search.memory.take();
     close_suggestions(app);
     w.address.hide();
     frame_field(app, false);
@@ -1181,7 +1359,7 @@ pub fn submit(app: &App, new_tab: bool) {
         Some(named) => Some(Command::Rename(named, text)),
         None => suggestions(app)
             .and_then(|popup| popup.selected())
-            .or_else(|| normalize_user_input(&text).map(Command::Navigate)),
+            .or_else(|| aim(&text, app.window.search.finder.get()).map(Command::Navigate)),
     };
     focus_page(app);
     match command {
@@ -1216,27 +1394,120 @@ pub fn step_suggestion(app: &App, back: bool) {
 /// L'utilisateur a modifié l'adresse.
 fn update_suggestions(app: &App) {
     app.window.view.borrow_mut().typed = true;
-    show_command_bar(app);
+    await_guesses(app);
+    show_command_bar(app, Keep::First);
+}
+
+/// Oublie les prédictions montrées, et n'attend plus celles qui sont demandées.
+fn forget_guesses(app: &App) {
+    let search = &app.window.search;
+    search.turn.set(search.turn.get().wrapping_add(1));
+    search.guesses.take();
+    // SAFETY: fenêtre vivante ; sans effet si la minuterie est éteinte.
+    unsafe { KillTimer(app.window.hwnd, TIMER_GUESS) };
+}
+
+/// Montre les prédictions déjà connues de cette saisie, et demandera les autres à la première pause.
+fn await_guesses(app: &App) {
+    forget_guesses(app);
+    let (w, search) = (&app.window, &app.window.search);
+    let text = w.address.text();
+    let wanted = w.naming.get().is_none() && app.state.borrow().options.predict;
+    if !wanted || !guess::may_send(&text) {
+        return;
+    }
+    let (list, known) = {
+        let mut memory = search.memory.borrow_mut();
+        (memory.show(&text), memory.has(&text))
+    };
+    search.guesses.replace(list);
+    if !known {
+        // SAFETY: fenêtre vivante ; un nouvel appel remplace le délai en cours.
+        unsafe { SetTimer(w.hwnd, TIMER_GUESS, GUESS_DELAY, None) };
+    }
+}
+
+/// Demande les prédictions du moteur choisi. Ni la saisie ni la réponse ne vont au journal.
+fn ask_guesses(app: &App) {
+    let turn = app.window.search.turn.get();
+    let text = app.window.address.text();
+    let Some(url) = guess::url(engine(), text.trim(), french()) else {
+        return;
+    };
+    let ask = move || {
+        let call = Call {
+            url: &url,
+            // Ecosia refuse une demande qui n'en a pas.
+            headers: "Accept: */*\r\n",
+            patience: Some(4),
+            ..Call::default()
+        };
+        net::text(call, 64 * 1024)
+    };
+    app.work(ask, move |app, reply| {
+        let search = &app.window.search;
+        // Une frappe a suivi, ou la barre s'est fermée.
+        let Some(reply) = reply.filter(|_| search.turn.get() == turn) else {
+            return;
+        };
+        let list = guess::read(&reply, &text);
+        search.memory.borrow_mut().keep(&text, list.clone());
+        // Une ligne est désignée : la prochaine frappe montrera celles-ci.
+        if suggestions(app).is_some_and(|popup| !popup.held()) {
+            search.guesses.replace(list);
+            show_command_bar(app, Keep::Command);
+        }
+    });
+}
+
+/// Place de la barre de commande : sur le champ d'un nouvel onglet, sinon en haut de la page.
+fn command_place(app: &App) -> Rect {
+    let blank = app.state.borrow().active().is_some_and(Tab::is_blank);
+    app.window.layout.borrow().command(blank)
+}
+
+/// Ligne qu'Entrée choisit quand la barre de commande change.
+enum Keep {
+    /// La première : la saisie a changé.
+    First,
+    /// La même commande, où qu'elle soit passée.
+    Command,
+    /// Le même rang : la destination a changé, et avec elle la commande de chaque ligne.
+    Rank,
 }
 
 /// Ouvre la barre de commande autour du champ, ou l'accorde à la saisie et à la fenêtre.
-fn show_command_bar(app: &App) {
+fn show_command_bar(app: &App, keep: Keep) {
     let _span = span("command_bar");
     let w = &app.window;
-    let (typed, bar) = (w.view.borrow().typed, w.layout.borrow().command());
-    let content = if let Some(named) = w.naming.get() {
-        Content::menu(menu::naming_bar(named, bar.w), None)
+    let (typed, bar) = (w.view.borrow().typed, command_place(app));
+    let popup = suggestions(app);
+    // Une adresse pas encore modifiée n'a rien à proposer ; une question se repose, ici ou ailleurs.
+    let text = if typed {
+        w.address.text()
     } else {
-        let list = if typed {
-            suggest(&app.state.borrow(), &w.address.text())
-        } else {
-            Vec::new()
-        };
-        let first = (!list.is_empty()).then_some(0);
-        Content::menu(menu::command_bar(list, bar.w), first)
+        let state = app.state.borrow();
+        state.active().and_then(Tab::question).unwrap_or_default()
     };
+    let menu = if let Some(named) = w.naming.get() {
+        menu::naming_bar(named, bar.w)
+    } else {
+        let (state, finder) = (app.state.borrow(), w.search.finder.get());
+        let list = suggest(&state, &text, finder, &w.search.guesses.borrow());
+        menu::command_bar(list, finder, bar.w)
+    };
+    let layout = menu.layout();
+    let line = popup.as_ref().and_then(|popup| match keep {
+        Keep::First => None,
+        Keep::Command => {
+            let kept = popup.selected()?;
+            layout.targets.iter().position(|t| t.command == kept)
+        }
+        Keep::Rank => popup.same_rank(&layout),
+    });
+    let content = Content::menu(menu, line.or_else(|| layout.step(None, false)));
     let at = w.to_screen(bar.x, bar.y);
-    match suggestions(app) {
+    match popup {
         Some(popup) => popup.set_content(&w.gfx, content, at),
         None => {
             let popup = open_popup(app, w.hwnd, Kind::Suggestions, None, content, |_| at);
@@ -1249,10 +1520,12 @@ fn show_command_bar(app: &App) {
 /// ouverture ne coûte pas plus que les suivantes.
 fn rehearse(app: &App) {
     let w = &app.window;
-    let width = w.layout.borrow().command().w;
-    for list in [Vec::new(), suggest(&app.state.borrow(), "a")] {
-        let first = (!list.is_empty()).then_some(0);
-        let content = Content::menu(menu::command_bar(list, width), first);
+    let width = command_place(app).w;
+    for typed in ["", "a"] {
+        let list = suggest(&app.state.borrow(), typed, Finder::Aero, &["a b".into()]);
+        let menu = menu::command_bar(list, Finder::Aero, width);
+        let first = menu.layout().step(None, false);
+        let content = Content::menu(menu, first);
         popup::rehearse(&w.gfx, &content, look(app), w.scale.get());
     }
 }
@@ -1260,7 +1533,7 @@ fn rehearse(app: &App) {
 /// La fenêtre a bougé : la barre de commande suit la page.
 fn follow_command_bar(app: &App) {
     if suggestions(app).is_some() {
-        show_command_bar(app);
+        show_command_bar(app, Keep::Command);
     }
 }
 
@@ -1323,7 +1596,7 @@ fn open_menu(
         on_screen(w.hwnd, place(size), size)
     });
     if let (Some(popup), Some(line)) = (&popup, first) {
-        accessibility::focused(popup.hwnd, Id::Line(line));
+        popup.announce(line);
     }
     *w.menu.borrow_mut() = popup;
     if let Some(hit) = anchor {
@@ -1369,7 +1642,7 @@ pub fn ask(app: &App, owner: HWND, menu: Menu) {
         };
         log_info!("unload_prompt_shown");
         if let Some(line) = leave {
-            accessibility::focused(popup.hwnd, Id::Line(line));
+            popup.announce(line);
         }
         *w.question.borrow_mut() = Some(popup);
     }
@@ -1589,7 +1862,14 @@ pub fn toast(app: &App, text: &'static str) {
     if !shown {
         hide_toast(app);
         let (width, height) = client_size(w.hwnd);
-        let corner = w.to_screen(width as f32 / w.scale.get(), height as f32 / w.scale.get());
+        let chat = w.layout.borrow().chat;
+        // Le panneau de l'assistant garde son coin : le message passe dans celui de la page.
+        let right = if chat.w > 0.0 {
+            chat.x
+        } else {
+            width as f32 / w.scale.get()
+        };
+        let corner = w.to_screen(right, height as f32 / w.scale.get());
         let gap = (20.0 * w.scale.get()).round() as i32;
         let place = |(tw, th)| (corner.0 - tw - gap, corner.1 - th - gap);
         *w.toast.borrow_mut() = open_popup(
@@ -1638,6 +1918,7 @@ pub fn run(app: &App, command: &Command) -> bool {
         Command::Quit => return app.tabs.close_windows(app),
         Command::Answer(leave) => app.tabs.answer(app, *leave),
         Command::FocusAddress => begin_edit(app),
+        Command::SearchWith(finder) => search_with(app, *finder),
         Command::CycleFocus { back } => cycle_focus(app, *back),
         Command::OpenMainMenu => {
             if let Some(r) = rect(Hit::Menu) {
@@ -1713,7 +1994,12 @@ pub fn run(app: &App, command: &Command) -> bool {
         }
         Command::CopyText(text) => copy(app, text),
         Command::PasteAndGo => {
-            let url = clipboard::read(w.hwnd).and_then(|text| normalize_user_input(&text));
+            let finder = if w.view.borrow().editing {
+                w.search.finder.get()
+            } else {
+                app.state.borrow().options.finder
+            };
+            let url = clipboard::read(w.hwnd).and_then(|text| aim(&text, finder));
             focus_page(app);
             if let Some(url) = url {
                 controller::command(Command::Navigate(url));
@@ -1724,6 +2010,19 @@ pub fn run(app: &App, command: &Command) -> bool {
             if !system::choose_default(w.hwnd) {
                 toast(app, "Windows Settings couldn’t be opened");
             }
+        }
+        Command::ToggleAssistant => {
+            // Rien ne se montre à côté d'une vidéo en plein écran, ni d'une page de réponse.
+            if w.page_fullscreen.get().is_some() || app.state.borrow().answering() {
+                return true;
+            }
+            // En plein écran (F11), il revient avec la fenêtre, comme la barre d'adresse.
+            let hidden = w.windowed.get().is_some();
+            set_fullscreen(app, false);
+            if !hidden || !app.state.borrow().chatting() {
+                return false;
+            }
+            leave_shell(app, Focus::Chat);
         }
         Command::Page(act) => app.tabs.act(act),
         Command::Download(id, handling) => app.downloads.handle(app, *id, *handling),
@@ -1913,7 +2212,8 @@ pub fn key(app: &App, key: u16, mods: Mods, repeat: bool) -> bool {
         };
         return true;
     }
-    if login_key(app, key, mods) {
+    // Ouverte pour un champ de la page, cette surface ne prend rien à ce qu'on tape à côté.
+    if app.window.focus.get() != Focus::Chat && login_key(app, key, mods) {
         return true;
     }
     // CEF laisse à l'application la sortie d'un plein écran demandé par la page.
@@ -2143,6 +2443,12 @@ fn key_down_in_shell(app: &App, code: u16, repeat: bool) -> bool {
             return true;
         }
         VK_ESCAPE => {
+            if w.focus.get() == Focus::Chat {
+                // Le panneau n'est pas encore prêt.
+                let command = leave_chat(app);
+                controller::command(command);
+                return true;
+            }
             // Rien n'est désigné dans la coque : la touche s'adresse à la page.
             if focus.is_none() {
                 controller::command(Command::Stop);
@@ -2401,6 +2707,11 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
                 }
                 app.tabs.hush(false);
             }
+            TIMER_GUESS => {
+                // SAFETY: minuterie à un coup.
+                unsafe { KillTimer(hwnd, TIMER_GUESS) };
+                ask_guesses(app);
+            }
             TIMER_TOAST => hide_toast(app),
             TIMER_DRAG => gestures::drag_scroll(app),
             TIMER_PEEK => gestures::peek(app),
@@ -2430,6 +2741,11 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
                 // SAFETY: minuterie à un coup.
                 unsafe { KillTimer(hwnd, TIMER_PAINT) };
                 app.tabs.painted();
+            }
+            TIMER_PANEL => {
+                // SAFETY: minuterie à un coup.
+                unsafe { KillTimer(hwnd, TIMER_PANEL) };
+                app.tabs.panel_painted();
             }
             _ => return None,
         },
@@ -2552,7 +2868,7 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
             // lettre s'adressait à une page qui n'est pas encore prête.
             let starts = wparam > 0x20 && wparam != 0x7F || wparam == 0x16;
             let focus = w.view.borrow().focus;
-            let shell = w.focus.get() != Focus::Page;
+            let shell = !matches!(w.focus.get(), Focus::Page | Focus::Chat);
             if starts && shell && matches!(focus, None | Some(Hit::Address)) {
                 begin_edit(app);
                 // Quand la page occupe tout l'écran, la saisie ne s'ouvre pas.
@@ -2583,6 +2899,7 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
         }
         WM_SETFOCUS => match w.focus.get() {
             Focus::Page => app.tabs.focus(),
+            Focus::Chat => app.tabs.focus_panel(false),
             // SAFETY: contrôle vivant.
             Focus::Address => unsafe {
                 SetFocus(w.address.hwnd);
@@ -2659,9 +2976,14 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
             w.scale.set(f32::from(dpi) / 96.0);
             w.address.set_scale(w.scale.get());
             set_icons(hwnd, &w.gfx, w.scale.get());
+            // Une surface garde l'échelle de son ouverture : la barre de commande se rouvre à la nouvelle.
+            close_suggestions(app);
             // SAFETY: `lparam` désigne le rectangle conseillé par Windows.
             move_window(hwnd, unsafe { *(lparam as *const RECT) });
             relayout(app);
+            if w.view.borrow().editing {
+                show_command_bar(app, Keep::First);
+            }
             w.invalidate_all();
         }
         WM_SETTINGCHANGE => {

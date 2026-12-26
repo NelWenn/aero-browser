@@ -112,6 +112,8 @@
 - **Second lancement** : l'ADR-008 est complétée. La fenêtre existante revient au premier plan et ouvre l'adresse reçue dans un nouvel onglet.
 
 ## ADR-017 : Base UI Automation écrite directement
+> Dans la barre, Tab change maintenant la destination de la recherche (ADR-041).
+
 - **Constat** : la coque est dessinée ; sans fournisseur UI Automation, un lecteur d'écran n'y voit qu'une fenêtre vide. UI_DESIGN demande cette base dès l'étape 1 (critères d'accessibilité), mais son plan la place à l'étape 5 : les critères l'emportent.
 - **Choix** : `src/window/accessibility.rs` décrit à la demande les zones déjà calculées pour le dessin et le clic : nom, rôle, état, rectangle, action par défaut, sélection et focus. Menus et suggestions exposent leurs lignes. Rien n'est calculé tant qu'aucun client n'interroge la fenêtre. Seule dépendance déclarée en plus : `windows-core`, déjà compilée avec `windows`, exigée par sa macro `#[implement]`.
 - **Nouvel onglet** : tant qu'aucune adresse n'est demandée, la fenêtre garde le clavier et la première lettre tapée ouvre la barre d'adresse, même si la page n'est pas prête. Le champ de la page n'a donc pas d'`autofocus`, conformément à la maquette 05 ; un clic l'active. La règle suit l'onglet : elle reprend si « Précédent » le rend vierge, et la barre d'adresse sort AERO du plein écran `F11`, où elle est masquée.
@@ -224,6 +226,7 @@
 - **Mesuré**, 15 sites ouverts à la suite, YouTube affiché, mémoire privée : version précédente 1 313 Mo après 50 s, Cruise 1 308 Mo, Glide 583 Mo après 65 s (8 processus au lieu de 16). Processeur : 10 à 12 % d'un cœur en Cruise, 1 à 4 % en Glide. En Cruise, le gain n'arrive donc qu'avec le temps ou quand la mémoire manque. Bascule entre trois onglets, médiane de 15 : 158 ms avant, 145 ms en Cruise.
 - **Essayé et écarté** : ramasser la mémoire des pages masquées (`HeapProfiler.collectGarbage`), aucun gain ; les geler (`Page.setWebLifecycleState`), 5 % au plus, contre une messagerie ou un minuteur arrêtés en arrière-plan ; `Memory.forciblyPurgeJavaScriptMemory`, qui détruit les scripts de la page.
 - **Limite** : un onglet déchargé se recharge en haut de page, sans son historique « Précédent ». Mesures à refaire sur un vrai PC.
+- **Couleurs** (26 décembre 2026) : le mode des petites machines de Chromium peint les pages en 16 nuances par couleur ; dégradés et ombres s'y tachaient. `disable-rgba-4444-textures` rend les couleurs entières. Mesuré avant et après sur deux sites, deux fois chacun : 190 puis 171 à 176 Mo avant, 190 à 194 puis 172 Mo après, aucun écart mesurable.
 
 ## ADR-028 : Reprise des favoris et de l'historique
 - **Demande** : reprendre automatiquement les données de Firefox, Chrome, Edge, Brave et Zen, ou un fichier choisi à la main (25 décembre 2026).
@@ -313,8 +316,8 @@
 - **Écarté** : geler les pages (`Page.setWebLifecycleState`), qui coupe les notifications et garde la mémoire.
 
 ## ADR-036 : Moteurs de recherche, et la place d'une IA
-- **Choix** : DuckDuckGo (par défaut), Google, Bing, Brave Search, Ecosia, Qwant, Startpage, Perplexity et Yahoo, dans Paramètres. Aucun compte, aucun code d'affiliation.
-- **Deux portes** : `navigation::Intent` dit si une saisie est une adresse (`Open`) ou une question (`Search`) ; toute recherche (barre, suggestion, page Nouvel onglet, clic droit) finit dans `navigation::search_url`. Une IA de recherche se branchera sur ces deux points.
+- **Choix** : Google (par défaut depuis le 26 décembre 2026, à la demande du propriétaire ; DuckDuckGo avant, et qui l'a déjà le garde), DuckDuckGo, Bing, Brave Search, Ecosia, Qwant, Startpage, Perplexity et Yahoo, dans Paramètres. Aucun compte, aucun code d'affiliation.
+- **Deux portes** : `navigation::Intent` dit si une saisie est une adresse (`Open`) ou une question (`Search`) ; toute recherche (barre, suggestion, page Nouvel onglet, clic droit) finit dans `navigation::search_url`. L'IA s'est branchée sur ces deux points (ADR-040).
 
 ## ADR-037 : Le verre
 - **Demande** : « une vraie belle transparence, un grain smooth, matcher le glassmorphism / liquid glass de Windows ».
@@ -337,3 +340,55 @@
 - **Rien d'oublié** : un test lit le code source et refuse tout texte passé à `tr`, `Toast` ou `Notice` sans traduction ; d'autres comparent chaque page et chaque menu dans les deux langues.
 - **Ce qui vient de l'utilisateur ne se traduit pas** : ses titres et ses noms portent `translate="no"`. Un espace créé garde le nom de sa langue de naissance.
 - **Paquet** : `locales\fr.pak` accompagne `en-GB.pak` ; `package.ps1` refuse un paquet sans lui.
+
+## ADR-040 : Une réponse écrite par une IA, avec de vraies sources
+- **Demande** : « comme Dia, une question posée et une IA répond avec les recherches qu'elle a faites sur internet, avec de vraies sources », et « ça doit être gratuit ».
+- **Choix** : AERO cherche lui-même sur le web, affiche les sources, puis les donne à un modèle gratuit d'OpenRouter, avec le compte gratuit de la personne (sans carte, 18 ans et plus, 50 questions par jour). La page `aero://ask/` montre le tout. C'est une destination de plus pour `navigation::Intent::Search` (ADR-036), pas un moteur.
+- **Pourquoi pas une clé dans AERO** : le dépôt est public et une clé partagée serait vidée en une heure. **Pourquoi pas un modèle sur le PC** : 2,6 Go à télécharger et 16 à 35 secondes avant le premier mot sur un processeur courant. **Pourquoi pas les services sans compte** : leurs conditions réutilisent les questions pour l'entraînement.
+- **Sources sans compte** : Parallel, puis Exa s'il ne répond pas. Ils ne reçoivent que la question, et la précédente pour une suite. Sans compte OpenRouter, la page montre donc déjà les sources. Leurs conditions pour un usage anonyme ne sont pas écrites noir sur blanc : à leur demander avant une diffusion large.
+- **La page lue ne part pas en recherche** : l'IA peut réclamer une recherche, mais jamais en choisir les mots, qu'une page aurait pu lui dicter ; seule la question de la personne part. Une question proposée par l'IA ne cherche que si elle ne reprend aucun mot parlant de la page (`Talk::offered`).
+- **Numéros** : une citation renvoie à une source qu'AERO a trouvée. Le modèle ne peut ni inventer un lien, ni afficher une image : `ai/prose.rs` n'écrit que des paragraphes, listes, tableaux et citations.
+- **Clé** : reçue par OAuth avec PKCE sur une adresse que la page de consentement rappelle et qu'AERO intercepte avant toute requête ; chiffrée par Windows (DPAPI) dans `ai.dat`, effacée par « Déconnecter ».
+- **Connexion** (26 décembre 2026) : « simplifier la démarche en un seul clic », puis « demander de connecter un compte Google pendant l'installation ». L'accueil a une deuxième étape, « Se connecter avec Google », facultative, reprise dans la carte de la page de réponse et dans Paramètres. OpenRouter n'offre aucun moyen de désigner Google dans l'adresse : sur sa page d'inscription, dans l'onglet qu'AERO vient d'ouvrir, un script constant (`ai::brain::ENTER`) appuie une fois sur son bouton Google, que la personne vient de choisir dans AERO. Un geste de sa part, quinze secondes ou un passage par un autre site l'arrêtent. Si OpenRouter change sa page, le script ne trouve rien et la page reste utilisable à la main. Chromium saute en silence une page quittée sans un geste de la personne : dans cet onglet seulement, `Retour` passe par l'historique de la page.
+- **Ce qu'AERO ne fait pas à la place de la personne** : choisir le compte, accepter les conditions, donner l'accord. La même connexion ouvre aussi les sites Google, puisqu'elle se fait dans le navigateur ; AERO n'a pas de compte à lui et ne lit rien de celui de Google.
+- **Au redémarrage** : l'onglet garde sa question, pas la réponse. AERO ne repose jamais une question de lui-même.
+- **Écarté** : deviner entre question et recherche. Entrée va à la destination choisie, visible en permanence.
+- **Serveur d'AERO, écarté** (26 décembre 2026, choix du propriétaire) : il éviterait de relier un compte, comme Dia, mais il faudrait payer chaque question (0,15 à 0,35 centime de dollar, estimé) et faire passer celles de tout le monde par AERO. Pour dépasser 50 questions par jour, 10 $ de crédit achetés une fois chez OpenRouter en donnent 1 000.
+
+## ADR-041 : Une barre qui prédit
+- **Demande** : « des prédictions basées sur les prédictions Google, une vraie barre de recherche avec option IA ».
+- **Remplace** les suggestions purement locales : rien ne partait pendant la frappe. Les prédictions viennent maintenant du moteur choisi, 110 ms après la dernière touche.
+- **Ce qui ne part jamais** : une adresse, un nom de groupe, un e-mail, une longue suite de chiffres (`ai::guess::may_send`). Un mot de passe tapé là par erreur est retenu s'il en a la forme ; un mot de passe fait d'un simple mot ne se reconnaît pas. Startpage n'en propose pas : rien n'est envoyé à un autre moteur à sa place. Un réglage coupe tout.
+- **Entrée ne ment pas** : la première ligne dit ce qu'elle fait. Une réponse tardive ne change jamais la ligne choisie au clavier.
+- **Tab** change la destination (AERO, le moteur, Google IA, ChatGPT) ; Échap et F6 sortent du champ, ce que Tab faisait depuis l'ADR-017.
+
+## ADR-042 : L'assistant de page
+- **Demande** : « un bouton en haut à droite, une petite fenêtre de chat, l'IA a le contexte de la page ».
+- **Choix** : un second navigateur CEF, `PANEL`, dans la carte de la page. Il affiche `aero://chat/` avec le même moteur de texte que la page de réponse : une conversation par onglet, la même aux deux endroits, en mémoire seulement. Refermé, il est détruit après un moment ; la conversation reste.
+- **Ce qui part** : rien à l'ouverture. Avec une question, le texte de la page (40 000 caractères au plus), et seulement vers un hébergeur qui ne garde rien (`zdr`). Une pastille dit « Lit cette page », avec une croix. Dès qu'une page a été lue, toute la suite de la conversation suit la même règle.
+- **Page hostile** : son texte est donné comme une donnée. Le modèle ne peut ni ouvrir, ni cliquer, ni envoyer. Un lien, une page ou une ligne de commande ne peuvent pas poser de question.
+
+## ADR-043 : ChatGPT est une destination
+- **Demande** : « si mon compte est configuré, il va ouvrir ChatGPT et faire la recherche demandée ».
+- **Choix** : ouvrir `chatgpt.com` avec la question et la recherche web demandée. AERO sait si une session existe au seul nom d'un cookie ; sa valeur n'est ni lue, ni gardée, ni journalisée.
+- **Limite** : quand on est connecté, ChatGPT remplit la question et attend une pression sur Entrée. C'est une protection d'OpenAI ; AERO ne la contourne pas et le dit dans Paramètres.
+- **Écarté** : « Sign in with ChatGPT » pour répondre dans AERO. Les comptes gratuits y sont refusés en pratique.
+
+## ADR-044 : Une réponse sans attendre
+- **Demande** : « les modèles gratuits sont très demandés, donc j'ai pas de réponse », « un bouton pour passer la recherche par notre compte ChatGPT, pas par l'API », « l'IA de Google ne pourrait pas avoir une option gratuite ? ».
+- **Ce qui se passait** : d'abord un refus (429), après lequel AERO abandonnait. Puis, GLM 5.3 mis en premier, un silence : OpenRouter acceptait (200) et rien ne s'écrivait pendant 91 s. OpenRouter passe au modèle suivant après un refus, jamais après un silence, et aucun réglage ne le lui demande.
+- **Choix** : quatre destinations toujours proposées, AERO, le moteur, **Google IA** et **ChatGPT**. Les deux dernières ouvrent leur propre site avec la question ; elles sont gratuites et ne demandent ni compte ni clé ; Google IA cite ses sources. Elles sont dans la barre, sur la page Nouvel onglet, à côté de chaque réponse et dans l'assistant. Elles reçoivent la question, et la précédente pour une suite, jamais la page lue. Une question proposée par l'IA qui reprend des mots d'une page n'y part pas non plus : même règle que pour la recherche web (`Talk::offered`).
+- **Trois essais, minutés par AERO** (`brain::tries`) : INTELLECT-4, puis Gemma 4, huit secondes de silence au plus chacun, puis GLM 5.3, quarante-cinq. Un refus, un silence, un modèle retiré ou interdit par le compte passe au suivant ; la limite par minute du compte, non. D'après OpenRouter, un appel refusé compte dans les 50 du jour : AERO écrit « jusqu'à 50 ». Une réponse vide passe aussi au suivant. Il est refait à partir de l'état du moment : une page retirée ou un compte déconnecté entre-temps ne repartent pas. Ensuite, « Demander à Google IA » devient le bouton principal.
+- **Mesures du 26 décembre 2026, au soir**, sans clé, par une passerelle publique : INTELLECT-4 écrit en 0,6 à 1,7 s mais refuse par vagues (9 appels sur 12, puis 10 sur 10) ; Nemotron 3.5 répond en 0,4 à 0,9 s, 20 fois sur 20 ; Flint a mis 40 s. Chiffres publics d'OpenRouter pour GLM : début en 3,6 s une fois sur deux, plus de 24 s une fois sur dix.
+- **Le prix de la vitesse** : d'après OpenRouter, l'hébergeur d'INTELLECT-4 garde les questions et peut s'entraîner dessus (ses propres conditions disent le contraire) ; Gemma les garde 55 jours sans s'entraîner ; GLM ne garde rien. AERO le dit avant la connexion et dans les Paramètres. Une question avec une page ne part toujours que chez GLM, même si c'est plus lent.
+- **Nemotron, écarté malgré sa fiabilité** : les conditions d'essai de NVIDIA excluent la production et les données personnelles. **Particle-1**, écarté : ses conditions excluent les particuliers.
+- **Journal** : `assistant_answer` nomme l'hébergeur qui a refusé, la limite du compte, un silence ou un modèle interdit par le compte (`policy`), avec le délai du premier mot, jamais la question.
+- **API Gemini, écartée** : son offre gratuite n'est pas permise pour une application proposée en Europe, ses conditions y imposent l'offre payante. Le Mode IA de Google est, lui, ouvert à tous sur son site. AERO ne recopie pas sa réponse dans sa propre page.
+- **OVHcloud, écarté** : sans compte, il refuse plus de 1 000 caractères, et AERO en envoie vingt fois plus. **Vireonix**, rapide et sans compte, écarté : opérateur inconnu, qui s'entraîne sur les questions. **AI Horde**, écarté : attente et bénévoles inconnus.
+- **Pour plus tard** : Cloudflare Workers AI avec le compte de chacun (90 à 180 réponses par jour, estimé), s'il existe un domaine à AERO ; un modèle sur le PC (Gemma 4 E2B, 2,6 Go), la seule solution qui ne dépende de personne.
+
+## ADR-045 : Sans la bulle de connexion des sites (FedCM)
+- **Ce qui se passait** : ChatGPT faisait tomber AERO, cinq secondes après son ouverture, chez une personne connectée à Google. Tout site qui affiche la bulle « Continuer en tant que… » était touché, 0.3.0 comprise.
+- **Cause** : pour dessiner cette bulle, Chromium 158 demande la fenêtre Chrome qui entoure la page. Les pages d'AERO sont en style Alloy, sans cette fenêtre : pointeur nul, `libcef.dll+0x59d27d8`. Défaut connu de CEF (chromiumembedded/cef#4373). Reproduit à la même adresse avec un faux service de connexion sur `localhost`.
+- **Choix** : `FedCm` est désactivé au démarrage. Le site voit que la fonction n'existe pas et montre son bouton de connexion habituel. À réactiver quand AERO passera à une version de CEF corrigée, après avoir rejoué l'essai.
+- **Vérifié** : le même essai tient, et 33 autres fonctions qui ouvrent une bulle ou un sélecteur (clés d'accès, micro, partage, paiement, USB, fichiers…) aussi.

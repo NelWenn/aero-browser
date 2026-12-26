@@ -17,6 +17,7 @@ use crate::settings::{AeroSettings, LOCALES};
 use crate::{log_debug, log_error, log_info};
 
 pub mod app;
+pub mod chatgpt;
 pub mod downloads;
 pub mod forms;
 pub mod handler;

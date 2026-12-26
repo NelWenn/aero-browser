@@ -1,11 +1,13 @@
-//! Accueil du premier lancement : six étapes devant une même image, la marée (`ui::tide`), que
+//! Accueil du premier lancement : sept étapes devant une même image, la marée (`ui::tide`), que
 //! dessine `tide.js`. Toutes les étapes sont dans la page ; le script montre celle de l'adresse.
 //! Tout peut être passé, et tout se retrouve ensuite dans les Paramètres.
 
 use std::fmt::Write as _;
 
 use super::actions::{href, live};
+use super::manage::button;
 use super::{Snapshot, passwords, setup};
+use crate::ai::{Mind, brain};
 use crate::app::state::{Flight, Progress};
 use crate::json::quote;
 use crate::navigation::{Page, query_param};
@@ -15,6 +17,7 @@ use crate::ui::theme::{self, Ink, Rgba, WorkspaceColor};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     Hello,
+    Google,
     Import,
     Passwords,
     Look,
@@ -23,8 +26,9 @@ pub enum Step {
 }
 
 impl Step {
-    pub const ALL: [Step; 6] = [
+    pub const ALL: [Step; 7] = [
         Step::Hello,
+        Step::Google,
         Step::Import,
         Step::Passwords,
         Step::Look,
@@ -36,6 +40,7 @@ impl Step {
     fn key(self) -> &'static str {
         match self {
             Step::Hello => "hello",
+            Step::Google => "google",
             Step::Import => "import",
             Step::Passwords => "passwords",
             Step::Look => "look",
@@ -54,7 +59,11 @@ impl Step {
         match self {
             Step::Hello => (
                 "This is AERO",
-                "A fast, calm browser for Windows. Five short steps follow, and all of them can wait.",
+                "A fast, calm browser for Windows. Six short steps follow, and all of them can wait.",
+            ),
+            Step::Google => (
+                "Sign in with Google",
+                "Once, for your Google sites and for AERO’s answers. You type your password on Google’s own page.",
             ),
             Step::Import => (
                 "Import from another browser",
@@ -194,13 +203,21 @@ pub fn css(data: &Snapshot) -> String {
 }
 
 pub fn page(data: &Snapshot) -> String {
+    let accept = format!("Accept in the {} tab", brain::NAME);
+    let connected = format!("Your {} account is connected.", brain::NAME);
     let steps = Step::ALL.iter().enumerate().map(|(at, &step)| {
-        let (title, mut text) = step.text();
-        if step == Step::Passwords && data.passwords.open {
-            text = "AERO encrypts them for your Windows account, and fills in each one only on its own site. Set up Windows Hello, and it will also check that it is you.";
-        }
+        let (title, text) = match (step, data.desk.mind) {
+            (Step::Google, Mind::Linking) => (&*accept, "AERO brings you back here once it is done."),
+            (Step::Google, Mind::Ready(_)) => ("AERO can answer you", &*connected),
+            (Step::Passwords, _) if data.passwords.open => (
+                step.text().0,
+                "AERO encrypts them for your Windows account, and fills in each one only on its own site. Set up Windows Hello, and it will also check that it is you.",
+            ),
+            _ => step.text(),
+        };
         let content = match step {
             Step::Hello => String::new(),
+            Step::Google => google(data),
             Step::Import => setup::sources(data),
             Step::Passwords => passwords::import(data),
             Step::Look => look(data),
@@ -208,6 +225,7 @@ pub fn page(data: &Snapshot) -> String {
             Step::Ready => ready(data),
         };
         let skips = match step {
+            Step::Google => !matches!(data.desk.mind, Mind::Ready(_)),
             Step::Import => !(data.sources.iter()).any(|s| matches!(s.progress, Progress::Done(_))),
             Step::Passwords => data.passwords.logins.is_empty(),
             _ => false,
@@ -234,6 +252,42 @@ pub fn page(data: &Snapshot) -> String {
         )
     });
     steps.collect()
+}
+
+/// Une connexion, deux usages. Le compte de l'IA naît de celui de Google : autant le dire ici.
+fn google(data: &Snapshot) -> String {
+    let link = |class: &str, way: &str, label: &str| button(data, class, ("link", way), label);
+    let act = |links: String| format!("<div class=\"account\">{links}</div>");
+    let name = brain::NAME;
+    let account = format!(
+        "They come from {name}. Its free account is created with your Google one: up to 50 questions a day, no card, 18 and over."
+    );
+    let shared = format!(
+        "Google gives {name} your name, email address and picture, once you agree. The company that runs the model may keep your questions and learn from them."
+    );
+    match data.desk.mind {
+        Mind::Missing => {
+            act(link("primary", "google", "Continue with Google")
+                + &link("", "", "GitHub or email"))
+                + &keys([
+                    ("Google sites", "Gmail, YouTube and Drive open signed in."),
+                    ("AERO’s answers", &account),
+                    ("What is shared", &shared),
+                ])
+        }
+        Mind::Linking => act(link("", "", "Show the tab")),
+        // À quoi ça sert désormais.
+        Mind::Ready(_) => keys([
+            ("Ctrl+L", "Then Tab, to have AERO answer a search"),
+            ("Ctrl+Shift+A", "Asks about the page you are reading"),
+        ]),
+    }
+}
+
+/// Un mot ou une touche, et ce qu'il y a à en savoir.
+fn keys<const N: usize>(keys: [(&str, &str); N]) -> String {
+    let keys = keys.map(|(key, help)| format!("<dt>{key}</dt><dd>{help}</dd>"));
+    format!("<dl class=\"keys\">{}</dl>", keys.concat())
 }
 
 /// Les six couleurs d'AERO, chacune en goutte d'encre, puis le reste de l'apparence.
@@ -320,7 +374,7 @@ fn flights(data: &Snapshot) -> String {
 
 /// Dernière étape : le navigateur par défaut, les mises à jour, et l'essentiel en quatre gestes.
 fn ready(data: &Snapshot) -> String {
-    let keys = [
+    let keys = keys([
         ("Ctrl+L", "Search, an address, or an open tab"),
         ("Ctrl+D", "Add this page to your favourites"),
         (
@@ -328,11 +382,9 @@ fn ready(data: &Snapshot) -> String {
             "Show the sidebar in full, compact, or not at all",
         ),
         ("Ctrl+Shift+G", "Glide, before a game for instance"),
-    ]
-    .map(|(key, help)| format!("<dt>{key}</dt><dd>{help}</dd>"))
-    .concat();
+    ]);
     format!(
-        "{}{}<dl class=\"keys\">{keys}</dl>",
+        "{}{}{keys}",
         setup::default_browser(data),
         setup::update_policy(data)
     )

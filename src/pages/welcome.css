@@ -7,7 +7,7 @@
 .tide { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; }
 .told { position: fixed; opacity: 0; pointer-events: none; }
 .welcome .step { --wide: 560px; display: none; position: fixed; left: var(--left); top: 0; width: min(var(--wide), max(52vw, 320px), 100vw - 2 * var(--left)); height: 100vh; margin: 0; padding-top: var(--top); flex-direction: column; }
-:root[data-step=hello] .step.hello, :root[data-step=import] .step.import, :root[data-step=passwords] .step.passwords,
+:root[data-step=hello] .step.hello, :root[data-step=google] .step.google, :root[data-step=import] .step.import, :root[data-step=passwords] .step.passwords,
 :root[data-step=look] .step.look, :root[data-step=flight] .step.flight, :root[data-step=ready] .step.ready { display: flex; }
 .welcome .hello { --wide: 760px; }
 .welcome .ready { padding-bottom: clamp(24px, 5vh, 44px); }
@@ -57,6 +57,10 @@
 .welcome [type=range]::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: linear-gradient(90deg, var(--flap), var(--ink)) 0 0 / calc(11px + (100% - 22px) * var(--v, 0)) 100% no-repeat, color-mix(in srgb, var(--text) 10%, transparent); }
 .welcome [type=range]::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -6px; border-radius: 11px; box-shadow: 0 2px 7px color-mix(in srgb, var(--ink) 55%, transparent); }
 
+/* Compte */
+.account { display: flex; flex-wrap: wrap; gap: 10px; }
+.welcome .account .button { height: 42px; padding: 0 20px; border-radius: 21px; font-size: 14px; }
+
 /* Marches à suivre */
 .welcome .guides summary { min-height: 48px; padding: 0; }
 .welcome .guides summary svg { color: var(--secondary); }
@@ -88,7 +92,7 @@ a.flight p { grid-column: 2; max-width: 34ch; font-size: 14px; line-height: 21px
 .figure small { display: block; margin-top: 4px; font-size: 13px; line-height: 21px; }
 
 /* Gestes */
-.keys { grid-template-columns: max-content 1fr; gap: 0 22px; margin-top: 16px; padding: 0; border-radius: 0; background: none; line-height: 18px; }
+.keys { grid-template-columns: max-content 1fr; gap: 0 22px; margin-top: 16px; padding: 0; border-radius: 0; background: none; box-shadow: none; line-height: 18px; }
 .keys > * { padding: 6px 0; }
 .keys dt { color: var(--text); font-weight: 600; font-size: 13px; }
 .keys dd { font-weight: 400; font-size: 13px; color: var(--secondary); }

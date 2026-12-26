@@ -5,6 +5,7 @@
 //! redessine donc rien.
 
 use std::cell::{Cell, RefCell};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ptr;
 use std::rc::Rc;
 
@@ -198,9 +199,16 @@ pub struct Popup {
     fade: Cell<Anim>,
     closing: Cell<bool>,
     motion: bool,
-    /// Instant de l'ouverture (ms) et position de la souris à ce moment.
+    /// Lumière du champ, sa durée d'apparition et sa force dans la dernière image.
+    glow: Cell<Anim>,
+    dusk: f32,
+    light: Cell<f32>,
+    /// Instant de l'ouverture (ms).
     opened: Cell<f64>,
-    pointer: (i32, i32),
+    /// Position de la souris au dernier changement de contenu, et dernier instant (ms) où un tel
+    /// changement a mis autre chose sous elle.
+    pointer: Cell<(i32, i32)>,
+    stirred: Cell<f64>,
 }
 
 thread_local! {
@@ -230,6 +238,7 @@ impl Popup {
         place: impl FnOnce((i32, i32)) -> (i32, i32),
     ) -> Option<Rc<Self>> {
         let class = wide(CLASS);
+        let dusk = if motion { anim::STATE } else { 0.0 };
         // La barre de commande entoure un champ Windows, qui ne sait pas se fondre avec elle.
         let motion = motion && kind != Kind::Suggestions;
         let ex_style = WS_EX_LAYERED
@@ -270,6 +279,8 @@ impl Popup {
         }
         let scale = scale_of(owner);
         let duration = if motion { anim::OVERLAY_IN } else { 0.0 };
+        // La lumière arrive avec la barre : la page dessous porte déjà la sienne.
+        let glow = Anim::fixed(f32::from(content.lit()));
         let popup = Rc::new(Self {
             hwnd,
             owner,
@@ -284,8 +295,12 @@ impl Popup {
             fade: Cell::new(Anim::new(0.0, 1.0, now(), duration).along(anim::ENTER)),
             closing: Cell::new(false),
             motion,
+            glow: Cell::new(glow),
+            dusk,
+            light: Cell::new(0.0),
             opened: Cell::new(now()),
-            pointer: cursor(),
+            pointer: Cell::new(cursor()),
+            stirred: Cell::new(f64::MIN),
         });
         OPEN.with_borrow_mut(|open| open.push(Rc::clone(&popup)));
         let size = popup.content.borrow().size(gfx);
@@ -305,7 +320,7 @@ impl Popup {
             } else {
                 ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             }
-            if motion {
+            if motion || !glow.done(now()) {
                 clock::start(hwnd);
             }
         }
@@ -319,10 +334,12 @@ impl Popup {
     /// Redessine le contenu puis le présente.
     fn render(&self, gfx: &Gfx) {
         let _span = span("popup");
+        self.light.set(self.glow.get().value(now()));
         let drawn = compose(
             gfx,
             &self.content.borrow(),
             self.look.get(),
+            self.light.get(),
             self.scale,
             &mut self.surface.borrow_mut(),
         );
@@ -372,9 +389,48 @@ impl Popup {
 
     /// Remplace le contenu ; `origin` : coin haut-gauche du panneau à l'écran.
     pub fn set_content(&self, gfx: &Gfx, content: Content, origin: (i32, i32)) {
+        let (pointer, before, lines) = (cursor(), self.under(), self.ids());
+        let mut glow = self.glow.get();
+        glow.retarget(f32::from(content.lit()), now(), self.dusk);
+        self.glow.set(glow);
         *self.content.borrow_mut() = content;
         self.origin.set(origin);
+        self.pointer.set(pointer);
+        if self.under() != before {
+            self.stirred.set(now());
+        }
         self.render(gfx);
+        if !glow.done(now()) {
+            clock::start(self.hwnd);
+        }
+        if self.ids() != lines {
+            accessibility::rearranged(self.hwnd);
+        }
+    }
+
+    /// Largeur du panneau, en DIP.
+    pub fn width(&self, gfx: &Gfx) -> f32 {
+        self.content.borrow().size(gfx).0
+    }
+
+    /// Commande de la ligne qui se trouve sous la souris.
+    fn under(&self) -> Option<Command> {
+        let ((x, y), (left, top)) = (cursor(), self.origin.get());
+        let side = self.margin.get();
+        self.command(self.hit((x - left + side, y - top + side))?)
+    }
+
+    /// Une ligne est désignée par la personne, et non d'avance : ce qui arrive du réseau n'y touche pas.
+    pub fn held(&self) -> bool {
+        match &*self.content.borrow() {
+            Content::Menu {
+                layout,
+                selected,
+                hovered,
+                ..
+            } => hovered.is_some() || *selected != layout.step(None, false),
+            _ => false,
+        }
     }
 
     pub fn set_look(&self, gfx: &Gfx, look: Look) {
@@ -431,6 +487,15 @@ impl Popup {
         self.command(self.chosen()?)
     }
 
+    /// Ligne de `next` au même rang que celle que la touche Entrée choisit.
+    pub fn same_rank(&self, next: &MenuLayout) -> Option<usize> {
+        let line = self.chosen()?;
+        match &*self.content.borrow() {
+            Content::Menu { .. } => next.same_rank(line),
+            _ => None,
+        }
+    }
+
     /// Désigne une ligne au clavier. Dans un menu, la souris perd la sienne.
     fn select(&self, gfx: &Gfx, next: impl FnOnce(&MenuLayout, Option<usize>) -> Option<usize>) {
         let (changed, target) = match &mut *self.content.borrow_mut() {
@@ -453,7 +518,7 @@ impl Popup {
         if changed {
             self.render(gfx);
             if let Some(index) = target.filter(|_| self.takes_keyboard()) {
-                accessibility::focused(self.hwnd, Id::Line(index));
+                self.announce(index);
             }
         }
     }
@@ -510,11 +575,21 @@ impl Popup {
         }
     }
 
-    /// Nombre de lignes activables.
-    pub fn lines(&self) -> usize {
-        match &*self.content.borrow() {
-            Content::Menu { layout, .. } => layout.targets.len(),
-            _ => 0,
+    /// Identité d'une ligne activable pour les lecteurs d'écran.
+    pub fn id(&self, index: usize) -> Option<Id> {
+        let mut hasher = DefaultHasher::new();
+        format!("{:?}", self.command(index)?).hash(&mut hasher);
+        Some(Id::Line(index, hasher.finish()))
+    }
+
+    pub fn ids(&self) -> Vec<Id> {
+        (0..).map_while(|index| self.id(index)).collect()
+    }
+
+    /// Annonce la ligne qui vient de recevoir le clavier.
+    pub fn announce(&self, index: usize) {
+        if let Some(id) = self.id(index) {
+            accessibility::focused(self.hwnd, id);
         }
     }
 
@@ -591,21 +666,30 @@ impl Popup {
         }
     }
 
-    /// Vrai tant que la surface vient de s'ouvrir.
+    /// Vrai tant que la surface vient de s'ouvrir, ou de changer sous une souris qui n'a pas bougé
+    /// depuis : la personne vise encore ce qu'elle voyait.
     fn settling(&self) -> bool {
-        matches!(self.kind, Kind::Question | Kind::Suggestions) && now() - self.opened.get() < SETTLE
+        let fresh = |at: f64| now() - at < SETTLE;
+        let moved = cursor() != self.pointer.get();
+        matches!(self.kind, Kind::Question | Kind::Suggestions)
+            && (fresh(self.opened.get()) || !moved && fresh(self.stirred.get()))
     }
 
     /// Exécute la commande d'une ligne.
     fn choose(&self, line: Option<usize>) {
-        let line = line.filter(|_| !self.settling());
         let Some((line, command)) = line.and_then(|line| Some((line, self.command(line)?))) else {
             return;
         };
+        // Changer de destination garde la recherche en cours, et se corrige d'un geste : rien à craindre
+        // d'un clic trop tôt.
+        let finder = matches!(command, Command::SearchWith(_));
+        if !finder && self.settling() {
+            return;
+        }
         // Changer d'apparence garde le menu ouvert pour comparer les thèmes.
         let theme = matches!(command, Command::SetTheme(_));
         // La réponse à une question la referme elle-même.
-        if !theme && self.kind != Kind::Question {
+        if !theme && !finder && self.kind != Kind::Question {
             controller::popup_closed(self);
             self.close(true);
         }
@@ -631,6 +715,7 @@ fn compose(
     gfx: &Gfx,
     content: &Content,
     look: Look,
+    light: f32,
     scale: f32,
     slot: &mut Option<Surface>,
 ) -> Option<i32> {
@@ -658,7 +743,9 @@ fn compose(
     };
     // Un échec laisse l'ombre seule ; la cible Direct2D est recréée au prochain dessin.
     let _ = gfx.paint(surface.dc, area, scale, |c| {
-        c.shifted(around, around, |c| content.paint(c, size, look.0, look.1));
+        c.shifted(around, around, |c| {
+            content.paint(c, size, look.0, look.1, light)
+        });
     });
     Some(side)
 }
@@ -666,7 +753,7 @@ fn compose(
 /// Dessine un contenu sans l'afficher : polices, ombre et cible Direct2D seront prêtes quand il
 /// s'ouvrira vraiment.
 pub fn rehearse(gfx: &Gfx, content: &Content, look: Look, scale: f32) {
-    compose(gfx, content, look, scale, &mut None);
+    compose(gfx, content, look, 1.0, scale, &mut None);
 }
 
 fn px(dip: f32, scale: f32) -> i32 {
@@ -699,8 +786,14 @@ unsafe extern "system" fn popup_proc(
             unsafe { ScreenToClient(hwnd, &mut at) };
             let (x, y) = popup.local((at.x, at.y));
             let (width, height) = popup.content.borrow().size(gfx);
-            // L'ombre laisse passer les clics vers ce qu'elle recouvre.
-            let inside = interactive && Rect::new(0.0, 0.0, width, height).contains(x, y);
+            // L'ombre laisse passer les clics vers ce qu'elle recouvre, et la lumière vers le champ.
+            // ponytail: Windows ne pose cette question qu'à nos fenêtres. Un autre programme qui demande
+            // ce qui est sous la souris trouve la liste au lieu du champ éclairé ; le contrôle devrait
+            // porter lui-même la lumière (`WM_CTLCOLOREDIT`) pour que le trou reste vide.
+            let field = popup.content.borrow().field();
+            let inside = interactive
+                && Rect::new(0.0, 0.0, width, height).contains(x, y)
+                && !field.is_some_and(|field| field.contains(x, y));
             if inside {
                 HTCLIENT as LRESULT
             } else {
@@ -708,8 +801,8 @@ unsafe extern "system" fn popup_proc(
             }
         }
         WM_MOUSEMOVE if interactive => {
-            // Windows envoie aussi ce message quand la surface s'ouvre sous une souris immobile.
-            if cursor() != popup.pointer {
+            // Windows envoie aussi ce message quand la surface s'ouvre ou change sous une souris immobile.
+            if cursor() != popup.pointer.get() {
                 let down = key_down(VK_LBUTTON);
                 popup.hover(gfx, popup.hit(point(lparam)), down);
                 super::win32::track_leave(hwnd, 0);
@@ -803,8 +896,13 @@ unsafe extern "system" fn popup_proc(
             0
         }
         WM_APP_FRAME => {
-            let done = popup.fade.get().done(now());
-            popup.present();
+            let (time, glow) = (now(), popup.glow.get());
+            let done = popup.fade.get().done(time) && glow.done(time);
+            if glow.value(time) == popup.light.get() {
+                popup.present();
+            } else {
+                popup.render(gfx);
+            }
             if !done {
                 clock::drawn(hwnd);
                 return 0;

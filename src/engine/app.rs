@@ -38,10 +38,12 @@ wrap_app! {
             // Barres de défilement fines posées sur la page, comme sur macOS, et de la couleur de
             // cette page plutôt que de celle de Windows.
             set("enable-features", "OverlayScrollbar");
-            // La page du moteur de recherche ne garde pas un processus après sa fermeture.
+            // La page du moteur de recherche ne garde pas un processus après sa fermeture. FedCm est la
+            // bulle « Continuer en tant que… » de Google sur les sites : CEF 158 plante en l'ouvrant
+            // (chromiumembedded/cef#4373). Sans elle, les sites montrent leur bouton habituel.
             set(
                 "disable-features",
-                "RootScrollbarFollowsBrowserTheme,KeepDefaultSearchEngineRendererAlive",
+                "RootScrollbarFollowsBrowserTheme,KeepDefaultSearchEngineRendererAlive,FedCm",
             );
             if let Some(url) = url {
                 set("url", url);
@@ -55,6 +57,8 @@ wrap_app! {
             if glide {
                 // Le mode des petites machines : moins de caches, aucun processus d'avance.
                 set("enable-low-end-device-mode", "");
+                // Ce mode peint en 16 nuances par couleur : les dégradés et les ombres s'y tachent.
+                set("disable-rgba-4444-textures", "");
                 // La page précédente se recharge au lieu d'attendre en mémoire.
                 set("disable-back-forward-cache", "");
                 set("force-prefers-reduced-motion", "");

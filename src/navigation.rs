@@ -15,11 +15,15 @@ pub enum Page {
     Passwords,
     Welcome,
     About,
+    /// Réponse d'une IA à une question, avec ses sources.
+    Ask,
+    /// Contenu du panneau de l'assistant, jamais celui d'un onglet.
+    Chat,
     Error,
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [
+    pub const ALL: [Page; 11] = [
         Page::NewTab,
         Page::Favorites,
         Page::History,
@@ -28,6 +32,8 @@ impl Page {
         Page::Passwords,
         Page::Welcome,
         Page::About,
+        Page::Ask,
+        Page::Chat,
         Page::Error,
     ];
 
@@ -41,6 +47,8 @@ impl Page {
             Page::Passwords => "passwords",
             Page::Welcome => "welcome",
             Page::About => "about",
+            Page::Ask => "ask",
+            Page::Chat => "chat",
             Page::Error => "error",
         }
     }
@@ -59,6 +67,8 @@ impl Page {
             Page::Passwords => "Passwords",
             Page::Welcome => "Welcome",
             Page::About => "About AERO",
+            Page::Ask => "Answer",
+            Page::Chat => "Assistant",
             Page::Error => "Page unavailable",
         }
     }
@@ -112,6 +122,14 @@ pub fn query_param(query: &str, name: &str) -> Option<String> {
     })
 }
 
+/// Question que porte l'adresse d'une page de réponse.
+pub fn question_in(url: &str) -> Option<String> {
+    let (Page::Ask, Some(query)) = parse_internal(url)? else {
+        return None;
+    };
+    query_param(query, "q").filter(|question| !question.trim().is_empty())
+}
+
 /// Ce que demande une saisie, avant tout choix de moteur. Une réponse rédigée par une IA serait une
 /// intention de plus, pas un moteur : la recherche doit rester là quand elle ne répond pas.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,7 +172,8 @@ pub fn intent(raw: &str) -> Option<Intent> {
     if explicit || engine || (lower.starts_with("data:") && input.contains(',')) {
         return Some(Intent::Open(input.to_string()));
     }
-    if let Some((page, _)) = parse_internal(&lower) {
+    // Le contenu du panneau n'a pas d'adresse : dans un onglet, il ne montrerait aucune réponse.
+    if let Some((page, _)) = parse_internal(&lower).filter(|(page, _)| *page != Page::Chat) {
         return Some(Intent::Open(page.url()));
     }
     Some(match implied_scheme(input) {
@@ -184,8 +203,8 @@ pub fn is_address(raw: &str) -> bool {
 /// Moteur de recherche de la barre d'adresse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Engine {
-    DuckDuckGo,
     Google,
+    DuckDuckGo,
     Bing,
     Brave,
     Ecosia,
@@ -198,8 +217,8 @@ pub enum Engine {
 impl Engine {
     /// Dans l'ordre de la déclaration, dont `set_engine` se sert.
     pub const ALL: [Engine; 9] = [
-        Engine::DuckDuckGo,
         Engine::Google,
+        Engine::DuckDuckGo,
         Engine::Bing,
         Engine::Brave,
         Engine::Ecosia,
@@ -587,7 +606,7 @@ mod tests {
             ("https://a.fr/mon fichier", "https://a.fr/mon fichier"),
             (
                 "rust cef browser",
-                "https://duckduckgo.com/?q=rust+cef+browser",
+                "https://www.google.com/search?q=rust+cef+browser",
             ),
             ("aero://newtab", "aero://newtab/"),
             ("about:blank", "about:blank"),
@@ -612,6 +631,7 @@ mod tests {
             "note: penser à a.b",
             "user:secret@example.com",
             "aero://inconnu/",
+            "aero://chat/",
             "aero:settings",
             "http://",
             "node.js",
@@ -623,7 +643,7 @@ mod tests {
         ] {
             let url = normalize_user_input(input).expect("saisie non vide");
             assert!(
-                url.starts_with("https://duckduckgo.com/?q="),
+                url.starts_with("https://www.google.com/search?q="),
                 "{input} → {url}"
             );
             assert!(!is_address(input));

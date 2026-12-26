@@ -7,6 +7,7 @@
 // Hors Windows, seuls les tests utilisent les modules purs.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod ai;
 mod app;
 #[cfg(windows)]
 mod engine;
@@ -15,6 +16,8 @@ mod json;
 mod lang;
 mod logging;
 mod navigation;
+#[cfg(windows)]
+mod net;
 mod pages;
 mod settings;
 mod ui;

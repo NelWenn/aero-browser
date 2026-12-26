@@ -7,7 +7,10 @@
 use std::fmt::Write as _;
 use std::hash::{BuildHasher, Hasher, RandomState};
 
-use crate::app::state::{Bookmark, Download, Options, SidebarMode, Source, VISIBLE_FAVORITES};
+use crate::ai::{Desk, Finder};
+use crate::app::state::{
+    Bookmark, Download, Flight, Options, SidebarMode, Source, VISIBLE_FAVORITES,
+};
 use crate::json::quote;
 use crate::lang::{fill_in, word};
 use crate::navigation::{
@@ -15,8 +18,9 @@ use crate::navigation::{
 };
 use crate::settings::{ENGINE, is_sandbox_enabled, target_arch_label};
 use crate::ui::icons::{Icon, logo};
-use crate::ui::theme::{ThemeMode, palette};
-use crate::ui::tiles::tile_for;
+use crate::ui::menu::{FIELD_ROW, PAD};
+use crate::ui::theme::{GLOW, ThemeMode, palette};
+use crate::ui::tiles::{self, tile_for};
 use crate::update;
 use crate::vault;
 
@@ -25,8 +29,12 @@ pub mod french;
 mod manage;
 mod passwords;
 mod setup;
+mod talk;
 pub mod welcome;
 
+/// Haut du champ de recherche de la page Nouvel onglet, depuis le haut de la page, sa hauteur et sa
+/// largeur la plus grande. La vraie barre s'ouvre exactement dessus.
+pub const FIELD: (f32, f32, f32) = (186.0, 56.0, 700.0);
 /// Pages récentes proposées sur la page Nouvel onglet.
 pub const VISIBLE_RECENTS: usize = 3;
 const NO_FAVORITES: &str = "<p class=\"empty\">Your favourite pages will appear here</p>";
@@ -59,6 +67,10 @@ pub struct Snapshot {
     /// AERO ouvre les liens de Windows.
     pub default: bool,
     pub options: Options,
+    /// Conversation de l'onglet, pour la page de réponse et le panneau.
+    pub desk: Desk,
+    /// Une session ChatGPT est ouverte dans AERO.
+    pub chatgpt: bool,
     pub theme: ThemeMode,
     pub sidebar: SidebarMode,
     /// Dossier des téléchargements.
@@ -75,6 +87,14 @@ impl Snapshot {
     fn say(&self, en: &'static str, values: &[&str]) -> String {
         fill_in(self.french, en, values)
     }
+
+    /// Nom d'une destination de recherche, en anglais.
+    fn finder(&self, finder: Finder) -> &'static str {
+        match finder {
+            Finder::Engine => self.options.engine.label(),
+            _ => finder.label(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,9 +107,14 @@ pub struct Response {
 struct Rendered {
     page: Page,
     lang: &'static str,
-    title: &'static str,
+    title: String,
     css: String,
     main: String,
+}
+
+/// Pages de l'assistant : `talk.js` les tient à jour sur place.
+fn talks(page: Page) -> bool {
+    matches!(page, Page::Ask | Page::Chat)
 }
 
 fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
@@ -110,17 +135,21 @@ fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
             "A native web browser for Windows.",
             &about(data.french),
         ),
+        Page::Ask | Page::Chat => {
+            talk::parts(page, data, query.unwrap_or_default(), &mut tiles).concat()
+        }
         Page::Error => {
             let (failure, main) = error(query.unwrap_or_default());
             title = failure;
             main
         }
     };
-    let (lang, main) = if data.french {
-        ("fr", french::page(&main))
-    } else {
-        ("en", main)
+    let (lang, main) = match data.french {
+        true if talks(page) => ("fr", main),
+        true => ("fr", french::page(&main)),
+        false => ("en", main),
     };
+    let asked = (page == Page::Ask).then(|| talk::title(data, query.unwrap_or_default()));
 
     let mut css = format!(
         "{}:root[data-theme=light]{{color-scheme:light;{}}}:root[data-theme=dark]{{color-scheme:dark;{}}}",
@@ -128,19 +157,28 @@ fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
         palette(false).css_vars(),
         palette(true).css_vars()
     );
-    if data.options.flight == crate::app::state::Flight::Glide {
+    if data.options.flight == Flight::Glide {
         css += "body::before,body::after{display:none}";
     }
     if page == Page::Welcome {
         css += &welcome::css(data);
     }
-    for (index, tile) in tiles.iter().enumerate() {
-        let _ = write!(css, ".t{index}{{{tile}}}");
+    if talks(page) {
+        css += include_str!("talk.css");
+        if data.options.flight == Flight::Glide {
+            css += talk::STILL;
+        }
     }
+    if page == Page::NewTab {
+        css += &field();
+    }
+    css += &tiles_css(&tiles);
     Some(Rendered {
         page,
         lang,
-        title: word(data.french, title),
+        title: asked
+            .flatten()
+            .unwrap_or_else(|| word(data.french, title).into()),
         css,
         main,
     })
@@ -148,7 +186,7 @@ fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
 
 /// Pages dont les réglages ou la recherche demandent le script d'AERO.
 fn is_live(page: Page) -> bool {
-    matches!(page, Page::Settings | Page::Passwords | Page::Welcome)
+    matches!(page, Page::Settings | Page::Passwords | Page::Welcome) || talks(page)
 }
 
 /// Réponse à une requête `aero://`. Toute adresse hors liste blanche reçoit un 404 vide.
@@ -168,14 +206,20 @@ pub fn respond(url: &str, data: &Snapshot) -> Response {
         };
     };
     let nonce = nonce();
-    // La toile de l'accueil est hors du contenu : une mise à jour ne la remplace pas.
-    let (scene, extra) = if page == Page::Welcome {
-        (
+    // Hors du contenu : une mise à jour ne remplace ni la toile de l'accueil, ni le champ d'une
+    // conversation.
+    let (scene, dock, extra) = match page {
+        Page::Welcome => (
             "<canvas class=\"tide\" aria-hidden=\"true\"></canvas><p class=\"told\" role=\"status\"></p>",
+            String::new(),
             welcome::script(),
-        )
-    } else {
-        Default::default()
+        ),
+        page if talks(page) => (
+            talk::SCENE,
+            talk::dock(page, data),
+            include_str!("talk.js").into(),
+        ),
+        _ => Default::default(),
     };
     let (allowed, script) = if is_live(page) {
         (
@@ -196,9 +240,10 @@ pub fn respond(url: &str, data: &Snapshot) -> Response {
         ),
         body: format!(
             "<!doctype html><html lang=\"{lang}\" data-theme=\"{}\"><head><meta charset=\"utf-8\">\
-             <title>{title}</title><style nonce=\"{nonce}\">{css}</style></head>\
-             <body class=\"{}\">{scene}<main>{main}</main>{script}</body></html>",
+             <title>{}</title><style nonce=\"{nonce}\">{css}</style></head>\
+             <body class=\"{}\">{scene}<main>{main}</main>{dock}{script}</body></html>",
             if data.dark { "dark" } else { "light" },
+            escape_html(&title),
             page.host()
         ),
     }
@@ -209,12 +254,16 @@ pub fn respond(url: &str, data: &Snapshot) -> Response {
 /// interrompus : seul le style suit. Les blocs dépliés et la recherche restent tels quels.
 pub fn patch(url: &str, data: &Snapshot) -> Option<String> {
     let Rendered {
+        page,
         lang,
         title,
         css,
         main,
-        ..
     } = render(url, data)?;
+    if talks(page) {
+        // Remplacer le contenu effacerait la question en cours de frappe et rejouerait la réponse.
+        return Some(format!("{};{}", restyle(url, data)?, push(page, data)));
+    }
     Some(format!(
         "(()=>{{if(location.protocol!=='aero:')return;\
          const s=document.querySelector('style'),m=document.querySelector('main');\
@@ -223,7 +272,9 @@ pub fn patch(url: &str, data: &Snapshot) -> Option<String> {
          if(s.textContent!==css)s.textContent=css;\
          if(document.activeElement?.matches('[data-do]:not([data-done])'))return;\
          document.documentElement.lang='{lang}';document.title={};\
-         const links=()=>[...m.querySelectorAll('h1,a,summary,input')],at=links().indexOf(document.activeElement);\
+         const on=document.activeElement??m,steps=()=>[...m.querySelectorAll('.step')],step=steps().indexOf(on.closest('.step'));\
+         const links=()=>[...(steps()[step]??m).querySelectorAll('h1,a,summary,input')],old=links(),at=old.indexOf(on);\
+         const near=on.closest('.account')?1:on.closest('nav')?at-old.length:at;\
          const lists=()=>[...m.querySelectorAll('.body')],far=lists().map(e=>e.scrollTop);\
          const open=()=>[...m.querySelectorAll('details')],was=open().filter(d=>d.open).map(d=>d.dataset.k);\
          const q=m.querySelector('[data-filter]')?.value;m.innerHTML=html;\
@@ -231,11 +282,26 @@ pub fn patch(url: &str, data: &Snapshot) -> Option<String> {
          lists().forEach((e,i)=>{{e.scrollTop=far[i]}});\
          const f=m.querySelector('[data-filter]');\
          if(f&&q){{f.value=q;f.dispatchEvent(new Event('input',{{bubbles:true}}))}}\
-         if(at>=0){{const l=links();l[Math.min(at,l.length-1)]?.focus({{preventScroll:true}})}}}})()",
+         if(at>=0){{const l=links();(l.at(near)??l.at(-1))?.focus({{preventScroll:true}})}}}})()",
         quote(&css),
         quote(&main),
-        quote(title)
+        quote(&title)
     ))
+}
+
+/// Le style seul : le panneau suit la couleur et l'allure d'AERO sans perdre ce qu'on y écrit.
+pub fn restyle(url: &str, data: &Snapshot) -> Option<String> {
+    let css = quote(&render(url, data)?.css);
+    Some(format!(
+        "(()=>{{if(location.protocol!=='aero:')return;\
+         const s=document.querySelector('style');if(s)s.textContent={css}}})()"
+    ))
+}
+
+/// Script qui met une conversation affichée à jour pendant qu'elle s'écrit, sans toucher au reste.
+/// `page` : `Page::Ask` ou `Page::Chat`.
+pub fn push(page: Page, data: &Snapshot) -> String {
+    talk::push(page, data)
 }
 
 pub fn base64(bytes: &[u8]) -> String {
@@ -262,19 +328,28 @@ fn tile(url: &str, tiles: &mut Vec<String>) -> String {
     let tile = tile_for(url);
     let (class, content, mut css) = match tile.logo {
         Some(logo) => ("tile logo", logo.svg(), String::new()),
+        None if tile == tiles::AERO => ("tile", logo(24), tile.css()),
         None => ("tile", escape_html(&tile.letter.to_string()), tile.css()),
     };
     if let Some(tint) = tile.tint {
         let _ = write!(css, "--tint:{};", tint.css());
     }
-    let index = tiles
-        .iter()
-        .position(|known| *known == css)
-        .unwrap_or_else(|| {
-            tiles.push(css);
-            tiles.len() - 1
-        });
-    format!("<span class=\"{class} t{index}\" aria-hidden=\"true\" translate=\"no\">{content}</span>")
+    let name = tile_name(&css);
+    if !tiles.contains(&css) {
+        tiles.push(css);
+    }
+    format!("<span class=\"{class} {name}\" aria-hidden=\"true\" translate=\"no\">{content}</span>")
+}
+
+/// Classe d'une pastille, tirée de son habillage : la même d'une mise à jour à l'autre.
+fn tile_name(css: &str) -> String {
+    let mix = |sum: u64, b| (sum ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3);
+    format!("t{:x}", css.bytes().fold(0xCBF2_9CE4_8422_2325, mix))
+}
+
+fn tiles_css(tiles: &[String]) -> String {
+    let rule = |css: &String| format!(".{}{{{css}}}", tile_name(css));
+    tiles.iter().map(rule).collect()
 }
 
 /// Liste de pages. `class` choisit la présentation : `grid`, `rows`, et `edit` pour des lignes à boutons.
@@ -328,7 +403,71 @@ fn no_tools(_: usize, _: &str, _: &str) -> String {
     String::new()
 }
 
+/// Place du champ d'un nouvel onglet, et la lumière qu'il porte quand AERO répond : les mêmes cercles
+/// que dans la vraie barre, qui le dépasse un peu de chaque côté (`Layout::command`).
+fn field() -> String {
+    let (top, height, most) = FIELD;
+    let above = PAD - (height - FIELD_ROW) / 2.0;
+    let mut css = format!(".newtab main{{--top:{top}px;--tall:{height}px;--most:{most}px}}");
+    for (night, theme) in ["light", "dark"].into_iter().enumerate() {
+        let pools = GLOW.map(|(x, y, reach, color, force)| {
+            // Le même fondu que `Canvas::pool`.
+            let stops = [0.0f32, 0.2, 0.4, 0.6, 0.8, 1.0].map(|t| {
+                let ink = color.fade(force[night] * (1.0 - t * t * (3.0 - 2.0 * t)));
+                format!("{} {:.0}%", ink.css(), t * 100.0)
+            });
+            format!(
+                "radial-gradient(circle {reach}px at calc(100% - {}px) {}px,{})",
+                x - PAD,
+                y - above,
+                stops.join(",")
+            )
+        });
+        let _ = write!(
+            css,
+            "[data-theme={theme}] .lit{{--light:{}}}",
+            pools.join(",")
+        );
+    }
+    css
+}
+
+/// Le champ de recherche. Ce n'en est pas un : la vraie barre s'ouvre par-dessus, à la même place,
+/// sur la destination touchée.
+fn search(data: &Snapshot, tiles: &mut Vec<String>) -> String {
+    let chosen = data.options.finder;
+    let open = |finder: Finder| actions::href(&data.key, "search", finder.key());
+    let mut finders = String::new();
+    for finder in Finder::ALL {
+        let name = data.finder(finder);
+        let (mark, does) = match finder {
+            Finder::Aero => (tile(&Page::Ask.url(), tiles), "Ask AERO".into()),
+            Finder::Engine => (String::new(), format!("Search with {name}")),
+            _ => (String::new(), format!("Ask {name}")),
+        };
+        let current = if finder == chosen {
+            " aria-current=\"true\""
+        } else {
+            ""
+        };
+        let _ = write!(
+            finders,
+            "<a draggable=\"false\" aria-label=\"{does}\" href=\"{}\"{current}>{mark}{name}</a>",
+            open(finder)
+        );
+    }
+    format!(
+        "<div class=\"search{lit}\" role=\"search\"><a class=\"field\" draggable=\"false\" href=\"{}\">{}\
+         <span>{}</span></a><div class=\"finders\">{finders}</div></div>",
+        open(chosen),
+        Icon::Search.svg(20),
+        chosen.hint(),
+        lit = if chosen == Finder::Aero { " lit" } else { "" },
+    )
+}
+
 fn newtab(data: &Snapshot, tiles: &mut Vec<String>) -> String {
+    let search = search(data, tiles);
     let favorites = match &data.favorites[..] {
         [] => NO_FAVORITES.to_string(),
         all => links(
@@ -351,16 +490,10 @@ fn newtab(data: &Snapshot, tiles: &mut Vec<String>) -> String {
         ),
     };
     format!(
-        "<p class=\"brand\">{logo}</p><h1>Where to?</h1>\
-         <form role=\"search\" method=\"get\" action=\"{action}\"><label class=\"search\">{search}\
-         <input name=\"q\" type=\"text\" placeholder=\"Search or enter an address\" \
-         aria-label=\"Search or enter an address\" autocomplete=\"off\" spellcheck=\"false\">\
-         <kbd aria-hidden=\"true\">Ctrl+L</kbd></label></form>\
+        "<div class=\"hero\"><p class=\"brand\">{logo}</p><h1>Where to?</h1></div>{search}\
          <section class=\"shortcuts\" aria-labelledby=\"favorites\"><div class=\"head\"><h2 id=\"favorites\">Favourites</h2>\
          <a href=\"{edit}\" aria-label=\"Edit favourites\">{pencil}Edit</a></div>{favorites}</section>{recents}",
         logo = logo(44),
-        action = Page::NewTab.url(),
-        search = Icon::Search.svg(20),
         edit = Page::Favorites.url(),
         pencil = Icon::Pencil.svg(16),
     )
@@ -493,7 +626,11 @@ fn error_name(code: i32) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::talk::{Step, Talk, Turn};
+    use crate::ai::{Finder, web};
     use crate::navigation::error_page_url;
+    use crate::ui::layout::Rect;
+    use crate::ui::menu;
 
     /// Mêmes liens en favoris et en historique.
     fn snapshot(title: &str, url: &str) -> Snapshot {
@@ -515,6 +652,26 @@ mod tests {
             },
             favorites: links.clone(),
             history: links,
+            desk: Desk {
+                talk: Talk {
+                    turns: vec![Turn {
+                        question: title.into(),
+                        answer: format!("{title} [1]"),
+                        sources: vec![web::Source {
+                            title: title.into(),
+                            url: url.into(),
+                            text: title.into(),
+                        }],
+                        searched: Some(title.into()),
+                        page: Some((title.into(), url.into())),
+                        next: vec![title.into()],
+                        step: Step::Done,
+                    }],
+                    ..Talk::default()
+                },
+                page: Some((title.into(), url.into())),
+                ..Desk::default()
+            },
             ..Snapshot::default()
         }
     }
@@ -547,12 +704,10 @@ mod tests {
         let url = format!("https://exemple.fr/?q={hostile}");
         let marks = |body: &str| ['<', '>', '"', '\''].map(|mark| body.matches(mark).count());
         for page in Page::ALL {
-            let address = |failed: &str| {
-                if page == Page::Error {
-                    error_page_url(-105, failed)
-                } else {
-                    page.url()
-                }
+            let address = |failed: &str| match page {
+                Page::Error => error_page_url(-105, failed),
+                Page::Ask => Finder::Aero.url(failed),
+                _ => page.url(),
             };
             let attacked = body(&address(&url), &snapshot(hostile, &url));
             let ordinary = body(
@@ -695,8 +850,8 @@ mod tests {
                     assert_eq!(scripts, usize::from(is_live(page)), "{page:?}");
                     assert_eq!(body.matches("<script").count(), scripts, "{page:?}");
                     assert!(!body.contains("style="), "{page:?}");
-                    // L'accueil contient ses six étapes, montrées une à une.
-                    let titles = if page == Page::Welcome { 6 } else { 1 };
+                    // L'accueil contient ses sept étapes, montrées une à une.
+                    let titles = if page == Page::Welcome { 7 } else { 1 };
                     assert_eq!(body.matches("<h1").count(), titles, "{page:?}");
                     assert_eq!(body.matches("<style").count(), 1, "{page:?}");
                 }
@@ -728,6 +883,97 @@ mod tests {
         assert!(
             empty.contains("Your favourite pages will appear here") && !empty.contains("Resume")
         );
+    }
+
+    #[test]
+    fn the_field_of_a_new_tab_lies_under_the_real_bar() {
+        let page = body("aero://newtab/", &Snapshot::default());
+        let (top, height, most) = FIELD;
+        assert!(page.contains(&format!("--top:{top}px;--tall:{height}px;--most:{most}px")));
+        // Les nombres d'une déclaration d'aero.css.
+        let numbers = |rule: &str, name: &str| -> Vec<f32> {
+            let rule = page.split_once(&format!("\n{rule} {{")).expect(rule).1;
+            let rule = rule.split('}').next().unwrap();
+            let value = rule.split_once(&format!(" {name}: ")).expect(name).1;
+            let value = value.split(';').next().unwrap().replace("px", "");
+            value.split(' ').map(|n| n.parse().unwrap()).collect()
+        };
+        // La loupe, puis le texte, là où les met la barre : le contrôle Windows a deux DIP de marge.
+        let bar = menu::field(Rect::new(0.0, 0.0, most, FIELD_ROW));
+        let left = numbers(".search", "padding")[3];
+        assert!(page.contains("<svg width=\"20\" height=\"20\""));
+        assert_eq!(
+            left + 20.0 + numbers(".search .field", "gap")[0],
+            bar.x + 2.0
+        );
+        let text = |name| numbers(".field span", name)[0];
+        assert_eq!(text("font-size"), 16.0);
+        assert_eq!(text("line-height") + text("padding-bottom"), bar.h);
+        assert_eq!(bar.y + bar.h / 2.0, FIELD_ROW / 2.0);
+    }
+
+    #[test]
+    fn every_search_choice_is_one_link_away() {
+        use crate::ai::{Act, CHATGPT, Mind};
+        use crate::app::state::Command;
+        use crate::navigation::Engine;
+        let does = |page: Page, data: &Snapshot| -> Vec<Command> {
+            let body = body(&page.url(), data);
+            assert!(!body.contains("style="));
+            let links = body.split("href=\"?").skip(1);
+            let links = links.map(|rest| rest.split('"').next().unwrap().replace("&amp;", "&"));
+            links
+                .map(|query| actions::command(&query, "abc", data.options).expect(&query))
+                .collect()
+        };
+        let mut data = Snapshot {
+            key: "abc".into(),
+            ..Snapshot::default()
+        };
+        let set = |change: fn(&mut Options, usize), n| {
+            let mut options = Options::default();
+            change(&mut options, n);
+            Command::SetOptions(options)
+        };
+        let settings = does(Page::Settings, &data);
+        for n in 0..Finder::ALL.len() {
+            assert!(settings.contains(&set(|o, n| o.finder = Finder::ALL[n], n)));
+        }
+        for n in 0..Engine::ALL.len() {
+            assert!(settings.contains(&set(|o, n| o.engine = Engine::ALL[n], n)));
+        }
+        for n in 0..2 {
+            assert!(settings.contains(&set(|o, n| o.predict = n == 1, n)));
+        }
+        let sign_in = Command::OpenInNewTab(CHATGPT.into());
+        assert!(settings.contains(&sign_in));
+        data.chatgpt = true;
+        assert!(!does(Page::Settings, &data).contains(&sign_in));
+        for (mind, act) in [
+            (Mind::Missing, Act::Link(true)),
+            (Mind::Missing, Act::Link(false)),
+            (Mind::Linking, Act::Link(false)),
+            (Mind::Ready(None), Act::Unlink),
+            (Mind::Ready(Some((0, 50))), Act::Unlink),
+        ] {
+            data.desk.mind = mind;
+            // L'accueil propose de se connecter, jamais de défaire.
+            let welcomed = does(Page::Welcome, &data).contains(&Command::Assistant(act.clone()));
+            assert_eq!(welcomed, act != Act::Unlink);
+            assert!(does(Page::Settings, &data).contains(&Command::Assistant(act)));
+        }
+        // Le champ mène à la destination par défaut, puis chacune a son bouton.
+        for finder in Finder::ALL {
+            data.options.finder = finder;
+            let all = [finder].into_iter().chain(Finder::ALL);
+            assert!(all.map(Command::SearchWith).eq(does(Page::NewTab, &data)));
+            let body = body("aero://newtab/", &data);
+            assert_eq!(body.matches("aria-current=").count(), 1);
+            assert_eq!(
+                body.contains("class=\"search lit\""),
+                finder == Finder::Aero
+            );
+        }
     }
 
     #[test]
@@ -774,6 +1020,69 @@ mod tests {
                     && !response.body.contains("<b>"),
                 "{url}"
             );
+        }
+    }
+
+    /// Écrit dans `AERO_PAGES` le champ d'un nouvel onglet et les réglages de la recherche.
+    #[test]
+    #[ignore = "écrit des fichiers"]
+    fn write_the_search_to_look_at() {
+        use crate::ai::Mind;
+        let folder = std::path::PathBuf::from(std::env::var_os("AERO_PAGES").expect("AERO_PAGES"));
+        let sites = [
+            ("YouTube", "https://www.youtube.com/"),
+            ("Gmail", "https://mail.google.com/"),
+            ("Figma", "https://www.figma.com/"),
+            ("Spotify", "https://open.spotify.com/"),
+            ("Amazon", "https://www.amazon.fr/"),
+            ("Google Docs", "https://docs.google.com/document/"),
+            ("Réglages", "aero://settings/"),
+        ];
+        let links = sites.map(|(title, url)| Link {
+            title: title.into(),
+            url: url.into(),
+            at: 0,
+        });
+        let minds = [
+            ("missing", Mind::Missing),
+            ("linking", Mind::Linking),
+            ("ready", Mind::Ready(None)),
+            ("left", Mind::Ready(Some((38, 50)))),
+        ];
+        for (theme, dark) in [("light", false), ("dark", true)] {
+            for (language, french) in [("en", false), ("fr", true)] {
+                for finder in Finder::ALL {
+                    for (known, chatgpt) in [("", false), ("-chatgpt", true)] {
+                        for (mind, state) in minds {
+                            let mut data = Snapshot {
+                                dark,
+                                french,
+                                chatgpt,
+                                key: "essai".into(),
+                                favorites: links.to_vec(),
+                                history: links[3..].to_vec(),
+                                ..Snapshot::default()
+                            };
+                            data.options.finder = finder;
+                            data.desk.mind = state;
+                            let key = finder.key();
+                            for (page, name) in [
+                                (
+                                    Page::NewTab,
+                                    format!("newtab-{key}{known}-{theme}-{language}"),
+                                ),
+                                (
+                                    Page::Settings,
+                                    format!("settings-{key}{known}-{mind}-{theme}-{language}"),
+                                ),
+                            ] {
+                                let page = body(&page.url(), &data);
+                                std::fs::write(folder.join(name + ".html"), page).unwrap();
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

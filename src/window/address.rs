@@ -26,7 +26,7 @@ use super::util::{REPEAT, char_key, mods, point, wide};
 use super::win32;
 use crate::app::controller;
 use crate::app::shortcuts::shortcut;
-use crate::ui::layout::{Hit, Rect};
+use crate::ui::layout::Rect;
 
 /// Longueur maximale acceptée, au-delà de toute URL réelle.
 const MAX_LENGTH: usize = 8192;
@@ -254,9 +254,9 @@ unsafe extern "system" fn edit_proc(
                 VK_RETURN => win32::submit(&app, mods.alt),
                 VK_ESCAPE => win32::focus_page(&app),
                 VK_UP | VK_DOWN => win32::step_suggestion(&app, key == VK_UP),
-                VK_TAB if !mods.ctrl => win32::leave(&app, Some(Hit::Address), mods.shift),
+                VK_TAB if !mods.ctrl => win32::next_finder(&app, mods.shift),
                 VK_BACK if mods.ctrl => delete_word(hwnd),
-                0x41 if mods.ctrl && !mods.alt => app.window.address.select_all(),
+                0x41 if mods.ctrl && !mods.alt && !mods.shift => app.window.address.select_all(),
                 _ if win32::key(&app, key, mods, lparam & REPEAT != 0) => {}
                 _ => return default(),
             }

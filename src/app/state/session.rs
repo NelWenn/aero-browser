@@ -33,7 +33,10 @@ fn field(text: &str) -> String {
 fn lasting(url: &str) -> Option<String> {
     let internal = parse_internal(url).map(|(page, _)| page);
     let kept = match internal {
-        Some(page) => !matches!(page, Page::NewTab | Page::Error | Page::Welcome),
+        Some(page) => !matches!(
+            page,
+            Page::NewTab | Page::Error | Page::Welcome | Page::Chat
+        ),
         None => is_web(url) || url.starts_with("file://"),
     };
     kept.then(|| field(&without_credentials(url)))

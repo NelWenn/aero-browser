@@ -9,6 +9,8 @@ use crate::app::state::{SidebarMode, State, Tab, TabId};
 /// Délai avant d'afficher la ligne de chargement : une page rapide ne clignote pas.
 pub const LINE_DELAY: f64 = 150.0;
 const SCROLLBAR_HOLD: f64 = 800.0;
+/// Avance de la page sur le panneau qui se referme (ms) : deux ou trois images de Chromium.
+const LEAD: f64 = 40.0;
 /// Allongement du sélecteur en chemin, au plus, en DIP.
 const STRETCH: f32 = 26.0;
 
@@ -190,6 +192,8 @@ pub struct View {
     /// Boutons utilisables sur la page du moment.
     usable: Fades,
     panel: Option<Panel>,
+    /// Panneau de l'assistant : 0, fermé ; 1, à côté de la page.
+    chat: Anim,
     theme: Option<(Palette, Anim)>,
     stop: Anim,
     star: Anim,
@@ -243,6 +247,7 @@ impl View {
             tabs: Fades::default(),
             usable: Fades::default(),
             panel: None,
+            chat: Anim::fixed(0.0),
             theme: None,
             stop: Anim::fixed(0.0),
             star: Anim::fixed(1.0),
@@ -283,7 +288,7 @@ impl View {
         &mut self,
         layout: &Layout,
         active: Option<Shown>,
-        usable: [(Hit, bool); 3],
+        usable: impl IntoIterator<Item = (Hit, bool)>,
         now: f64,
     ) {
         let hit = |shown: &Option<Shown>| shown.map(|s| s.hit);
@@ -489,6 +494,33 @@ impl View {
             Some(p) if !p.fold.done(now) => p.low,
             _ => sidebar_w,
         }
+    }
+
+    /// Ouvre ou ferme le panneau de l'assistant. `glides` : la page lui cède sa place en glissant ;
+    /// sinon c'est une autre page qui arrive, et la place est déjà faite.
+    pub fn start_chat(&mut self, on: bool, glides: bool, now: f64) {
+        let duration = if glides { self.ms(anim::PANEL) } else { 0.0 };
+        let from = self.chat.value(now);
+        // Pour le refermer, la page prend d'abord sa largeur : Chromium la dessine avant de la montrer.
+        let start = if glides && !on { now + LEAD } else { now };
+        self.chat = Anim::new(from, f32::from(on), start, duration).along(anim::SPRING);
+    }
+
+    /// Part de sa place que la page a cédée au panneau ; rien s'il est fermé.
+    pub fn chat(&self, now: f64) -> Option<f32> {
+        let shut = self.chat.target() == 0.0 && self.chat.done(now);
+        (!shut).then(|| self.chat.value(now))
+    }
+
+    /// La même, pour la taille de la page : comme avec la sidebar, elle garde la plus grande des
+    /// deux pendant le mouvement et ne se recompose qu'une fois.
+    pub fn page_chat(&self, now: f64) -> f32 {
+        f32::from(self.chat.target() == 1.0 && self.chat.done(now))
+    }
+
+    /// Vrai jusqu'à l'image qui suit la fin du mouvement.
+    pub fn chat_moving(&self) -> bool {
+        !self.chat.done(self.drawn)
     }
 
     /// Change d'espace ; `hue` : couleur de celui qu'on quitte.
@@ -804,6 +836,16 @@ impl View {
         if self.panel.is_some() || self.theme.is_some() || moved(&self.space) {
             rects.push(layout.window);
         } else {
+            if self.chat_moving() {
+                // Le panneau est déjà dessiné sous la page : seul ce qu'elle découvre est à refaire.
+                let (page, card) = (layout.content, layout.card());
+                let w = card.right() - page.right();
+                rects.push(Rect {
+                    x: page.right(),
+                    w,
+                    ..page
+                });
+            }
             let tile = |f: &&Fold| matches!(f.hit, Hit::Favorite(_));
             let rows = self.moves.iter().map(|(_, a)| a);
             let rows = rows.chain(self.fresh.iter().map(|f| &f.open));
@@ -876,6 +918,7 @@ impl View {
                 &self.stop,
                 &self.star,
                 &self.space,
+                &self.chat,
                 &self.line,
                 &self.float,
                 &self.drift,
@@ -911,6 +954,7 @@ mod tests {
             size,
             fold,
             sidebar_w: folded(state.sidebar_width, fold),
+            chat: (0.0, 0.0),
             floating: false,
             scroll,
             fullscreen: false,
@@ -976,6 +1020,40 @@ mod tests {
         assert_eq!(size(&view, &state, 1400.0), 264.0);
         view.frame(&Layout::default(), 1400.0);
         assert!(!view.panel_moving());
+
+        // Le panneau de l'assistant suit la même règle, dans les deux sens.
+        assert_eq!(view.chat(1500.0), None);
+        view.start_chat(true, true, 1500.0);
+        assert_eq!(
+            (view.chat(1500.0), view.page_chat(1600.0)),
+            (Some(0.0), 0.0)
+        );
+        assert!(!view.panel_moving() && view.chat_moving());
+        let (rects, more) = view.frame(&Layout::default(), 1880.0);
+        assert!(!rects.is_empty() && !more && !view.chat_moving());
+        assert_eq!(
+            (view.chat(1880.0), view.page_chat(1880.0)),
+            (Some(1.0), 1.0)
+        );
+        view.start_chat(false, true, 1900.0);
+        assert_eq!(
+            view.page_chat(1900.0),
+            0.0,
+            "la page est grande avant de glisser"
+        );
+        assert!(
+            view.chat(2000.0)
+                .is_some_and(|open| open > 0.0 && open < 1.0)
+        );
+        assert_eq!(view.chat(2280.0 + LEAD), None);
+        // Avec une autre page, il est déjà là.
+        view.start_chat(true, false, 2350.0);
+        assert_eq!(
+            (view.chat(2350.0), view.page_chat(2350.0)),
+            (Some(1.0), 1.0)
+        );
+        view.start_chat(false, false, 2350.0);
+        view.frame(&Layout::default(), 2350.0);
 
         // Le survol en mode immersif ne touche jamais à la page.
         state.sidebar = SidebarMode::Hidden;

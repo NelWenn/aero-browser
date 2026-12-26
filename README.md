@@ -38,7 +38,9 @@ The window, sidebar, menus and command bar are drawn natively with Direct2D, wit
 | **Sidebar** | Full, compact or immersive. In immersive mode the page takes the full width: touch the left edge and the sidebar floats in over it. |
 | **Favourites** | Not shortcuts but tabs that stay: one click takes you back to the page you were on, and they take no memory until you open them. The one you are on glows in the colour of its site. |
 | **Tabs** | Pin, group, fold, and drag them where you want. Everything returns after a restart. |
-| **Command bar** | <kbd>Ctrl</kbd>+<kbd>L</kbd> to search, open an address or jump to an open tab. |
+| **Command bar** | <kbd>Ctrl</kbd>+<kbd>L</kbd> to search, open an address or jump to an open tab. It predicts as you type, and <kbd>Tab</kbd> picks who answers: AERO, your search engine, Google AI or ChatGPT. |
+| **Answers** | Ask a question and AERO searches the web, shows its sources and writes the answer from them, each fact numbered. |
+| **Page assistant** | A chat beside the page you are reading. Ask for a summary, a detail, or a comparison with something that is not on the page: it looks it up. |
 | **Cruise and Glide** | Cruise is AERO as designed: animated, translucent, recent tabs back at once. Glide is for when you play: no animation, no transparency, and a tab left for a minute gives its memory back. |
 | **Yours** | Accent colour, translucency, film grain, compact or comfortable, light or dark. Everything changes as you touch it. |
 | **Your old browser** | Favourites and history come over from Chrome, Edge, Brave, Firefox and Zen in one click, or from an HTML file. |
@@ -61,6 +63,17 @@ Download `AERO-Setup-arm64.exe` or `AERO-Setup-x64.exe` from the [latest release
 The installer is not signed yet, so Windows shows a SmartScreen warning the first time: choose "More info", then "Run anyway". Each release lists the SHA-256 of its files.
 
 AERO then looks for updates here, checks what it downloads and installs it when you close the browser. You can choose when, or turn it off, in Settings.
+
+## Answers, and what leaves your PC
+
+Answers are free. The sources need no account. The writing uses your own free [OpenRouter](https://openrouter.ai) account: sign in with Google when you first open AERO, or later, and it is created for you. No card, up to 50 questions a day, adults only.
+
+- **While you type**, your search engine receives what you type to predict the rest. AERO holds back web addresses, emails, long numbers and what looks like a password. You can turn predictions off.
+- **When you ask**, your question goes to a web search, [Parallel](https://parallel.ai) or [Exa](https://exa.ai), then with the pages found to OpenRouter and to the company that runs the model, which may keep them and learn from them. A follow-up also carries the question before it, and the model gets your last few exchanges.
+- **The page you have open** goes with every question you ask in the page assistant, whatever the question, through OpenRouter to a company that keeps nothing, and never to the web search. Nothing is sent before you ask, and one click leaves the page out.
+- **Your key** is encrypted by Windows for your account. Conversations are never written to disk; a tab only remembers its first question.
+
+Google AI and ChatGPT are one click away, on their own sites, for free: they receive your question, with the one before it if it is a follow-up, never the page you have open. When the free models are too busy, AERO tries again, then offers you both. ChatGPT works with or without an account; once you are signed in, it asks you to press <kbd>Enter</kbd> once more.
 
 ## Speed
 
@@ -93,6 +106,7 @@ AERO.exe          Chromium's sandboxed launcher
    ├─ ui/         geometry, colour, motion and drawing
    ├─ window/     Win32 windows, keyboard, mouse, accessibility
    ├─ engine/     Chromium, through CEF
+   ├─ ai/         questions, sources and answers. Pure and tested.
    ├─ pages/      aero:// pages, plain HTML
    ├─ import/     favourites and history from other browsers
    ├─ vault/      passwords
@@ -132,6 +146,7 @@ cargo test --bin aero-setup
 | Keys | |
 | --- | --- |
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | Command bar |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> | Page assistant |
 | <kbd>Ctrl</kbd>+<kbd>T</kbd>, <kbd>Ctrl</kbd>+<kbd>W</kbd> | New tab, close tab |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | Reopen the last closed tab |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Sidebar: full, compact, immersive |
@@ -168,4 +183,4 @@ AERO is free software under the [GNU General Public License v3.0](LICENSE): use 
 
 ## Credits
 
-AERO stands on [Chromium](https://www.chromium.org) and the [Chromium Embedded Framework](https://github.com/chromiumembedded/cef). The page in the screenshots is [Airfoil](https://en.wikipedia.org/wiki/Airfoil), from Wikipedia, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Interface icons are from [Lucide](https://lucide.dev) ([licence](assets/icons/LUCIDE_LICENSE.txt)). AERO is an independent project, not affiliated with The Browser Company, Google or Microsoft.
+AERO stands on [Chromium](https://www.chromium.org) and the [Chromium Embedded Framework](https://github.com/chromiumembedded/cef). The page in the screenshots is [Airfoil](https://en.wikipedia.org/wiki/Airfoil), from Wikipedia, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Interface icons are from [Lucide](https://lucide.dev) ([licence](assets/icons/LUCIDE_LICENSE.txt)). AERO is an independent project, not affiliated with The Browser Company, Google, Microsoft, OpenAI, OpenRouter, Parallel or Exa.

@@ -1221,6 +1221,7 @@ impl Stage {
             size,
             fold: 0.0,
             sidebar_w: state.sidebar_width,
+            chat: (0.0, 0.0),
             floating: false,
             scroll: 0.0,
             fullscreen: false,

@@ -12,6 +12,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GetAncestor, GetWindowTextW, PostMessageW, SetWindowTextW, WM_CLOSE,
 };
 
+use crate::ai::brain::ENTER;
+use crate::app::assistant;
 use crate::app::controller::{self, App as Shell};
 use crate::app::shortcuts::{Mods, shortcut};
 use crate::app::state::{Command, Event, Favicon, PageAct, TabId, Target};
@@ -28,7 +30,7 @@ use crate::window::win32;
 use crate::{log_debug, log_info, log_warn};
 
 use super::forms;
-use super::tabs::{Origin, steps};
+use super::tabs::{Origin, PANEL, steps};
 
 /// Côté minimal demandé pour un favicon : net à 200 % dans une pastille de 20 DIP.
 const FAVICON_SIZE: f32 = 40.0;
@@ -53,6 +55,27 @@ fn mods_of(event: &KeyEvent) -> Mods {
         shift: held(1),
         ctrl: held(2),
         alt: held(3),
+    }
+}
+
+/// Vrai pour le panneau de l'assistant, avec l'application.
+fn panel(key: u32) -> Option<Rc<Shell>> {
+    attached(key)
+        .filter(|(_, tab)| *tab == PANEL)
+        .map(|(app, _)| app)
+}
+
+/// Ouvre un lien du panneau à côté de la page affichée, comme un lien de cette page : lui-même ne
+/// quitte jamais sa conversation.
+fn beside(app: &Shell, url: String, background: bool) {
+    let tab = app.state.borrow().active_id();
+    if let Some(tab) = tab.filter(|_| is_web(&url)) {
+        app.post(Event::OpenedByPage {
+            tab,
+            url,
+            background,
+            browser: None,
+        });
     }
 }
 
@@ -351,6 +374,10 @@ wrap_life_span_handler! {
                 }
                 return 1;
             }
+            if app.tabs.is_panel(self.key) {
+                beside(&app, url, target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB);
+                return 1;
+            }
             let Some(tab) = app.tabs.tab_of(self.key) else {
                 // Lien d'une fenêtre indépendante : il s'ouvre dans la fenêtre principale.
                 if is_web(&url) {
@@ -418,17 +445,22 @@ wrap_load_handler! {
             can_go_back: i32,
             can_go_forward: i32,
         ) {
-            let loading = is_loading != 0;
+            let (loading, mut browser) = (is_loading != 0, browser);
             // CEF compte les pages d'erreur comme des visites.
-            let (back, forward) = browser.map_or((None, None), |b| steps(b));
+            let (back, forward) = browser.as_deref_mut().map_or((None, None), |b| steps(b));
             let (can_back, can_forward) = (can_go_back != 0 && back.is_some(), can_go_forward != 0 && forward.is_some());
             log_info!("loading_state", loading = loading, can_go_back = can_back, can_go_forward = can_forward);
-            if let Some((app, _)) = attached(self.key).filter(|_| !loading) {
+            if let Some((app, tab)) = attached(self.key).filter(|_| !loading) {
                 let arriving = app.state.borrow().arriving();
                 if app.window.announce(arriving) {
                     app.tabs.hush(true);
                 }
-                app.tabs.loaded(self.key);
+                app.tabs.loaded(&app, self.key);
+                if let Some(frame) = browser.and_then(|b| b.main_frame()) {
+                    if assistant::enters(&app, tab, &CefString::from(&frame.url()).to_string()) {
+                        frame.execute_java_script(Some(&CefString::from(ENTER)), None, 0);
+                    }
+                }
             }
             notify(self.key, |tab| Event::Loading { tab, loading, can_back, can_forward });
         }
@@ -439,10 +471,9 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _transition_type: TransitionType,
         ) {
-            if is_main(frame) {
-                if let Some(app) = controller::app() {
-                    app.tabs.ready(&app, self.key);
-                }
+            let url = frame.filter(|f| f.is_main() == 1).map(|f| CefString::from(&f.url()).to_string());
+            if let (Some(url), Some(app)) = (url, controller::app()) {
+                app.tabs.ready(&app, self.key, parse_internal(&url).map(|(page, _)| page));
             }
         }
 
@@ -500,6 +531,26 @@ wrap_request_handler! {
                     return 1;
                 }
             }
+            // Partout, cadres et fenêtres compris : cette adresse ne s'ouvre jamais.
+            let main = attached(self.key).filter(|_| frame.is_main() == 1);
+            if assistant::agreed(main.map(|(_, tab)| tab), &from, &url) {
+                return 1;
+            }
+            if let Some(app) = panel(self.key) {
+                // Ses actions passent ; tout autre départ s'ouvre ailleurs ou se perd : lien d'une
+                // source, réglages d'AERO, fichier lâché par mégarde.
+                match parse_internal(&url) {
+                    Some((page, None)) if page != Page::Chat && !by_shell => {
+                        app.post(Event::Command(Command::OpenPage(page)));
+                        return 1;
+                    }
+                    Some((page, query)) if page == Page::Chat || query.is_some_and(is_action) => {}
+                    _ => {
+                        beside(&app, url, false);
+                        return 1;
+                    }
+                }
+            }
             if !is_internal_scheme(&url) {
                 // Un favori choisi sur une page d'AERO ouvre son onglet, pas une copie.
                 let listed = matches!(parse_internal(&from), Some((Page::NewTab | Page::Favorites, _)));
@@ -522,12 +573,6 @@ wrap_request_handler! {
                 return 1;
             }
             let Some((app, tab)) = attached(self.key) else { return 1 };
-            if let Some((Page::NewTab, Some(query))) = parse_internal(&url) {
-                if let Some(terms) = query_param(query, "q") {
-                    app.search_from_page(tab, &terms);
-                    return 1;
-                }
-            }
             if let Some((_, Some(query))) = parse_internal(&url).filter(|(_, q)| q.is_some_and(is_action)) {
                 // La clé ne quitte pas les pages d'AERO : seul un lien suivi dans l'une d'elles agit.
                 let options = app.state.borrow().options;
@@ -537,6 +582,7 @@ wrap_request_handler! {
                 }
                 return 1;
             }
+            assistant::open(&app, tab, &url);
             app.refresh_pages(tab, parse_internal(&url).map(|(page, _)| page));
             0
         }
@@ -556,6 +602,10 @@ wrap_request_handler! {
             let url = text(target_url);
             if user_gesture != 0 && is_web(&url) {
                 let background = target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB;
+                if let Some(app) = panel(self.key) {
+                    beside(&app, url, background);
+                    return 1;
+                }
                 notify(self.key, |tab| Event::OpenedByPage { tab, url, background, browser: None });
             }
             1
@@ -633,7 +683,7 @@ wrap_keyboard_handler! {
         }
 
         /// Touche dont la page n'a rien fait. Échap arrête alors le chargement et Ctrl+P imprime,
-        /// comme dans Chrome.
+        /// comme dans Chrome. Dans le panneau, Échap arrête la réponse, puis le ferme.
         fn on_key_event(
             &self,
             _browser: Option<&mut Browser>,
@@ -644,7 +694,10 @@ wrap_keyboard_handler! {
             let ctrl = Mods { ctrl: true, ..Mods::default() };
             let pressed = event.filter(|e| e.type_ == KeyEventType::RAWKEYDOWN);
             let command = match pressed.map(|e| (e.windows_key_code as u16, mods_of(e))) {
-                Some((VK_ESCAPE, mods)) if mods == Mods::default() => Command::Stop,
+                Some((VK_ESCAPE, mods)) if mods == Mods::default() => match panel(self.key) {
+                    Some(app) => win32::leave_chat(&app),
+                    None => Command::Stop,
+                },
                 Some((P, mods)) if mods == ctrl => Command::Page(PageAct::Print),
                 _ => return 0,
             };
@@ -669,13 +722,17 @@ wrap_focus_handler! {
         fn on_set_focus(&self, _browser: Option<&mut Browser>, _source: FocusSource) -> i32 {
             // Une page qui se charge ne vole ni la saisie d'adresse ni l'onglet affiché.
             let Some((app, _)) = attached(self.key) else { return 0 };
-            let allowed = app.tabs.is_shown(self.key) && win32::page_focus_allowed(&app);
+            let allowed = if app.tabs.is_panel(self.key) {
+                win32::chat_focus_allowed(&app)
+            } else {
+                app.tabs.is_shown(self.key) && win32::page_focus_allowed(&app)
+            };
             i32::from(!allowed)
         }
 
         fn on_got_focus(&self, _browser: Option<&mut Browser>) {
-            if let Some((app, _)) = attached(self.key) {
-                win32::page_focused(&app);
+            if let Some((app, tab)) = attached(self.key) {
+                win32::page_focused(&app, tab == PANEL);
             }
         }
     }
@@ -751,6 +808,9 @@ wrap_download_handler! {
             _request_method: Option<&CefString>,
         ) -> i32 {
             let Some(app) = controller::app() else { return 0 };
+            if app.tabs.is_panel(self.key) {
+                return 0;
+            }
             let allowed = app.downloads.allowed(&app);
             if !allowed {
                 app.post(Event::Notice("Too many downloads at once"));
@@ -791,6 +851,26 @@ wrap_context_menu_handler! {
     }
 
     impl ContextMenuHandler {
+        /// Le panneau garde le menu de Chromium pour copier et coller, sans ce qui vise une page :
+        /// afficher la source écrirait la conversation dans un fichier.
+        fn on_before_context_menu(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+        ) {
+            if let Some(model) = model.filter(|_| panel(self.key).is_some()) {
+                for id in [MenuId::BACK, MenuId::FORWARD, MenuId::PRINT, MenuId::VIEW_SOURCE] {
+                    model.remove(id.get_raw());
+                }
+                // Hors du texte, il ne resterait qu'un trait : pas de menu du tout.
+                if (0..model.count()).all(|at| model.type_at(at) == MenuItemType::SEPARATOR) {
+                    model.clear();
+                }
+            }
+        }
+
         /// Le menu d'AERO remplace celui de Chromium, sauf dans une fenêtre indépendante.
         fn run_context_menu(
             &self,

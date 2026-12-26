@@ -126,19 +126,23 @@ pub fn take_missed() -> Vec<String> {
 /// Vrai pour un texte pareil dans les deux langues : nom propre, touche ou nombre.
 #[cfg(test)]
 pub fn same(text: &str) -> bool {
-    use crate::{import::Browser, navigation::Engine};
+    use crate::{ai::Finder, import::Browser, navigation::Engine};
     let key = |k: &str| matches!(k, "Ctrl" | "Alt" | "F4" | "F5") || k.chars().count() < 2;
     known(text) == Some(text)
         || text.split('+').all(key)
         || text.replace(['.', '/', ' '], "").parse::<u64>().is_ok()
         || Engine::ALL.iter().any(|e| e.label() == text)
-        || Browser::ALL.iter().any(|b| [b.name(), b.export_page()].contains(&text))
+        || Finder::ALL.iter().any(|f| f.label() == text)
+        || Browser::ALL
+            .iter()
+            .any(|b| [b.name(), b.export_page()].contains(&text))
         || [Language::English.label(), Language::French.label()].contains(&text)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::Finder;
     use crate::app::state::{Command, Event, Named, State, Target, WARM_TABS};
     use crate::app::suggest::suggest;
     use crate::navigation::Page;
@@ -261,11 +265,12 @@ mod tests {
             let certificate = Some(("§".into(), "§".into()));
             menus.push(menu::site_menu(&tab, certificate, true));
         }
-        menus.extend(["§", "linear", "a"].map(|typed| {
-            let list = suggest(&state, typed);
-            all.extend(list.iter().map(|s| s.section.to_string()));
-            menu::command_bar(list, 480.0)
-        }));
+        for typed in ["", "§", "linear", "a", "§.fr"] {
+            for finder in Finder::ALL {
+                let list = suggest(&state, typed, finder, &["a §".into()]);
+                menus.push(menu::command_bar(list, finder, 480.0));
+            }
+        }
         all.extend(menus.into_iter().flat_map(words));
 
         for (active, loading) in [(0, false), (1, true)] {

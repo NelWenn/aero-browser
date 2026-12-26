@@ -4,12 +4,16 @@
 //! le change en commande et met la page à jour. La clé, tirée au démarrage, n'est connue que des
 //! pages servies par AERO.
 
+use crate::ai::{self, CHATGPT, Finder};
 use crate::app::state::{Command, Flight, Handling, Named, Options, SidebarMode, Updates};
 use crate::lang::Language;
 use crate::update::Act as Update;
 use crate::navigation::{Engine, percent_encode, query_param};
 use crate::ui::theme::{Look, ThemeMode, parse_hex};
 use crate::vault::Act;
+
+/// Question la plus longue, en caractères.
+pub const LONGEST: usize = 4000;
 
 pub fn href(key: &str, action: &str, value: &str) -> String {
     let value = percent_encode(value);
@@ -38,6 +42,7 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
     let look = |look| Some(Command::SetOptions(Options { look, ..options }));
     let handle = |how| Some(Command::Download(id()?, how));
     let vault = |act| Some(Command::Vault(act));
+    let talk = |act| Some(Command::Assistant(act));
     match query_param(query, "do")?.as_str() {
         "theme" => {
             let mode = ThemeMode::ALL.into_iter().find(|m| m.key() == value)?;
@@ -58,6 +63,35 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
             let engine = Engine::ALL.into_iter().find(|e| e.label() == value)?;
             Some(Command::SetOptions(Options { engine, ..options }))
         }
+        "finder" => {
+            let finder = Finder::ALL.into_iter().find(|f| f.key() == value)?;
+            Some(Command::SetOptions(Options { finder, ..options }))
+        }
+        "predict" => Some(Command::SetOptions(Options {
+            predict: on,
+            ..options
+        })),
+        // Le champ de la page Nouvel onglet : la vraie barre de recherche s'ouvre à sa place.
+        "search" => {
+            let finder = Finder::ALL.into_iter().find(|f| f.key() == value);
+            Some(Command::SearchWith(finder.unwrap_or(options.finder)))
+        }
+        "chatgpt" => Some(Command::OpenInNewTab(CHATGPT.into())),
+        "say" => {
+            // Un formulaire envoie chaque retour à la ligne en deux caractères ; le champ en compte un.
+            let said = value.replace("\r\n", "\n");
+            let said = said.trim();
+            let fits = !said.is_empty() && said.chars().count() <= LONGEST;
+            fits.then(|| Command::Assistant(ai::Act::Say(said.into())))
+        }
+        "stop" => talk(ai::Act::Stop),
+        "again" => talk(ai::Act::Again),
+        "clear-talk" => talk(ai::Act::Clear),
+        "read" => talk(ai::Act::Read(on)),
+        "close-chat" => Some(Command::ToggleAssistant),
+        "copy-answer" => talk(ai::Act::Copy(value.parse().ok()?)),
+        "link" => talk(ai::Act::Link(value == "google")),
+        "unlink" => talk(ai::Act::Unlink),
         "flight" => {
             let flight = Flight::ALL.into_iter().find(|f| f.key() == value)?;
             Some(Command::SetOptions(Options { flight, ..options }))
@@ -159,6 +193,13 @@ mod tests {
         let options = Options::default();
         let run = |action, value| command(&query(action, value), "abc", options);
         assert_eq!(run("clear", ""), Some(Command::ClearHistory));
+        // Au plus long, avec des retours à la ligne tels qu'un formulaire les envoie.
+        let long = "a\n".repeat(LONGEST / 2 - 1) + "ab";
+        let sent = long.replace('\n', "\r\n");
+        assert_eq!(
+            run("say", &sent),
+            Some(Command::Assistant(ai::Act::Say(long)))
+        );
         assert_eq!(
             run("forget", "https://a.fr/?x=1&y=é"),
             Some(Command::ForgetVisit("https://a.fr/?x=1&y=é".into()))
@@ -186,6 +227,7 @@ mod tests {
         );
         assert_eq!((run("accent", "red;}"), run("language", "de")), (None, None));
         assert_eq!((run("open", "x"), run("inconnu", "1")), (None, None));
+        assert_eq!(run("close-chat", ""), Some(Command::ToggleAssistant));
         for (query, key) in [
             ("do=clear&key=faux", "abc"),
             ("do=clear", "abc"),

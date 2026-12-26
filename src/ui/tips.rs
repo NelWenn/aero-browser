@@ -86,6 +86,8 @@ pub fn tip(state: &State, hit: Hit) -> Option<Tip> {
         Hit::Star if !state.can_favorite() => action("This page can’t be a favourite", ""),
         Hit::Star if state.favored() => action("Remove from favourites", "Ctrl+D"),
         Hit::Star => action("Add to favourites", "Ctrl+D"),
+        Hit::Assistant if state.answering() => action("The conversation is on this page", ""),
+        Hit::Assistant => action("Ask about this page", "Ctrl+Shift+A"),
         Hit::Menu => action("AERO menu", ""),
         _ => None,
     }
@@ -122,6 +124,9 @@ pub fn name(state: &State, hit: Hit, maximized: bool) -> Option<String> {
             }
             name
         }
+        // Le nom dit ce que fera le bouton : son état ne se voit qu'à sa lumière.
+        Hit::Assistant if state.chatting() => tr("Close the assistant").into(),
+        Hit::Assistant if !state.answering() => tr("Open the assistant").into(),
         Hit::Minimize => tr("Minimise").into(),
         Hit::Maximize if maximized => tr("Restore").into(),
         Hit::Maximize => tr("Maximise").into(),
@@ -137,6 +142,7 @@ pub fn enabled(state: &State, hit: Hit) -> bool {
         Hit::Back => state.active().is_some_and(|t| t.can_back),
         Hit::Forward => state.active().is_some_and(|t| t.can_forward),
         Hit::Star => state.can_favorite(),
+        Hit::Assistant => !state.answering(),
         _ => true,
     }
 }
@@ -163,6 +169,7 @@ mod tests {
                 size: DEFAULT_WINDOW,
                 fold,
                 sidebar_w,
+                chat: (0.0, 0.0),
                 floating: mode == SidebarMode::Hidden,
                 scroll: 0.0,
                 fullscreen: false,
@@ -185,6 +192,36 @@ mod tests {
     }
 
     #[test]
+    fn the_assistant_button_says_what_it_will_do() {
+        let mut state = State::new(WARM_TABS);
+        state.seed_demo();
+        state.update(Event::Command(Command::ActivateIndex(1)));
+        let tab = state.active_id().unwrap();
+        let mut told = |event| {
+            state.update(event);
+            let hit = Hit::Assistant;
+            let name = name(&state, hit, false).unwrap();
+            (name, enabled(&state, hit), state.chatting())
+        };
+        let go = |url: &str| Event::Address {
+            tab,
+            url: url.into(),
+        };
+        let toggle = || Event::Command(Command::ToggleAssistant);
+        let open = ("Close the assistant".to_string(), true, true);
+        let shut = ("Open the assistant".to_string(), true, false);
+        assert_eq!(told(toggle()), open);
+        assert_eq!(told(toggle()), shut);
+        assert_eq!(told(toggle()), open);
+        // La page de réponse est déjà la conversation : le panneau s'efface, puis revient.
+        let (name, usable, shown) = told(go("aero://ask/?q=air"));
+        assert_eq!(name, "The conversation is on this page");
+        assert!(!usable && !shown);
+        assert!(!told(toggle()).2);
+        assert_eq!(told(go("https://example.com/")), open);
+    }
+
+    #[test]
     fn icon_only_controls_are_all_named() {
         let mut state = State::new(WARM_TABS);
         for hit in [
@@ -198,6 +235,7 @@ mod tests {
             Hit::Forward,
             Hit::Reload,
             Hit::Star,
+            Hit::Assistant,
             Hit::Menu,
         ] {
             assert!(

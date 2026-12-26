@@ -1,0 +1,293 @@
+/* Page de réponse et panneau de l'assistant : le même fil, que `.chat` resserre. Une seule chose
+   attire l'œil : la lumière, tant que l'IA cherche. */
+[data-theme=light] { --signal: 92, 138, 250; --slip: 160, 192, 255; --plum: 206, 162, 236; --glint: 255, 255, 255; --shine: 0.6; --beam: 1; --pane: rgba(255, 255, 255, 0.72); --row: rgba(46, 99, 231, 0.045); }
+[data-theme=dark] { --signal: 46, 99, 231; --slip: 40, 78, 180; --plum: 150, 90, 200; --glint: 143, 180, 255; --shine: 0.38; --beam: 0.9; --pane: rgba(30, 34, 43, 0.72); --row: rgba(143, 180, 255, 0.055); }
+
+/* La lumière entre par le haut à droite, comme dans la barre de recherche, passe derrière la question
+   et s'éteint aux premiers mots. De longues nappes déjà floues qu'on déplace : ni filtre, ni bord,
+   rien à repeindre. */
+.light { --u: 1px; position: fixed; inset: 0; z-index: -1; display: none; overflow: hidden; opacity: 0; pointer-events: none; }
+body:has([data-lit]) .light { display: block; opacity: var(--beam); }
+.light i {
+  position: absolute;
+  right: calc(var(--x) * var(--u));
+  top: calc(var(--y) * var(--u));
+  width: calc(var(--w) * var(--u));
+  height: calc(var(--h) * var(--u));
+  rotate: var(--lean);
+  border-radius: 50%;
+  /* Une cloche et non une rampe : l'œil ne trouve pas où elle finit. */
+  background: radial-gradient(closest-side, rgba(var(--ink), var(--a)), rgba(var(--ink), calc(var(--a) * 0.89)) 14%, rgba(var(--ink), calc(var(--a) * 0.66)) 30%, rgba(var(--ink), calc(var(--a) * 0.4)) 47%, rgba(var(--ink), calc(var(--a) * 0.19)) 64%, rgba(var(--ink), calc(var(--a) * 0.055)) 82%, rgba(var(--ink), 0));
+}
+.light i:nth-child(1) { --ink: var(--slip); --a: 0.55; --lean: -13deg; --x: -420; --y: -330; --w: 1900; --h: 760; --to: calc(-180 * var(--u)) calc(70 * var(--u)); }
+.light i:nth-child(2) { --ink: var(--plum); --a: 0.3; --lean: -20deg; --x: 260; --y: -190; --w: 1000; --h: 420; --to: calc(240 * var(--u)) calc(-40 * var(--u)); }
+.light i:nth-child(3) { --ink: var(--signal); --a: 0.62; --lean: -24deg; --x: -520; --y: -260; --w: 1500; --h: 460; --to: calc(-240 * var(--u)) calc(90 * var(--u)); }
+.light i:nth-child(4) { --ink: var(--glint); --a: var(--shine); --lean: -19deg; --x: -260; --y: -60; --w: 1300; --h: 210; --to: calc(-420 * var(--u)) calc(130 * var(--u)); }
+@media (prefers-reduced-motion: no-preference) {
+  .light { transition: opacity 1400ms ease-out, display 1400ms allow-discrete; }
+  body:has([data-lit]) .light { transition: opacity 900ms ease-out; }
+  @starting-style { body:has([data-lit]) .light { opacity: 0; } }
+  .light i { animation: drift 13s ease-in-out infinite alternate, swell 9s ease-in-out infinite alternate; }
+  .light i:nth-child(2) { animation-duration: 17s, 12s; }
+  .light i:nth-child(3) { animation-duration: 11s, 15s; }
+  .light i:nth-child(4) { animation-duration: 7s, 8s; }
+}
+@keyframes drift { to { translate: var(--to); } }
+@keyframes swell { from { scale: 0.94 0.86; } to { scale: 1.1 1.24; } }
+
+/* --- La page --- */
+.told { position: fixed; opacity: 0; pointer-events: none; }
+.ask { --ground: var(--content); }
+.chat { --ground: var(--chrome); }
+.ask main { width: min(720px, 100% - 48px); padding: 88px 0 calc(var(--dock, 56px) + 112px); }
+.asked { overflow-wrap: anywhere; white-space: pre-line; color: var(--title); scroll-margin-top: 48px; }
+h1.asked { font: 600 40px/46px var(--font-display); letter-spacing: -0.03em; text-wrap: balance; }
+h1.long { font-size: 28px; line-height: 36px; letter-spacing: -0.022em; }
+h1.longer, h2.longer { font-weight: 500; font-size: 19px; line-height: 29px; letter-spacing: -0.012em; text-wrap: wrap; }
+h2.asked { font: 600 26px/33px var(--font-display); letter-spacing: -0.022em; text-wrap: balance; }
+.turn { scroll-margin-top: 56px; }
+.turn + .turn { margin-top: 64px; }
+/* La dernière question peut toujours monter en haut : sa réponse s'écrit dessous sans rien déplacer. */
+.ask .turn + .turn:last-child { min-height: calc(100vh - 224px); }
+.step { margin-top: 14px; font-size: 14px; line-height: 20px; color: var(--secondary); }
+.step:empty { display: none; }
+/* L'état à gauche, « continuer ailleurs » à droite. La ligne garde sa hauteur quand il s'en va. */
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 30px; margin-top: 10px; }
+.line .step { margin-top: 0; }
+.onward { display: flex; align-items: center; gap: 6px; margin-left: auto; font-size: 12.5px; line-height: 18px; color: var(--secondary); }
+.onward span { margin-right: 4px; color: var(--tertiary); }
+.onward a { padding: 6px 13px; border-radius: 15px; background-color: color-mix(in oklab, var(--text) 5%, transparent); font-weight: 550; color: var(--text); }
+
+/* --- Les sources --- */
+@property --more { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --less { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.found, .sheet {
+  /* Le bord ne s'efface que là où il reste à voir. */
+  mask-image: linear-gradient(90deg, transparent calc(var(--less) * var(--gone, 0.38)), #000 calc(var(--less) * var(--soft, 1)) calc(100% - var(--more) * var(--soft, 1)), transparent calc(100% - var(--more) * var(--gone, 0.38)));
+  animation: ends linear both;
+  animation-timeline: scroll(self inline);
+}
+.found {
+  display: flex;
+  gap: 10px;
+  margin: 16px -14px -20px;
+  padding: 8px 14px 30px;
+  overflow-x: auto;
+  scroll-padding: 0 60px;
+  scrollbar-width: none;
+  list-style: none;
+}
+@keyframes ends { from { --less: 0px; --more: 84px; } 12% { --less: 84px; } 88% { --more: 84px; } to { --less: 84px; --more: 0px; } }
+.found li { flex: none; }
+/* À la souris, sans molette horizontale : un chevron du système, là où la rangée s'efface. */
+.turn { anchor-scope: --found; }
+.found { anchor-name: --found; }
+.found::scroll-button(*) { position: absolute; position-anchor: --found; top: calc(anchor(top) + 8px); width: 44px; height: 88px; padding: 0; border: 0; background: var(--secondary); mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>') center / 20px no-repeat; }
+.found::scroll-button(right) { content: "" / attr(aria-label); right: anchor(right); }
+.found::scroll-button(left) { content: "" / attr(aria-label); left: anchor(left); rotate: 180deg; }
+.found::scroll-button(*):hover { background: var(--text); }
+.found::scroll-button(*):disabled { opacity: 0; pointer-events: none; }
+.source { display: flex; flex-direction: column; gap: 9px; width: 196px; height: 88px; padding: 12px 14px; border-radius: 16px; background: var(--glass); box-shadow: var(--rim); }
+.site { display: flex; align-items: center; gap: 7px; font-size: 12px; line-height: 16px; color: var(--secondary); }
+.site > span:not(.tile) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.site .tile { width: 16px; height: 16px; border-radius: 5px; font-size: 9px; }
+.site b { font-weight: 600; color: var(--tertiary); font-variant-numeric: tabular-nums; }
+.about { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13px; font-weight: 550; line-height: 18px; letter-spacing: -0.006em; color: var(--text); overflow-wrap: anywhere; }
+
+/* --- La réponse --- */
+.prose { margin-top: 30px; font-size: 16px; line-height: 27px; letter-spacing: -0.004em; overflow-wrap: break-word; }
+.prose > * { max-width: 33em; }
+.prose > * + * { margin-top: 15px; }
+.prose h3 { font: 600 18px/26px var(--font-display); letter-spacing: -0.014em; }
+.prose * + h3 { margin-top: 30px; }
+.prose h3 + * { margin-top: 8px; }
+.prose strong { font-weight: 640; }
+.prose :is(ul, ol) { padding-left: 24px; }
+.prose ul { list-style: disc; }
+.prose li + li, .prose li > :is(ul, ol) { margin-top: 7px; }
+.prose li { padding-left: 4px; }
+.prose li::marker { color: var(--tertiary); font-variant-numeric: tabular-nums; }
+.prose code { padding: 2px 6px; font-size: 0.86em; user-select: auto; }
+.prose pre { max-width: none; padding: 16px 20px; overflow-x: auto; border-radius: 16px; background: color-mix(in oklab, var(--text) 4.5%, transparent); font: 13px/21px var(--font-mono); }
+.prose pre code { padding: 0; background: none; font: inherit; }
+/* Un tableau a ses colonnes dès la première ligne : la suite n'y déplace rien. */
+.sheet { --soft: 0.4; --gone: 0; max-width: none; margin-block: 22px; overflow-x: auto; border-radius: 18px; background: var(--glass); box-shadow: var(--rim); font-size: 14px; line-height: 21px; scrollbar-width: none; }
+.sheet table { width: 100%; padding: 6px; border-spacing: 0; table-layout: fixed; }
+.sheet th { width: 150px; font-weight: 600; color: var(--secondary); }
+.sheet :is(th, td) { padding: 9px 14px; text-align: left; vertical-align: top; }
+.sheet td:first-child { font-weight: 550; }
+.sheet tbody tr:nth-child(odd) td { background: var(--row); }
+.sheet td:first-child { border-radius: 10px 0 0 10px; }
+.sheet td:last-child { border-radius: 0 10px 10px 0; }
+
+/* Les renvois. La carte se pose au-dessus de sa pastille, ou dessous faute de place, jamais hors de
+   la page. */
+.cite { anchor-name: --cite; anchor-scope: --cite; }
+.cite > span:first-child { margin-left: 3px; padding: 1.5px 5.5px; border-radius: 7px; background: var(--accent-subtle); color: var(--accent-text); font-size: 11px; font-weight: 640; line-height: 1; letter-spacing: 0; vertical-align: 2px; font-variant-numeric: tabular-nums; }
+.cite:focus-visible { outline: none; }
+.cite:focus-visible > span:first-child { outline: 2px solid var(--focus); outline-offset: 1px; }
+.cite:hover > span:first-child { background: var(--accent); color: var(--on-accent); }
+.card {
+  position: fixed;
+  z-index: 3;
+  position-anchor: --cite;
+  position-area: top;
+  position-try-fallbacks: flip-block;
+  display: none;
+  width: max-content;
+  max-width: min(280px, 100vw - 24px);
+  margin: 7px 12px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: var(--raised);
+  box-shadow: var(--rim-high);
+  opacity: 0;
+  font: 12px/16px var(--font-ui);
+  letter-spacing: 0;
+  color: var(--secondary);
+}
+.card::before { content: ""; position: absolute; inset: -8px 0; z-index: -1; }
+.card b { display: -webkit-box; margin-bottom: 3px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 13px; font-weight: 600; line-height: 18px; color: var(--text); }
+.cite:is(:hover, :focus-visible) .card { display: block; opacity: 1; }
+/* Un masque couperait aussi la carte, qui dépasse du tableau. */
+.sheet:has(.cite:is(:hover, :focus-visible)) { mask-image: none; }
+
+/* --- Après la réponse --- */
+.after { display: flex; flex-wrap: wrap; gap: 2px; margin: 18px -10px 0; font-size: 13px; line-height: 18px; color: var(--secondary); }
+.after a { display: flex; align-items: center; gap: 7px; padding: 6px 10px; border-radius: 10px; }
+.after a:hover, .onward a:hover, .next a:hover, .tool:hover, .pill a:hover, a.pill:hover { background-image: linear-gradient(var(--hover) 0 0); }
+.next { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 22px; }
+.next a { display: block; padding: 10px 16px; border-radius: 19px; background-color: color-mix(in oklab, var(--text) 5%, transparent); font-size: 14px; font-weight: 500; line-height: 19px; text-wrap: pretty; }
+
+/* --- Ce qui empêche de répondre --- */
+.trouble { margin-top: 30px; }
+.trouble h3 { font: 600 20px/27px var(--font-display); letter-spacing: -0.018em; text-wrap: balance; }
+.trouble p { max-width: 33em; margin-top: 5px; font-size: 15px; line-height: 23px; color: var(--secondary); text-wrap: pretty; }
+.act { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.act .button, .connect .button { height: 38px; padding: 0 17px; border-radius: 19px; font-size: 13px; }
+.connect { position: relative; max-width: 580px; margin-top: 26px; padding: 28px 30px 30px; overflow: hidden; border-radius: 26px; background: var(--glass); box-shadow: var(--rim-high); }
+.connect h2 { font: 600 22px/29px var(--font-display); letter-spacing: -0.02em; color: var(--title); text-wrap: balance; }
+.connect p { margin-top: 7px; font-size: 15px; line-height: 23px; text-wrap: pretty; }
+.connect .who { margin-top: 12px; font-size: 13px; line-height: 20px; color: var(--secondary); }
+:is(.connect, .act) .primary { box-shadow: 0 1px 2px rgba(20, 26, 40, 0.1), 0 10px 22px -10px var(--accent); }
+.connect .act { margin-top: 22px; }
+.connect .button { padding: 0 22px; }
+/* La lumière, à l'arrêt : voilà ce qu'on allume. */
+.connect > i { position: absolute; z-index: -1; right: -180px; top: -230px; width: 620px; height: 420px; border-radius: 50%; background: radial-gradient(closest-side, rgba(var(--signal), 0.5), rgba(var(--slip), 0.32) 35%, rgba(var(--slip), 0.1) 70%, rgba(var(--slip), 0)); }
+
+/* --- Le champ. Le texte se fond avant de passer dessous, et seulement s'il y en a dessous. --- */
+main::after, .top::before { content: ""; position: fixed; inset: auto 0 0; z-index: 1; height: 118px; opacity: 0; background: linear-gradient(transparent, color-mix(in srgb, var(--ground) 60%, transparent) 60%, color-mix(in srgb, var(--ground) 92%, transparent)); backdrop-filter: blur(7px); mask-image: linear-gradient(transparent, #000 56%); pointer-events: none; animation: under linear both; animation-timeline: scroll(root); animation-range: calc(100% - 60px) 100%; }
+@keyframes under { from { opacity: 1; } }
+.dock {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  z-index: 2;
+  translate: -50% 0;
+  display: grid;
+  grid-template-columns: 1fr 40px;
+  align-items: end;
+  width: min(720px, 100% - 48px);
+  padding: 8px;
+  border-radius: 28px;
+  background: var(--pane);
+  box-shadow: var(--rim-high);
+  backdrop-filter: blur(26px) saturate(1.6);
+  cursor: text;
+}
+.dock textarea { width: 100%; max-height: min(200px, 40vh); padding: 8px 10px 8px 14px; border: 0; background: none; color: var(--text); font: 16px/24px var(--font-ui); letter-spacing: -0.004em; resize: none; field-sizing: content; scrollbar-width: thin; }
+.dock textarea::placeholder { color: var(--tertiary); }
+.dock textarea:focus-visible { outline: none; }
+.dock :is(.send, .stop) { grid-area: 1 / 2; display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 20px; background: var(--accent); color: var(--on-accent); cursor: default; }
+.dock :is(.send, .stop):hover { background: var(--accent-hover); }
+.dock :is(.send, .stop):active { background: var(--accent-pressed); }
+.stop i { width: 12px; height: 12px; border-radius: 3.5px; background: currentColor; }
+/* Rien à envoyer : le bouton s'efface sans quitter sa place. */
+.dock textarea:placeholder-shown ~ .send { background: var(--well); color: var(--tertiary); }
+body:not(:has([data-busy])) .stop, body:has([data-busy]) .send { visibility: hidden; opacity: 0; scale: 0.7; }
+
+/* Page vide : une invitation, et le champ dessous. */
+.hello h1 { font: 600 40px/46px var(--font-display); letter-spacing: -0.03em; text-wrap: balance; }
+.ask .hello { position: fixed; left: 50%; bottom: calc(50vh + 34px); width: min(720px, 100% - 48px); translate: -50% 0; padding: 0 16px; }
+.ask .hello p { margin-top: 8px; font-size: 16px; line-height: 24px; color: var(--secondary); text-wrap: balance; }
+.ask:has(.hello) .dock { bottom: auto; top: calc(50vh - 8px); }
+
+@media (max-width: 620px) {
+  h1.asked, .ask .hello h1 { font-size: 31px; line-height: 37px; }
+  h1.long { font-size: 24px; line-height: 31px; }
+  .ask main { padding-top: 60px; }
+}
+
+/* --- Le panneau : le même fil, plus serré. La question y est une bulle, la réponse du texte. --- */
+.chat .light { --u: 0.6px; }
+.chat .light i { margin-top: 64px; }
+.chat main { width: auto; padding: 72px 18px calc(var(--dock, 62px) + 62px); }
+.chat main:has(.hello) { display: flex; flex-direction: column; justify-content: flex-end; min-height: 100vh; }
+.chat .hello h1 { font-size: min(25px, 7.8vw); line-height: 1.24; letter-spacing: -0.024em; }
+.chat .hello .next { margin-top: 16px; }
+.chat .turn { scroll-margin-top: 72px; }
+.chat .turn + .turn { margin-top: 36px; }
+.chat .turn + .turn:last-child { min-height: calc(100vh - 196px); }
+.chat .asked { width: fit-content; max-width: 88%; margin-left: auto; padding: 9px 15px; border-radius: 20px; background: color-mix(in oklab, var(--accent) 13%, transparent); font: 500 15px/22px var(--font-ui); letter-spacing: -0.006em; text-wrap: pretty; }
+.chat .longer { font-size: 14px; line-height: 20px; }
+.chat .step { margin-top: 18px; font-size: 12.5px; line-height: 17px; }
+.chat .found { --soft: 0.7; --gone: 0.3; gap: 8px; margin: 6px -18px -22px; padding: 6px 18px 28px; }
+.chat .source { gap: 6px; width: 158px; height: 78px; padding: 10px 12px; border-radius: 14px; }
+.chat .about { font-size: 12.5px; line-height: 17px; }
+.chat .prose { margin-top: 18px; font-size: 15px; line-height: 24px; }
+.chat .prose > * + * { margin-top: 12px; }
+.chat .prose h3 { font-size: 16px; line-height: 22px; }
+.chat .prose * + h3 { margin-top: 22px; }
+.chat .prose h3 + * { margin-top: 6px; }
+.chat .prose :is(ul, ol) { padding-left: 19px; }
+.chat .prose pre { padding: 13px 15px; border-radius: 14px; font-size: 12px; line-height: 19px; }
+.chat .sheet { margin-block: 16px; border-radius: 16px; font-size: 13px; line-height: 19px; }
+.chat .sheet table { padding: 4px; }
+.chat .sheet th { width: 108px; }
+.chat .sheet :is(th, td) { padding: 7px 10px; }
+/* La place manque : les deux premiers gestes n'ont que leur icône, nommée au survol. */
+.chat .after { gap: 0; align-items: center; margin: 12px -7px 0; font-size: 12.5px; }
+.chat .after a { padding: 7px; }
+.chat .after span { display: none; }
+.chat .next { gap: 6px; margin-top: 14px; }
+.chat .next a { padding: 8px 14px; border-radius: 18px; font-size: 13.5px; }
+.chat .trouble { margin-top: 18px; }
+.chat .trouble h3 { font-size: 17px; line-height: 23px; }
+.chat :is(.trouble, .connect) p { font-size: 14px; line-height: 21px; }
+.chat .connect { margin-top: 18px; padding: 20px 20px 22px; border-radius: 22px; }
+.chat .connect h2 { font-size: 18px; line-height: 24px; }
+.chat .connect .who { font-size: 12.5px; line-height: 18px; }
+.chat .connect .act { margin-top: 16px; }
+
+.top::before { inset: 0 0 auto; z-index: -1; height: 84px; background: linear-gradient(color-mix(in srgb, var(--ground) 72%, transparent) 40%, transparent); mask-image: linear-gradient(#000 60%, transparent); animation-name: over; animation-range: 0 32px; }
+@keyframes over { to { opacity: 1; } }
+.top { position: fixed; inset: 0 0 auto; z-index: 2; display: flex; align-items: center; gap: 2px; padding: 10px; }
+.pill { display: flex; flex: 1; align-items: center; gap: 9px; min-width: 0; height: 42px; margin-right: 4px; padding: 0 6px 0 11px; border-radius: 21px; background: var(--pane); box-shadow: var(--rim); backdrop-filter: blur(20px) saturate(1.6); }
+.pill.none { visibility: hidden; }
+.pill.add { flex: none; gap: 7px; margin-right: auto; padding: 0 16px 0 12px; font-size: 13px; font-weight: 500; color: var(--secondary); }
+.pill .tile { width: 20px; height: 20px; border-radius: 6px; font-size: 11px; }
+.pill p { flex: 1; min-width: 0; font-size: 11px; line-height: 14px; color: var(--secondary); }
+.pill b { display: block; overflow: hidden; font-size: 12.5px; font-weight: 600; line-height: 16px; letter-spacing: -0.006em; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.pill > a, .tool { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 15px; color: var(--secondary); }
+.tool { width: 34px; height: 34px; border-radius: 17px; }
+
+.chat .dock { grid-template-columns: 1fr 36px; bottom: 10px; width: calc(100% - 20px); padding: 7px; border-radius: 25px; }
+.chat .dock textarea { padding: 6px 8px 2px 12px; font-size: 15px; line-height: 22px; }
+.chat .dock :is(.send, .stop) { grid-row: 1 / 3; width: 36px; height: 36px; }
+.dock p { grid-area: 2 / 1; padding: 0 0 4px 12px; font-size: 11px; line-height: 14px; color: var(--tertiary); }
+
+/* --- États --- */
+.dock:focus-within { box-shadow: var(--rim-high), 0 12px 44px -10px color-mix(in oklab, var(--accent) 34%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .found { scroll-behavior: smooth; }
+  .dock { transition: box-shadow 240ms; }
+  .dock :is(.send, .stop) { transition: background-color 140ms, color 140ms, opacity 180ms, scale 260ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 180ms; }
+  .card { transition: opacity 140ms 90ms, display 140ms 90ms allow-discrete; }
+  @starting-style { .cite:is(:hover, :focus-visible) .card { opacity: 0; } }
+}
+@media (forced-colors: active) {
+  .source, .dock, .pill, .sheet, .connect, .card, .next a, .onward a, .chat .asked, .prose pre { border: 1px solid; }
+  .light, .connect > i, main::after, .top::before { display: none !important; }
+  .dock, .pill { background: Canvas; backdrop-filter: none; }
+  .stop i, .found::scroll-button(*) { forced-color-adjust: none; background: ButtonText; }
+}

@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use super::actions::{SIDEBARS, href, live};
 use super::manage::button;
 use super::{Snapshot, sheet};
+use crate::ai::{Finder, Mind, brain, guess};
 use crate::app::state::{Flight, Progress, Source, Updates};
 use crate::lang::Language;
 use crate::navigation::{Engine, Page, escape_html};
@@ -250,6 +251,93 @@ pub fn update_policy(data: &Snapshot) -> String {
     )
 }
 
+/// Où va une recherche, et ce que chacun en reçoit.
+fn search(data: &Snapshot) -> [String; 5] {
+    let options = data.options;
+    let engine = options.engine.label();
+    let predictions = if guess::url(options.engine, "", data.french).is_some() {
+        format!(
+            "{engine} receives a search as you type it. AERO holds back what looks like a web address, an email, a password or a phone number."
+        )
+    } else {
+        format!("{engine} has none to offer, so nothing is sent while you type.")
+    };
+    [
+        setting(
+            data,
+            (
+                "Enter goes to",
+                "In the bar, Tab picks another one for a single search. Google AI and ChatGPT open on their own site, for free. An address always opens.",
+            ),
+            "finder",
+            Finder::ALL.map(|f| (f.key(), data.finder(f), f == options.finder)),
+        ),
+        setting(
+            data,
+            (
+                "Search engine",
+                "Used by the address bar and the New tab page.",
+            ),
+            "engine",
+            Engine::ALL.map(|e| (e.label(), e.label(), e == options.engine)),
+        ),
+        setting(
+            data,
+            ("Search predictions", &predictions),
+            "predict",
+            switch(options.predict),
+        ),
+        account(data),
+        chatgpt(data),
+    ]
+}
+
+/// Le compte qui écrit les réponses d'AERO.
+fn account(data: &Snapshot) -> String {
+    let name = brain::NAME;
+    let act = |action: &str, label: &str| button(data, "", (action, ""), label);
+    let google = button(data, "", ("link", "google"), "Continue with Google");
+    let (state, control) = match data.desk.mind {
+        Mind::Missing => (
+            format!("Free with your own {name} account: up to 50 questions a day, no card, 18 and over."),
+            google + &act("link", "GitHub or email"),
+        ),
+        Mind::Linking => (
+            format!("{name} is waiting for your agreement in its own tab."),
+            act("link", "Show the tab"),
+        ),
+        Mind::Ready(None) => (format!("Connected to {name}."), act("unlink", "Disconnect")),
+        Mind::Ready(Some((left, day))) => (
+            format!("Connected to {name}. Questions left today: {left} of {day}."),
+            act("unlink", "Disconnect"),
+        ),
+    };
+    let sent = format!(
+        "Your question goes to a web search, Parallel or Exa, then to {name} with the results and the page open beside the assistant. Without a page, the company that runs the model may keep your question and learn from it."
+    );
+    row(
+        "AERO’s answers",
+        "set-link",
+        &format!("{state}</p><p>{sent}"),
+        &control,
+    )
+}
+
+fn chatgpt(data: &Snapshot) -> String {
+    let (help, control) = if data.chatgpt {
+        (
+            "You are signed in. Your question opens there, and ChatGPT waits for one more Enter.",
+            Icon::Check.svg(20),
+        )
+    } else {
+        (
+            "Your question opens on its site, with your free account or without one. Once you are signed in, ChatGPT waits for one more Enter.",
+            button(data, "", ("chatgpt", ""), "Sign in"),
+        )
+    };
+    row("ChatGPT", "set-chatgpt", help, &control)
+}
+
 pub fn settings(data: &Snapshot) -> String {
     let options = data.options;
     let section = |name: &str, settings: &[String]| {
@@ -331,18 +419,7 @@ pub fn settings(data: &Snapshot) -> String {
                 ),
             ],
         ),
-        section(
-            "Search",
-            &[setting(
-                data,
-                (
-                    "Search engine",
-                    "Used by the address bar and the New tab page.",
-                ),
-                "engine",
-                Engine::ALL.map(|e| (e.label(), e.label(), e == options.engine)),
-            )],
-        ),
+        section("Search", &search(data)),
         section(
             "Downloads",
             &[setting(

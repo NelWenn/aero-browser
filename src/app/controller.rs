@@ -15,20 +15,23 @@ use std::sync::{Mutex, PoisonError};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyWindow, IsWindow, PostMessageW};
 
+use super::assistant::{self, Assistant};
 use super::icons;
 use super::keeper::{self, Keeper};
 use super::prefs::{self, Prefs};
 use super::state::{
     Command, Effect, Event, Favicon, Favorite, Flight, Life, SidebarMode, State, Tab, TabId, warm_tabs,
 };
+use crate::ai::Finder;
+use crate::engine::chatgpt;
 use crate::engine::downloads::{self, Downloads};
 use crate::engine::handler::revive;
 use crate::engine::scheme::Pages;
-use crate::engine::tabs::Tabs;
+use crate::engine::tabs::{PANEL, Tabs};
 use crate::import;
 use crate::lang::{self, tr};
 use crate::logging::span;
-use crate::navigation::{Page, normalize_user_input, set_engine};
+use crate::navigation::{Engine, Page, normalize_user_input, set_engine};
 use crate::pages::{self, Link, Snapshot, VISIBLE_RECENTS};
 use crate::settings::AeroSettings;
 use crate::ui::layout::Hit;
@@ -73,6 +76,7 @@ pub struct App {
     pub tabs: Tabs,
     pub downloads: Downloads,
     pub keeper: Keeper,
+    pub assistant: Assistant,
     pub updater: Updater,
     /// AERO ouvre les liens de Windows, au dernier regard.
     default: Cell<bool>,
@@ -168,6 +172,7 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
     WINDOW.store(window.hwnd.cast(), Ordering::Relaxed);
     let app = Rc::new(App {
         keeper,
+        assistant: Assistant::load(folder),
         updater: Updater::default(),
         default: Cell::new(false),
         arriving: Cell::new(None),
@@ -205,6 +210,7 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
     // Avant d'afficher la fenêtre : le moteur de la page démarre pendant qu'elle se dessine.
     command(first);
     app.window.open(prefs.window.is_some_and(|w| w.maximized));
+    chatgpt::look();
     Ok(())
 }
 
@@ -271,6 +277,10 @@ struct Before {
     active: Option<TabId>,
     starred: bool,
     blank: bool,
+    /// Le panneau de l'assistant est visible, et il est demandé.
+    chat: (bool, bool),
+    /// Où va une recherche, son moteur, et ChatGPT connecté ou non.
+    search: (Finder, Engine, bool),
 }
 
 impl App {
@@ -323,6 +333,8 @@ impl App {
             active: state.active_id(),
             starred: state.favored(),
             blank: state.active().is_some_and(Tab::is_blank),
+            chat: (state.chatting(), state.chat),
+            search: (state.options.finder, state.options.engine, state.chatgpt),
         }
     }
 
@@ -346,8 +358,15 @@ impl App {
             Event::Command(command) => !matches!(command, Command::Quit | Command::Answer(_)),
             event => matches!(event, Event::Relaunched(_)),
         };
-        if let Event::Probed { tab, .. } = event {
-            self.tabs.probed(tab);
+        match &event {
+            Event::Probed { tab, report } => {
+                self.tabs.probed(*tab);
+                if *tab == PANEL {
+                    self.tabs.retire_panel(self, report.hold);
+                }
+            }
+            Event::Tick { tight, .. } => self.tabs.tire_panel(*tight),
+            _ => {}
         }
         if stays {
             self.tabs.stay_open();
@@ -359,13 +378,34 @@ impl App {
                 command: Command::Vault(act),
                 ..
             } => return keeper::run(self, &act),
+            Event::Command(Command::Assistant(act)) => {
+                let tab = self.state.borrow().active_id();
+                return tab.map_or((), |tab| assistant::run(self, tab, &act));
+            }
+            // Le panneau n'est pas un onglet : il parle pour celui qui est affiché.
+            Event::PageAction {
+                tab,
+                command: Command::Assistant(act),
+            } => {
+                let shown = self.state.borrow().active_id();
+                let tab = if tab == PANEL { shown } else { Some(tab) };
+                return tab.map_or((), |tab| assistant::run(self, tab, &act));
+            }
             event => event,
         };
         // Ce que montrent les Paramètres et l'accueil, changé sans passer par eux.
         let shown = matches!(
             event,
-            Event::Sources(_) | Event::Imported { .. } | Event::Command(Command::SetOptions(_))
+            Event::Sources(_)
+                | Event::ChatGpt(_)
+                | Event::Imported { .. }
+                | Event::Command(Command::SetOptions(_))
         );
+        match &event {
+            Event::Command(Command::Navigate(url)) => assistant::heading(self, url, true),
+            Event::Command(Command::OpenInNewTab(url)) => assistant::heading(self, url, false),
+            _ => {}
+        }
         match &event {
             Event::Command(command) if win32::run(self, command) => return,
             // Le modèle ignore ensuite ce que la fenêtre a fait, et met la page à jour.
@@ -421,6 +461,13 @@ impl App {
         let tinted = set_tint(self.state.borrow().tint());
         let after = self.look();
         self.animate_change(&before, &after, tinted);
+        let mut fresh = false;
+        if before.chat != after.chat {
+            let ((was, _), (on, _)) = (before.chat, after.chat);
+            win32::chat_changed(self, on, before.chat.1 != after.chat.1);
+            // Il a pu dormir pendant que la conversation avançait, ou en montrer une autre.
+            fresh = on && !was;
+        }
         for effect in effects {
             match effect {
                 Effect::Park(tab) => damage.tabs.push(tab),
@@ -444,8 +491,21 @@ impl App {
                 }
             }
         }
+        if let Some(tab) = ready {
+            assistant::arrived(self, tab);
+        }
+        if let Some(tab) = after.active.filter(|_| fresh) {
+            self.show_talk(tab);
+        }
         if shown {
             self.refresh_shown(None);
+        }
+        if tinted {
+            self.refresh_page(PANEL);
+        }
+        // Le champ d'un nouvel onglet resté derrière mène encore à l'ancienne destination.
+        if before.search != after.search {
+            self.refresh_all(&[Page::NewTab, Page::Settings]);
         }
         // Rangés, renommés ou retirés depuis la sidebar : la page qui les montre suit.
         if sorted.is_some_and(|before| before != favorites()) {
@@ -474,6 +534,9 @@ impl App {
         if before.active == after.active && before.starred != after.starred {
             view.start_star(time);
         }
+        if before.chat.0 != after.chat.0 {
+            view.start_chat(after.chat.0, before.active == after.active, time);
+        }
     }
 
     fn apply(&self, effect: Effect, opened: Option<u32>) {
@@ -500,7 +563,7 @@ impl App {
                 self.queue.borrow_mut().retain(|event| !stale(event));
                 self.tabs.load(tab, &url);
             }
-            Effect::Back(tab) => self.tabs.back(tab),
+            Effect::Back(tab) => self.tabs.back(tab, assistant::links(self, tab)),
             Effect::Forward(tab) => self.tabs.forward(tab),
             Effect::Reload { tab, hard } => self.tabs.reload(tab, hard),
             Effect::Stop(tab) => self.tabs.stop(tab),
@@ -552,6 +615,7 @@ impl App {
         for tab in self.internal_tabs() {
             self.refresh_page(tab);
         }
+        self.tabs.reload(PANEL, false);
     }
 
     /// Accorde la fenêtre et le moteur à l'allure choisie.
@@ -564,6 +628,7 @@ impl App {
         log_info!("flight", glide = glide);
         win32::set_flight(self, glide);
         self.tabs.set_ahead(self, spare);
+        self.refresh_page(PANEL);
     }
 
     /// Accorde la coque au modèle, une seule fois par série d'événements.
@@ -585,7 +650,7 @@ impl App {
                 state.active_id(),
                 state.active().map(shown),
                 state.active().is_some_and(|t| t.loading),
-                [Hit::Back, Hit::Forward, Hit::Star].map(usable),
+                [Hit::Back, Hit::Forward, Hit::Star, Hit::Assistant].map(usable),
                 win32::window_title(&state),
             )
         };
@@ -623,6 +688,7 @@ impl App {
                 self.window.invalidate_favorites();
             }
         }
+        assistant::follow(self);
         self.window.animate();
         win32::prepare_later(self.window.hwnd);
     }
@@ -638,6 +704,8 @@ impl App {
         Snapshot {
             dark: state.dark(),
             french: lang::french(),
+            options: state.options,
+            chatgpt: state.chatgpt,
             favorites: state.space().favorites.iter().map(link).collect(),
             history: state
                 .history
@@ -649,9 +717,14 @@ impl App {
         }
     }
 
-    /// Données de toutes les pages internes.
-    fn snapshot(&self) -> Snapshot {
+    /// Données de toutes les pages internes. `tab` : celui dont on montre la conversation.
+    fn snapshot(&self, tab: TabId) -> Snapshot {
         let state = self.state.borrow();
+        let shown = if tab == PANEL {
+            state.active()
+        } else {
+            state.tab(tab)
+        };
         Snapshot {
             history: state.history.clone(),
             downloads: state.downloads.clone(),
@@ -660,7 +733,7 @@ impl App {
             passwords: self.keeper.overview(),
             update: self.updater.status(),
             default: self.default.get(),
-            options: state.options,
+            desk: self.assistant.desk(shown),
             theme: state.theme,
             sidebar: state.sidebar,
             folder: downloads::folder().to_string_lossy().into_owned(),
@@ -714,6 +787,7 @@ impl App {
             },
         );
         keeper::look_around(self);
+        assistant::count(self);
     }
 
     /// AERO revient devant : l'utilisateur a pu exporter ses mots de passe ou régler Windows.
@@ -736,9 +810,59 @@ impl App {
         }
     }
 
+    /// Met à jour tous les onglets qui montrent une de ces pages, affichés ou non.
+    pub fn refresh_all(&self, pages: &[Page]) {
+        for tab in self.internal_tabs() {
+            let page = self.state.borrow().tab(tab).and_then(Tab::page);
+            if page.is_some_and(|page| pages.contains(&page)) {
+                self.refresh_page(tab);
+            }
+        }
+    }
+
+    /// Montre où en est la conversation d'un onglet, sur sa page de réponse et dans le panneau.
+    pub fn show_talk(&self, tab: TabId) {
+        let (data, answer, panel) = {
+            let state = self.state.borrow();
+            let Some(shown) = state.tab(tab) else { return };
+            let data = Snapshot {
+                dark: state.dark(),
+                french: lang::french(),
+                options: state.options,
+                chatgpt: state.chatgpt,
+                desk: self.assistant.desk(Some(shown)),
+                key: self.key.clone(),
+                offset: utc_offset(),
+                ..Snapshot::default()
+            };
+            let answer = shown.page() == Some(Page::Ask) && shown.life == Life::Live;
+            (
+                data,
+                answer,
+                state.chatting() && state.active_id() == Some(tab),
+            )
+        };
+        if answer {
+            self.tabs.patch(tab, &pages::push(Page::Ask, &data));
+        }
+        if panel {
+            self.tabs.patch(PANEL, &pages::push(Page::Chat, &data));
+        }
+    }
+
     /// Remplace le contenu d'une page interne. Un clic sur une action la dit « en chargement » le
     /// temps d'être intercepté : le script vérifie lui-même que la page est là.
     fn refresh_page(&self, tab: TabId) {
+        if tab == PANEL {
+            // Remplacer son contenu effacerait la question en cours de frappe.
+            let url = self.tabs.internal_url(PANEL);
+            let script = url.and_then(|url| pages::restyle(&url, &self.snapshot(PANEL)));
+            if let Some(script) = script {
+                self.tabs.patch(PANEL, &script);
+            }
+            let active = self.state.borrow().active_id();
+            return active.map_or((), |tab| self.show_talk(tab));
+        }
         let url = {
             let state = self.state.borrow();
             let ready = |t: &&Tab| t.life == Life::Live;
@@ -754,7 +878,7 @@ impl App {
         {
             self.arriving.set(Some((tab, true)));
         }
-        let script = url.and_then(|url| pages::patch(&url, &self.snapshot()));
+        let script = url.and_then(|url| pages::patch(&url, &self.snapshot(tab)));
         if let Some(script) = script {
             self.tabs.patch(tab, &script);
         }
@@ -762,13 +886,17 @@ impl App {
 
     /// Prépare les données de la page interne qui s'ouvre, lues ensuite par le thread réseau.
     pub fn refresh_pages(&self, tab: TabId, page: Option<Page>) {
-        if page.is_some() {
+        // Le panneau reçoit sa conversation à son arrivée : il ne prend pas la place d'un onglet.
+        if page.is_some() && tab != PANEL {
             self.arriving.set(Some((tab, false)));
         }
         if page.is_some_and(shows_outside) {
             self.look_around();
         }
-        let latest = self.snapshot();
+        if page == Some(Page::Settings) {
+            chatgpt::look();
+        }
+        let latest = self.snapshot(tab);
         self.pages.update(|snapshot| *snapshot = latest);
     }
 
@@ -841,14 +969,6 @@ impl App {
         match prefs::write(&self.prefs_path.with_file_name(ICONS_FILE), content) {
             Ok(()) => *saved = new,
             Err(error) => log_warn!("icons_save_failed", kind = format!("{:?}", error.kind())),
-        }
-    }
-
-    /// Recherche envoyée par le formulaire de la page Nouvel onglet.
-    pub fn search_from_page(&self, tab: TabId, terms: &str) {
-        let shown = self.state.borrow().active_id() == Some(tab);
-        if let Some(url) = normalize_user_input(terms).filter(|_| shown) {
-            self.post(Event::Command(Command::Navigate(url)));
         }
     }
 }

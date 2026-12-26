@@ -1,7 +1,7 @@
 # AERO Browser — Dossier de conception de l'interface
 
 > **Statut : version 2, validée. Étape UI 1 (coque visuelle) réalisée** sous Windows ARM64 ; écarts assumés dans l'ADR-016 de `docs/DECISIONS.md`, état et reste à faire dans `docs/CONTEXT.md`.
-> **Depuis le 24 décembre 2026, la fenêtre principale suit l'ADR-019** (mise en page d'Arc sur macOS) : ses cotes et ses couleurs remplacent celles décrites ici et dans les maquettes. La barre du haut et les trois modes de sidebar suivent l'ADR-025.
+> **Depuis le 24 décembre 2026, la fenêtre principale suit l'ADR-019** (mise en page d'Arc sur macOS) : ses cotes et ses couleurs remplacent celles décrites ici et dans les maquettes. La barre du haut et les trois modes de sidebar suivent l'ADR-025 ; la barre de recherche, la page de réponse et l'assistant, les ADR-040 à 044.
 > Le texte ci-dessous est la référence de conception : il décrit la cible, pas l'état du code.
 > Cette version intègre les compléments techniques (Direct2D, cycle de vie des onglets, sécurité du pont `aero://`, barre de titre), la bibliothèque d'icônes **Lucide** et les **maquettes graphiques** haute définition.
 
@@ -413,7 +413,7 @@ Pour chaque composant : apparence, comportement, états. Les tokens renvoient à
 - **Apparence** : voir B.3. 34 px, `surface.sunken`, rayon 10 px, texte 13 px medium.
 - **Comportement** :
   - Affiche l'URL nettoyée au repos (sans schéma `https://`, sans `www.` si le domaine reste lisible) ; au focus, affiche l'URL complète et sélectionne tout.
-  - Saisie : normalisation via `navigation::normalize_user_input` (URL, hôte local, recherche DuckDuckGo). Le panneau de suggestions se met à jour sans clignoter.
+  - Saisie : normalisation via `navigation::normalize_user_input` (URL, hôte local, recherche Google). Le panneau de suggestions se met à jour sans clignoter.
   - `Échap` restaure l'URL courante et rend le focus à la page. `Entrée` navigue dans l'onglet actif.
   - Clic droit : couper, copier, coller, coller et aller, tout sélectionner (icônes Lucide `scissors`, `copy`, `clipboard`, `clipboard-paste`, `text-select`).
   - Étoile (Lucide `star`, 16 px) : ajoute/retire des favoris ; active, elle utilise le tracé officiel avec `fill="currentColor"` et une petite animation de 140 ms.
@@ -477,7 +477,7 @@ Pour chaque composant : apparence, comportement, états. Les tokens renvoient à
 ### 14. Page de nouvel onglet
 
 - **Apparence** : page interne `aero://newtab`, centrée, largeur de contenu 700 px (max 760 px), fond `surface.content` avec un lavis très discret de l'accent (2–3 % d'opacité) en haut. Marque AERO discrète (mot-symbole 12 px, 700, interlettrage large), phrase « Où allons-nous ? » (30 px, 600).
-- **Champ de recherche** : 56 px de haut, rayon 18 px, fond `surface.raised`/`surface.sunken` selon le thème, ombre douce, icône Lucide `search` 20 px, texte d'invite « Rechercher ou saisir une adresse ». `Entrée` navigue ; le panneau de suggestions s'ouvre juste sous le champ.
+- **Champ de recherche** : 56 px de haut, rayon 18 px, fond `surface.raised`/`surface.sunken` selon le thème, ombre douce, icône Lucide `search` 20 px, texte d'invite 16 px à 50 px du bord. Ce n'est qu'un lien : la vraie barre s'ouvre par-dessus, à la même place (`pages::FIELD`). À droite, les destinations : AERO, le moteur choisi, Google IA et ChatGPT ; celle par défaut est soulevée. Les deux dernières sont aussi à droite de la ligne d'état d'une réponse (« Continuer sur »), en pastilles discrètes, dès la recherche. Quand c'est AERO, le champ porte la même lumière que la barre (`theme::GLOW`).
 - **Favoris** : tuiles 96 × 96 px (favicon 34 px dans un carré arrondi, libellé 11,5 px), 4 par ligne, maximum 8 ; bouton « Modifier » (`pencil` 16 px) discret au survol de la section.
 - **Reprendre** : 3 onglets récents maximum (titre + domaine), lignes de 44 px ; masqué si aucun onglet récent.
 - **États** : nouvel onglet vierge, premier lancement (favoris par défaut proposés), recherche en cours, aucun favori.

@@ -17,18 +17,21 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GW_CHILD, GetWindow, HWND_TOP, PostMessageW, SET_WINDOW_POS_FLAGS, SW_HIDE,
-    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetTimer,
-    SetWindowPos, ShowWindow, WM_CLOSE, WS_EX_NOACTIVATE, WS_VISIBLE,
+    DestroyWindow, GW_CHILD, GetWindow, HWND_BOTTOM, HWND_TOP, PostMessageW, SET_WINDOW_POS_FLAGS,
+    SW_HIDE, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SetTimer, SetWindowPos, ShowWindow, WM_CLOSE, WS_EX_NOACTIVATE, WS_VISIBLE,
 };
 
 use super::handler::AeroClient;
+use crate::ai::brain::ROOM;
+use crate::ai::talk::Reading;
+use crate::ai::web::cut;
 use crate::app::controller::{self, App};
 use crate::app::dates;
-use crate::app::state::{Event, Hold, PageAct, Report, Spot, TabId};
+use crate::app::state::{Command, Event, Hold, PageAct, Report, Spot, TabId};
 use crate::lang::french;
 use crate::logging::sanitize_url;
-use crate::navigation::{Page, history_steps, is_internal_scheme, parse_internal};
+use crate::navigation::{Page, history_steps, host_of, is_internal_scheme, is_web, parse_internal};
 use crate::pages::Snapshot;
 use crate::ui::menu::Menu;
 use crate::window::util::now;
@@ -60,6 +63,11 @@ enum Leaving {
 /// Faux onglet de la page « Nouvel onglet » préparée d'avance. Le modèle l'ignore : ses
 /// identifiants commencent à 1.
 const SPARE: TabId = 0;
+/// Navigateur du panneau de l'assistant : vivant, mais inconnu du modèle.
+pub const PANEL: TabId = TabId::MAX;
+/// Le panneau fermé dort, puis rend ses 49 Mo (ms). On le rouvre souvent coup sur coup : le
+/// refaire à chaque fois se verrait.
+const PANEL_REST: f64 = 120_000.0;
 
 /// Temps laissé à une page pour réagir avant qu'un second essai la ferme de force (ms).
 const PATIENCE: f64 = 3000.0;
@@ -91,6 +99,39 @@ const PROBE: &str = "(() => {
   return say(part ? 'paused' : 'free');
 })()";
 
+/// Lit ce que la personne regarde : l'article s'il tient une bonne part de la page, sinon tout ce
+/// qui se voit, avec ce qu'elle a sélectionné et la fiche du produit en vente. La page peut fausser
+/// la réponse : `Reading::from_page` la borne et la relit.
+const READ: &str = "(() => {
+  const cut = (text, most) => String(text || '').slice(0, most).toWellFormed();
+  const tidy = text => (text || '').replace(/[^\\S\\n]+/g, ' ').replace(/ ?\\n\\s*\\n\\s*/g, '\\n\\n').trim();
+  const all = what => [...document.querySelectorAll(what)].slice(0, 60);
+  const longest = what => all(what).filter(e => e.checkVisibility()).map(e => e.innerText || '')
+    .reduce((a, b) => b.length > a.length ? b : a, '');
+  const body = document.body?.innerText || '';
+  const good = text => text.length > 200 && text.length > body.length * 0.4;
+  const text = [longest('article'), longest('main,[role=main]')].find(good) || body;
+  // Le texte choisi dans un champ peut être un mot de passe.
+  const typing = document.activeElement?.matches('input');
+  const found = [];
+  const look = (node, depth) => {
+    if (!node || typeof node !== 'object' || depth > 4 || found.length > 2) return;
+    if (/^Product/.test([node['@type']].flat()[0])) found.push(node);
+    else Object.values(node).forEach(part => look(part, depth + 1));
+  };
+  for (const tag of all('script[type=\"application/ld+json\"]')) {
+    try { look(JSON.parse(tag.textContent), 0); } catch {}
+  }
+  const heavy = ['image', 'url', 'logo', 'review', '@context', '@id'];
+  return JSON.stringify({
+    title: cut(document.title, 300),
+    picked: cut(typing ? '' : tidy(getSelection()?.toString()), 8000),
+    about: cut(document.querySelector('meta[name=description],meta[property=\"og:description\"]')?.content, 600),
+    product: found.length ? cut(JSON.stringify(found, (k, v) => heavy.includes(k) ? undefined : v), 6000) : '',
+    text: cut(tidy(text), ROOM),
+  });
+})()";
+
 /// Ramène une page rechargée où elle en était. Son texte et son lecteur arrivent après elle : elle
 /// a cinq secondes pour être assez haute, dix pour avoir un lecteur assez long, qui n'est pas un
 /// direct et que son site n'a pas déjà avancé.
@@ -108,25 +149,106 @@ const RETURN: &str = "(function go(n, y, time) {
   if (n && (y || time)) setTimeout(go, 200, n - 1, y, time);
 })(50, SCROLL, SECONDS)";
 
+/// Met le curseur dans le champ du panneau. Tout script envoyé vérifie d'abord la page.
+const COMPOSE: &str = "if(location.protocol==='aero:')\
+  document.querySelector('textarea')?.focus({preventScroll:true})";
+
 wrap_dev_tools_message_observer! {
     struct ProbeObserver {
         key: u32,
+        id: Rc<Cell<i32>>,
     }
 
     impl DevToolsMessageObserver {
         fn on_dev_tools_method_result(
             &self,
             _browser: Option<&mut Browser>,
-            _message_id: i32,
+            message_id: i32,
             _success: i32,
             result: Option<&[u8]>,
         ) {
+            if message_id != self.id.get() {
+                return;
+            }
             let Some(app) = controller::app() else { return };
             let Some(tab) = app.tabs.tab_of(self.key) else { return };
             let report = Report::read(&String::from_utf8_lossy(result.unwrap_or_default()));
             app.post(Event::Probed { tab, report });
         }
     }
+}
+
+/// Plus longue réponse acceptée d'une page, en octets.
+const REPLY: usize = 1024 * 1024;
+
+wrap_dev_tools_message_observer! {
+    struct ReadObserver {
+        key: u32,
+        id: Rc<Cell<i32>>,
+    }
+
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(
+            &self,
+            _browser: Option<&mut Browser>,
+            message_id: i32,
+            _success: i32,
+            result: Option<&[u8]>,
+        ) {
+            if message_id != self.id.get() {
+                return;
+            }
+            let reply = result.filter(|r| r.len() < REPLY).unwrap_or_default();
+            let (key, reply) = (self.key, String::from_utf8_lossy(reply).into_owned());
+            controller::deliver(move |app| app.tabs.heard(app, key, &reply));
+        }
+    }
+}
+
+wrap_string_visitor! {
+    struct TextVisitor {
+        key: u32,
+    }
+
+    impl CefStringVisitor {
+        fn visit(&self, string: Option<&CefString>) {
+            let text = string.map(CefString::to_string).unwrap_or_default();
+            let (key, text) = (self.key, cut(text.trim(), ROOM));
+            controller::deliver(move |app| {
+                let page = Reading { text, ..Reading::default() };
+                app.tabs.told(app, key, Some(page).filter(|page| !page.text.is_empty()));
+            });
+        }
+    }
+}
+
+/// Fait évaluer `script` par la page. `id` reçoit le numéro de la réponse : chaque observateur du
+/// navigateur entend aussi celles des autres. Faux si rien n'est parti.
+fn evaluate(host: &BrowserHost, script: &str, id: &Cell<i32>) -> bool {
+    let Some(mut params) = dictionary_value_create() else {
+        return false;
+    };
+    let expression = CefString::from("expression");
+    params.set_string(Some(&expression), Some(&CefString::from(script)));
+    let method = CefString::from("Runtime.evaluate");
+    id.set(host.execute_dev_tools_method(0, Some(&method), Some(&mut params)));
+    id.get() != 0
+}
+
+/// Adresse de la page affichée, sans l'endroit où elle est ouverte.
+fn address(browser: &Browser) -> Option<String> {
+    let url = CefString::from(&browser.main_frame()?.url()).to_string();
+    Some(url.split('#').next().unwrap_or_default().to_string())
+}
+
+type Told = Box<dyn FnOnce(&App, Option<Reading>)>;
+
+/// Ce qui attend le texte d'une page.
+struct Reader {
+    url: String,
+    /// Réponse attendue à `READ`, tant que ceci existe.
+    watch: Option<Registration>,
+    done: Told,
 }
 
 struct Live {
@@ -137,6 +259,8 @@ struct Live {
     /// Adresse demandée avant que le navigateur existe.
     queued: Option<String>,
     stage: Stage,
+    /// Page d'AERO affichée, vide pour un site.
+    ours: Option<Page>,
     /// Dernière demande de fermeture (ms), ou 0 si la page n'en attend pas la suite.
     asked: f64,
     /// Plantée sous sa question en se fermant : CEF ignore désormais `close_browser`.
@@ -145,6 +269,17 @@ struct Live {
     capture: bool,
     /// Réponse attendue à `probe`, tant que ceci existe.
     probe: Option<Registration>,
+    reader: Option<Reader>,
+}
+
+/// Temps laissé à une surface pour peindre, là où elle en est.
+fn paint_delay(stage: Stage) -> Option<u32> {
+    match stage {
+        Stage::Document => Some(250),
+        Stage::Loaded => Some(96),
+        Stage::Asleep => Some(64),
+        Stage::Empty | Stage::Painted => None,
+    }
 }
 
 impl Live {
@@ -155,10 +290,12 @@ impl Live {
             browser,
             queued: None,
             stage,
+            ours: None,
             asked: 0.0,
             stuck: false,
             capture: false,
             probe: None,
+            reader: None,
         }
     }
 }
@@ -190,6 +327,10 @@ pub struct Tabs {
     bounds: Cell<RECT>,
     /// Rayon des coins de la page, et ordonnée qui la met hors de la fenêtre, en pixels.
     shape: Cell<(i32, i32, i32)>,
+    /// Place du panneau de l'assistant et rayon de ses coins, tant qu'il est à l'écran.
+    panel: Cell<Option<(RECT, i32)>>,
+    /// Dernier instant où il y était.
+    panel_left: Cell<f64>,
     shown: Cell<Option<TabId>>,
     /// Instant où l'onglet affiché a été demandé, tant que sa page n'est pas à l'écran.
     awaited: Cell<Option<f64>>,
@@ -226,9 +367,10 @@ fn child(browser: &Browser) -> Option<HWND> {
     (!hwnd.is_null()).then_some(hwnd)
 }
 
-/// Découpe la page à la forme de la carte : bas arrondi, haut contre la barre. Sa région la suit :
-/// elle n'est refaite que si sa taille change. `whole` : rien n'en dépasse.
-fn round_corners(hwnd: HWND, (width, height): (i32, i32), radius: i32, whole: bool) {
+/// Découpe la page à la forme de la carte : bas arrondi, haut contre la barre, sauf si elle est
+/// `alone`. Sa région la suit : elle n'est refaite que si sa taille change. `whole` : rien n'en
+/// dépasse.
+fn round_corners(hwnd: HWND, (width, height): (i32, i32), radius: i32, alone: bool, whole: bool) {
     let mut before = RECT::default();
     // SAFETY: fenêtre enfant CEF vivante ; Windows devient propriétaire de la région.
     unsafe {
@@ -239,7 +381,10 @@ fn round_corners(hwnd: HWND, (width, height): (i32, i32), radius: i32, whole: bo
         }
         let region = match radius {
             0 => ptr::null_mut(),
-            r => CreateRoundRectRgn(0, -2 * r, width + 1, height + 1, 2 * r, 2 * r),
+            r => {
+                let top = if alone { 0 } else { -2 * r };
+                CreateRoundRectRgn(0, top, width + 1, height + 1, 2 * r, 2 * r)
+            }
         };
         // Pendant une animation, Windows compose la page déjà peinte : inutile de la redemander.
         SetWindowRgn(hwnd, region, i32::from(whole));
@@ -362,6 +507,8 @@ impl Tabs {
             parent,
             bounds: Cell::new(RECT::default()),
             shape: Cell::new((0, 0, 0)),
+            panel: Cell::new(None),
+            panel_left: Cell::new(0.0),
             shown: Cell::new(None),
             awaited: Cell::new(None),
             hushed: Cell::new(None),
@@ -656,6 +803,11 @@ impl Tabs {
                 set_awake(browser, true);
                 self.put(browser, false, SWP_NOZORDER | SWP_SHOWWINDOW);
             }
+            // Refermé pendant sa création, il dort en attendant de servir.
+            Some((PANEL, _)) => {
+                set_awake(browser, false);
+                self.wake_panel();
+            }
             Some((_, queued)) => {
                 log_info!("browser_attached", count = self.alive.get());
                 if let Some(url) = queued {
@@ -714,13 +866,138 @@ impl Tabs {
         advanced == Some(true)
     }
 
-    /// Le premier document d'un navigateur est arrivé.
-    pub fn ready(&self, app: &App, key: u32) {
+    /// Un document est arrivé. Le premier d'un navigateur se peint hors de vue ; une autre page
+    /// d'AERO aussi, en thème sombre : Chromium change de processus, sa surface redevient blanche.
+    pub fn ready(&self, app: &App, key: u32, ours: Option<Page>) {
+        let blank = ours.is_some() && self.dark.get() && self.is_shown(key);
+        let again = self.with(
+            |l| l.key == key,
+            |l| {
+                let again = l.ours != ours && blank && l.stage == Stage::Painted;
+                l.ours = ours;
+                if again {
+                    l.stage = Stage::Document;
+                }
+                again
+            },
+        );
+        if again == Some(true) {
+            self.position(0);
+            self.uncover();
+            return self.await_paint();
+        }
         if self.advance(key, Stage::Document) && self.is_shown(key) {
             if win32::page_focus_allowed(app) {
                 self.focus();
             }
             self.await_paint();
+        }
+    }
+
+    pub fn is_panel(&self, key: u32) -> bool {
+        self.tab_of(key) == Some(PANEL)
+    }
+
+    /// Met le panneau de l'assistant à sa place, ou le retire. La page le découvre et le recouvre
+    /// en glissant : il est toujours derrière elle. Son navigateur naît à la première ouverture.
+    pub fn place_panel(&self, app: &App, place: Option<(RECT, i32)>) {
+        let sides = |(r, radius): (RECT, i32)| (r.left, r.top, r.right, r.bottom, radius);
+        let before = self.panel.get();
+        if before.map(sides) == place.map(sides) || self.quitting.get() {
+            return;
+        }
+        self.panel.set(place);
+        match (before, place) {
+            (_, None) => {
+                self.panel_left.set(now());
+                self.sleep(PANEL);
+            }
+            (Some(_), Some(_)) => self.put_panel(0),
+            (None, Some(_)) if self.with(|l| l.tab == PANEL, |_| ()).is_some() => {
+                self.wake_panel();
+            }
+            (None, Some(_)) => {
+                if !self.create(app, PANEL, &Page::Chat.url(), None) {
+                    app.post(Event::Notice("The assistant couldn’t be opened"));
+                }
+            }
+        }
+    }
+
+    fn wake_panel(&self) {
+        let browser = self.browser(PANEL).filter(|_| !self.minimized.get());
+        if let Some(browser) = browser.filter(|_| self.panel.get().is_some()) {
+            set_awake(&browser, true);
+            self.put_panel(SWP_SHOWWINDOW);
+            self.await_panel();
+        }
+    }
+
+    /// Comme `position` : sous le bord de la fenêtre tant qu'il n'a rien peint.
+    fn put_panel(&self, flags: SET_WINDOW_POS_FLAGS) {
+        let found = self.with(
+            |l| l.tab == PANEL,
+            |l| (l.browser.clone(), l.stage == Stage::Painted),
+        );
+        let (Some((Some(browser), painted)), Some((r, radius))) = (found, self.panel.get()) else {
+            return;
+        };
+        let Some(hwnd) = child(&browser) else { return };
+        let (width, height) = (r.right - r.left, r.bottom - r.top);
+        let top = if painted { r.top } else { self.shape.get().1 };
+        round_corners(hwnd, (width, height), radius, true, true);
+        let flags = SWP_NOACTIVATE | flags;
+        // SAFETY: fenêtre enfant CEF vivante, thread UI.
+        unsafe { SetWindowPos(hwnd, HWND_BOTTOM, r.left, top, width, height, flags) };
+    }
+
+    /// Une surface neuve est blanche, son panneau ne l'est jamais : elle peint d'abord hors de vue,
+    /// dans les deux thèmes.
+    fn await_panel(&self) {
+        let delay = self.with(|l| l.tab == PANEL, |l| paint_delay(l.stage));
+        if let Some(delay) = delay.flatten().filter(|_| self.panel.get().is_some()) {
+            // SAFETY: fenêtre principale vivante ; un nouvel appel remplace le délai en cours.
+            unsafe { SetTimer(self.parent, win32::TIMER_PANEL, delay, None) };
+        }
+    }
+
+    pub fn panel_painted(&self) {
+        let ready = |l: &Live| l.tab == PANEL && !matches!(l.stage, Stage::Empty | Stage::Painted);
+        if self.panel.get().is_some() && !self.minimized.get() {
+            self.with(ready, |l| l.stage = Stage::Painted);
+            self.put_panel(0);
+        }
+    }
+
+    /// Donne le clavier au panneau. `compose` : dans son champ, et non là où il l'avait laissé.
+    pub fn focus_panel(&self, compose: bool) {
+        let found = self.with(
+            |l| l.tab == PANEL && l.stage != Stage::Empty,
+            |l| l.browser.clone(),
+        );
+        if let Some(browser) = found.flatten() {
+            if let Some(host) = browser.host() {
+                host.set_focus(1);
+            }
+            if compose {
+                run_script(&browser, COMPOSE);
+            }
+        }
+    }
+
+    /// Panneau fermé depuis assez longtemps, ou mémoire rare : AERO lui demande s'il retient une
+    /// question commencée. `probed` le ferme sinon.
+    pub fn tire_panel(&self, tight: bool) {
+        let late = tight || now() - self.panel_left.get() > PANEL_REST;
+        if late && self.panel.get().is_none() {
+            self.probe(PANEL, false);
+        }
+    }
+
+    /// Réponse à `tire_panel`.
+    pub fn retire_panel(&self, app: &App, hold: Hold) {
+        if hold == Hold::Free && self.panel.get().is_none() {
+            self.park(app, PANEL);
         }
     }
 
@@ -741,9 +1018,18 @@ impl Tabs {
     }
 
     /// Une page a fini de se charger : sa première image suit de quelques millisecondes.
-    pub fn loaded(&self, key: u32) {
-        if self.advance(key, Stage::Loaded) && self.is_shown(key) {
+    pub fn loaded(&self, app: &App, key: u32) {
+        if !self.advance(key, Stage::Loaded) {
+            return; // Une action de la page, interceptée, la dit aussi « chargée ».
+        }
+        if self.is_shown(key) {
             self.await_paint();
+        } else if self.is_panel(key) {
+            self.await_panel();
+            // On l'a ouvert pour écrire, et son champ vient d'arriver.
+            if win32::chat_focus_allowed(app) {
+                self.focus_panel(true);
+            }
         }
     }
 
@@ -753,11 +1039,8 @@ impl Tabs {
     fn await_paint(&self) {
         let shown = self.shown.get();
         let stage = self.with(|l| Some(l.tab) == shown, |l| l.stage);
-        let delay = match stage {
-            Some(Stage::Document) => 250,
-            Some(Stage::Loaded) => 96,
-            Some(Stage::Asleep) => 64,
-            _ => return,
+        let Some(delay) = stage.and_then(paint_delay) else {
+            return;
         };
         if self.dark.get() || stage == Some(Stage::Asleep) {
             // SAFETY: fenêtre principale vivante ; un nouvel appel remplace le délai en cours.
@@ -815,8 +1098,12 @@ impl Tabs {
             );
             self.reveal();
             self.await_paint();
-        } else if let Some(tab) = self.shown.get() {
-            self.sleep(tab);
+            self.wake_panel();
+        } else {
+            if let Some(tab) = self.shown.get() {
+                self.sleep(tab);
+            }
+            self.sleep(PANEL);
         }
         true
     }
@@ -841,7 +1128,7 @@ impl Tabs {
         let (radius, below, edge) = self.shape.get();
         let top = if visible { b.top } else { below };
         let size = (b.right.min(edge) - b.left, b.bottom - b.top);
-        round_corners(hwnd, size, radius, b.right <= edge);
+        round_corners(hwnd, size, radius, false, b.right <= edge);
         // SAFETY: fenêtre enfant CEF vivante, thread UI.
         unsafe {
             SetWindowPos(
@@ -935,13 +1222,21 @@ impl Tabs {
     }
 
     /// Zone réservée à la page, en pixels de la fenêtre principale ; `shape` : voir ce champ.
-    pub fn place(&self, bounds: RECT, shape: (i32, i32, i32)) {
+    /// `active` : l'onglet choisi, que `show` n'a peut-être pas encore affiché.
+    pub fn place(&self, active: Option<TabId>, bounds: RECT, shape: (i32, i32, i32)) {
         let before = self.bounds.replace(bounds);
-        self.shape.set(shape);
-        let same = (before.left, before.top, before.right, before.bottom)
-            == (bounds.left, bounds.top, bounds.right, bounds.bottom);
-        if !same {
+        let shaped = self.shape.replace(shape) != shape;
+        let fixed =
+            (before.left, before.top, before.bottom) == (bounds.left, bounds.top, bounds.bottom);
+        let same = fixed && before.right == bounds.right;
+        // Le panneau vient ou s'en va avec l'onglet choisi : la page quittée ne se recompose pas
+        // pour ses dernières images. Au sortir du plein écran, elle suit : elle couvrirait la coque.
+        let quit = fixed && self.shown.get() != active;
+        // Le panneau qui s'ouvre ne change que le bord où la page est coupée.
+        if (!same || shaped) && !quit {
             self.position(SWP_NOZORDER);
+        }
+        if !same {
             win32::prepare_later(self.parent);
         }
     }
@@ -995,9 +1290,15 @@ impl Tabs {
         browser
     }
 
-    pub fn back(&self, tab: TabId) {
-        if let Some(browser) = self.target(tab, "back") {
-            go(&browser, steps(&browser).0);
+    /// `linking` : c'est l'onglet où la personne relie son compte. Chromium saute en silence une page
+    /// quittée sans un geste de sa part, celle où AERO a choisi Google pour elle ; un script y revient.
+    pub fn back(&self, tab: TabId, linking: bool) {
+        let Some(browser) = self.target(tab, "back") else {
+            return;
+        };
+        match steps(&browser).0 {
+            Some(step) if linking => run_script(&browser, &format!("history.go({step})")),
+            step => go(&browser, step),
         }
     }
 
@@ -1136,7 +1437,7 @@ impl Tabs {
         } else {
             "document.documentElement.dataset.theme='light'"
         };
-        let internal = internal.into_iter().chain([SPARE]);
+        let internal = internal.into_iter().chain([SPARE, PANEL]);
         for browser in internal.filter_map(|tab| self.browser(tab)) {
             run_script(&browser, script);
         }
@@ -1220,17 +1521,12 @@ impl Tabs {
             }
             return;
         }
-        let Some(mut params) = dictionary_value_create() else {
-            return;
-        };
         let script = PROBE.replace("LEAVING", if leaving { "true" } else { "false" });
-        let expression = CefString::from("expression");
-        params.set_string(Some(&expression), Some(&CefString::from(script.as_str())));
-        let mut observer = ProbeObserver::new(key);
+        let id = Rc::new(Cell::new(0));
+        let mut observer = ProbeObserver::new(key, id.clone());
         let waiting = host.add_dev_tools_message_observer(Some(&mut observer));
         self.with(|l| l.key == key, |l| l.probe = waiting);
-        let method = CefString::from("Runtime.evaluate");
-        host.execute_dev_tools_method(0, Some(&method), Some(&mut params));
+        evaluate(&host, &script, &id);
     }
 
     /// La réponse est arrivée : Chromium cesse d'inspecter la page.
@@ -1238,6 +1534,68 @@ impl Tabs {
         let done = self.with(|l| l.tab == tab, |l| l.probe.take());
         // Détruite ici, hors de l'emprunt.
         drop(done);
+    }
+
+    /// Lit la page web de cet onglet pour l'assistant. `done` la reçoit, ou rien si elle n'a pas de
+    /// texte ou a laissé sa place entre-temps ; une page figée ne répond jamais. Faux si rien ne peut
+    /// être lu : `done` n'est alors pas appelée.
+    pub fn read(&self, tab: TabId, done: impl FnOnce(&App, Option<Reading>) + 'static) -> bool {
+        let found = self.with(|l| l.tab == tab, |l| Some((l.key, l.browser.clone()?)));
+        let Some((key, browser)) = found.flatten() else {
+            return false;
+        };
+        let url = address(&browser).filter(|url| is_web(url));
+        let (Some(url), Some(host)) = (url, browser.host()) else {
+            return false;
+        };
+        let id = Rc::new(Cell::new(0));
+        let mut observer = ReadObserver::new(key, id.clone());
+        let reader = Reader {
+            url,
+            watch: host.add_dev_tools_message_observer(Some(&mut observer)),
+            done: Box::new(done),
+        };
+        let old = self.with(|l| l.key == key, |l| l.reader.replace(reader));
+        // Détruit ici, hors de l'emprunt.
+        drop(old);
+        evaluate(&host, &READ.replace("ROOM", &ROOM.to_string()), &id)
+    }
+
+    /// La page a répondu à `READ`. Sans rien d'utile, son texte brut est demandé à Chromium.
+    fn heard(&self, app: &App, key: u32, reply: &str) {
+        let found = self.with(
+            |l| l.key == key,
+            |l| {
+                let reader = l.reader.as_mut()?;
+                Some((reader.watch.take(), reader.url.clone(), l.browser.clone()?))
+            },
+        );
+        let Some((watch, url, browser)) = found.flatten() else {
+            return;
+        };
+        drop(watch);
+        match (Reading::from_page(&url, reply), browser.main_frame()) {
+            (None, Some(frame)) => frame.text(Some(&mut TextVisitor::new(key))),
+            (page, _) => self.told(app, key, page),
+        }
+    }
+
+    fn told(&self, app: &App, key: u32, page: Option<Reading>) {
+        let found = self.with(
+            |l| l.key == key,
+            |l| Some((l.reader.take()?, l.browser.clone()?)),
+        );
+        if let Some((reader, browser)) = found.flatten() {
+            let same = address(&browser).as_ref() == Some(&reader.url);
+            let page = page.filter(|_| same).map(|mut page| {
+                if page.title.is_empty() {
+                    page.title = host_of(&reader.url).to_string();
+                }
+                page.url = reader.url;
+                page
+            });
+            (reader.done)(app, page);
+        }
     }
 
     /// Une page commence ou cesse de filmer ou d'enregistrer.
@@ -1468,6 +1826,16 @@ impl Tabs {
             // La refaire pourrait la faire tomber sans fin.
             self.ahead.set(false);
             self.park(app, SPARE);
+        }
+        if self.is_panel(key) {
+            // Il ne revient que si on le rouvre, pour la même raison ; sa conversation est dans AERO.
+            self.park(app, PANEL);
+            if self.panel.get().is_some() {
+                app.post(Event::Command(Command::ToggleAssistant));
+                app.post(Event::Notice(
+                    "The assistant stopped. Open it again to carry on",
+                ));
+            }
         }
         if !self.dismiss(app, key) {
             return;

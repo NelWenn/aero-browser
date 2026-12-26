@@ -5,8 +5,8 @@
 //! publient les leurs eux-mêmes. Un élément ne retient que sa fenêtre et son identifiant ; le reste
 //! est relu à chaque question, il ne peut donc pas désigner un onglet détruit.
 //!
-//! ponytail: liste à plat, sans conteneur d'onglets ni annonce des changements de structure ;
-//! périmètre complet prévu à l'étape 5 de `docs/UI_DESIGN.md`.
+//! ponytail: liste à plat, sans conteneur d'onglets ; seules les surfaces flottantes annoncent leurs
+//! changements de structure. Périmètre complet prévu à l'étape 5 de `docs/UI_DESIGN.md`.
 
 // Noms des constantes de Windows, employées comme motifs.
 #![allow(non_upper_case_globals)]
@@ -34,7 +34,9 @@ use crate::ui::layout::Hit;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Id {
     Zone(Hit),
-    Line(usize),
+    /// Rang d'une ligne et empreinte de ce qu'elle fait (`Popup::id`) : des prédictions qui arrivent
+    /// prennent la place d'autres lignes, et un outil garde celles qu'il a lues.
+    Line(usize, u64),
 }
 
 /// Ce qu'un élément annonce.
@@ -62,7 +64,7 @@ fn error(code: u32) -> Error {
 
 fn ids(window: Window) -> Vec<Id> {
     if let Some(popup) = popup::find(window) {
-        return (0..popup.lines()).map(Id::Line).collect();
+        return popup.ids();
     }
     let app = controller::app().filter(|app| app.window.hwnd == window);
     app.map_or_else(Vec::new, |app| {
@@ -73,7 +75,10 @@ fn ids(window: Window) -> Vec<Id> {
 fn node(window: Window, id: Id) -> Option<Node> {
     match id {
         Id::Zone(hit) => win32::describe(&*controller::app()?, hit),
-        Id::Line(index) => popup::find(window)?.describe(index),
+        Id::Line(index, _) => {
+            let popup = popup::find(window).filter(|popup| popup.id(index) == Some(id))?;
+            popup.describe(index)
+        }
     }
 }
 
@@ -102,6 +107,18 @@ pub fn focused(window: Window, id: Id) {
         if UiaClientsAreListening().as_bool() {
             let element: IRawElementProviderSimple = Element { window, id }.into();
             let _ = UiaRaiseAutomationEvent(&element, UIA_AutomationFocusChangedEventId);
+        }
+    }
+}
+
+/// Annonce que d'autres lignes ont pris la place de celles d'une surface.
+pub fn rearranged(window: Window) {
+    // SAFETY: comme `focused` ; ce changement-là ne nomme aucun élément.
+    unsafe {
+        if UiaClientsAreListening().as_bool() {
+            let root: IRawElementProviderSimple = Root(window).into();
+            let change = StructureChangeType_ChildrenInvalidated;
+            let _ = UiaRaiseStructureChangedEvent(&root, change, ptr::null_mut(), 0);
         }
     }
 }
@@ -374,7 +391,7 @@ impl IRawElementProviderFragment_Impl for Element_Impl {
         if self.node()?.focusable {
             match self.id {
                 Id::Zone(hit) => win32::focus_shell(&app, hit),
-                Id::Line(index) => {
+                Id::Line(index, _) => {
                     if let Some(popup) = popup::find(self.window) {
                         popup.focus_line(&app.window.gfx, index);
                     }
@@ -402,7 +419,7 @@ impl IInvokeProvider_Impl for Element_Impl {
                     app.post(Event::Command(command));
                 }
             }
-            Id::Line(index) => {
+            Id::Line(index, _) => {
                 if let Some(popup) = popup::find(self.window) {
                     popup.choose_later(&app.window.gfx, index);
                 }

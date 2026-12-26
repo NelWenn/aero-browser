@@ -10,6 +10,8 @@
   color: var(--text);
   font: 14px/20px var(--font-ui);
 }
+/* Le panneau de l'assistant : le ton de la surface que la fenêtre dessine sous lui (`Painter::page`). */
+:root:has(> body.chat) { background: var(--chrome); }
 /* Le verre de la fenêtre, repris par les pages : un corps translucide, une lumière qui tombe d'en
    haut et une ombre douce. Aucun trait. */
 [data-theme=light] {
@@ -56,8 +58,9 @@ h2 { font: 600 13px/16px var(--font-ui); letter-spacing: -0.005em; color: var(--
 .empty, dl, .options, .file, .rows .item, .edit li, .filter, .logins, .address, .search, .grid .item { background: var(--glass); box-shadow: var(--rim); }
 .empty { padding-block: 32px; color: var(--secondary); text-align: center; }
 
-/* Nouvel onglet */
-.newtab main { padding-top: 60px; }
+/* Nouvel onglet. La place du champ vient de `pages::FIELD` : la vraie barre s'ouvre dessus. */
+.newtab main { width: min(var(--most), 100% - 48px); padding: 0 0 24px; }
+.hero { height: var(--top); padding-top: 60px; }
 .brand { color: var(--accent); }
 .brand svg { margin: 0 auto; }
 [data-theme=dark] .brand { color: #FFF; }
@@ -65,14 +68,29 @@ h2 { font: 600 13px/16px var(--font-ui); letter-spacing: -0.005em; color: var(--
 .search {
   display: flex;
   align-items: center;
-  gap: 12px;
-  height: 56px;
-  margin-top: 30px;
-  padding: 0 18px;
+  position: relative;
+  height: var(--tall);
+  padding: 0 12px 0 18px;
   border-radius: 18px;
   box-shadow: var(--rim-high);
-  color: var(--secondary);
-  cursor: text;
+}
+.lit { background: var(--light), var(--glass); }
+.search .field { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; color: var(--secondary); cursor: text; }
+.field::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+/* Le champ de Windows écrit depuis le haut de ses 24 px, un peu au-dessus du milieu. */
+.field span { padding-bottom: 3px; overflow: hidden; font-size: 16px; line-height: 21px; text-overflow: ellipsis; white-space: nowrap; color: var(--tertiary); }
+.search:has(.field:focus-visible) { outline: 2px solid var(--focus); }
+.field:focus-visible { outline: none; }
+.finders { display: flex; flex: none; gap: 2px; position: relative; margin-left: 16px; padding: 3px; border-radius: 16px; background: var(--well); }
+.finders a { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border-radius: 13px; font-size: 11.5px; font-weight: 500; color: var(--secondary); }
+.finders .tile { width: 16px; height: 16px; border-radius: 4px; }
+.finders a:hover { background: var(--hover); }
+/* Petite fenêtre : l'invite du champ reste entière. */
+@media (max-width: 760px) { .finders a { padding: 0 8px; } }
+/* Page étroite, panneau ouvert : la destination par défaut suffit, la barre montre les autres. */
+@media (max-width: 680px) {
+  .finders a:not([aria-current]) { display: none; }
+  .lit .field span { color: var(--secondary); }
 }
 input {
   flex: 1;
@@ -86,14 +104,6 @@ input {
   text-overflow: ellipsis;
 }
 input::placeholder { color: var(--tertiary); }
-kbd {
-  padding: 4px 7px;
-  border-radius: 6px;
-  background: var(--well);
-  color: var(--secondary);
-  font: 600 11px/13px var(--font-ui);
-  letter-spacing: 0.02em;
-}
 section { margin-top: 36px; }
 .shortcuts { width: min(480px, 100%); margin: 42px auto 0; }
 .head { display: flex; align-items: center; justify-content: space-between; min-height: 13px; margin-bottom: 14px; padding: 0 2px; }
@@ -113,6 +123,8 @@ section { margin-top: 36px; }
   box-shadow: 0 1px 2px rgba(16, 18, 22, 0.12), inset 0 0 0 1px rgba(16, 18, 22, 0.05);
 }
 .logo { box-shadow: none; }
+/* Le logo d'AERO, dans le même repère que celui de la coque. */
+.tile [role=img] { width: 69%; height: 69%; }
 
 .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 96px)); justify-content: space-between; gap: 18px 8px; }
 .grid .item {
@@ -185,10 +197,18 @@ progress::-webkit-progress-value { background: var(--accent); }
 .options { display: flex; flex-direction: column; padding: 4px 0; border-radius: 18px; }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 12px 18px; }
 .setting h3 { font: 500 14px/20px var(--font-ui); }
-.setting p { font-size: 12px; line-height: 16px; color: var(--secondary); overflow-wrap: anywhere; }
+.setting p + p { margin-top: 4px; }
+.setting p { font-size: 12px; line-height: 16px; color: var(--secondary); overflow-wrap: anywhere; text-wrap: pretty; }
 .choices { display: flex; flex: none; flex-wrap: wrap; gap: 2px; max-width: 380px; padding: 3px; border-radius: 11px; background: var(--well); }
 .choices a { padding: 5px 12px; border-radius: 8px; font-size: 12px; font-weight: 500; line-height: 16px; color: var(--secondary); }
-.choices [aria-current] { background: var(--lift); color: var(--text); box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.14), 0 1px 4px rgba(10, 14, 24, 0.16); }
+.choices [aria-current], .finders [aria-current] { background: var(--lift); color: var(--text); box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.14), 0 1px 4px rgba(10, 14, 24, 0.16); }
+
+/* Le panneau ouvert laisse peu de place : les choix passent sous leur texte. */
+@media (max-width: 600px) {
+  .settings .setting { flex-wrap: wrap; gap: 8px 24px; }
+  .settings .setting > div:first-child { flex: 1 1 190px; }
+  .settings .choices { flex: 0 1 auto; }
+}
 
 /* À propos */
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 12px 32px; }
@@ -211,7 +231,7 @@ details .danger { color: var(--warning); }
 
 /* Contraste élevé de Windows : les fonds et les ombres disparaissent, un trait les remplace. */
 @media (forced-colors: active) {
-  .search, .item, .button, .empty, .address, .file, .options, .filter, .logins, .notice, .choices [aria-current], dl { border: 1px solid; }
+  .search, .item, .button, .empty, .address, .file, .options, .filter, .logins, .notice, .choices [aria-current], .finders [aria-current], dl { border: 1px solid; }
   body::before, body::after { display: none; }
 }
 
@@ -221,7 +241,6 @@ a.item:hover, .button:hover { background: linear-gradient(var(--hover) 0 0), var
 .button.primary:hover { background: var(--accent-hover); color: var(--on-accent); }
 .button.primary:active { background: var(--accent-pressed); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.search:focus-within { outline: 2px solid var(--focus); }
 input:focus-visible { outline: none; }
 @media (prefers-reduced-motion: no-preference) {
   a, .title { transition: color 100ms, background-color 100ms, opacity 100ms; }
@@ -243,6 +262,7 @@ input:focus-visible { outline: none; }
 .swatches [aria-current] [type=color]::-webkit-color-swatch { opacity: 1; }
 [type=color]:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .setting > .button, .setting > svg, .setting > progress { flex: none; }
+.setting > .button + .button { margin-left: -14px; }
 .setting > .button, .sources .button, .logins .button, section > .button, .notice .button { width: max-content; }
 section > .button { margin-top: 14px; }
 .button.primary { background: var(--accent); color: var(--on-accent); }

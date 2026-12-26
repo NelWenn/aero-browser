@@ -5,7 +5,7 @@
 // le grain et le vent de la feuille de style.
 (() => {
   const root = document.documentElement, canvas = document.querySelector('.tide');
-  const STEPS = ['hello', 'import', 'passwords', 'look', 'flight', 'ready'];
+  const STEPS = ['hello', 'google', 'import', 'passwords', 'look', 'flight', 'ready'];
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   let frozen = calm.matches; // rien ne bouge, quelle que soit l'allure
   const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -21,6 +21,7 @@
   // angle d'arrivée, de combien il tourne en passant le logo.
   const POSES = {
     hello: { at: SEAT.slice(0, 2), size: SEAT.slice(2), jet: 400, half: 1.06, off: 0.42, angle: -0.42, bend: 0.55 },
+    google: { at: [0.51, 0.45], size: [180, 0.225, 0.32], jet: 330, half: 1.00, off: 0.34, angle: -0.78, bend: 0.95 },
     import: { at: [0.50, 0.38], size: [170, 0.21, 0.30], jet: 420, half: 1.25, off: 0.28, angle: -1.30, bend: 1.15 },
     passwords: { at: [0.52, 0.49], size: [190, 0.24, 0.33], jet: 240, half: 0.85, off: 0.10, angle: -1.12, bend: 0.20 },
     look: { at: [0.50, 0.37], size: [190, 0.23, 0.33], jet: 380, half: 1.62, off: 0.80, angle: -1.04, bend: 0.75 },
@@ -543,7 +544,7 @@ uniform float u_flip; vec2 frag; layout(location = 0) out vec4 o0; ${[1, 2].map(
     const stand = calm.matches ? null : document.body.appendChild(document.createElement('div'));
     if (stand) {
       stand.className = 'warm'; stand.inert = true;
-      stand.append(...['hello', 'import'].map((name) => document.querySelector(`.step.${name}`).cloneNode(true)));
+      stand.append(...['hello', 'google'].map((name) => document.querySelector(`.step.${name}`).cloneNode(true)));
       stand.firstChild.classList.add('leaving');
     }
     const since = performance.now();
@@ -582,7 +583,7 @@ uniform float u_flip; vec2 frag; layout(location = 0) out vec4 o0; ${[1, 2].map(
       if (waiting) due = true; else paint();
     });
     // Une donnée, la couleur, l'allure ou le thème a changé : AERO a réécrit la page.
-    const news = () => [...document.querySelectorAll('.sources li p, .notice strong')].map((x) => x.textContent);
+    const news = () => [...document.querySelectorAll('.google h1, .sources li p, .notice strong')].map((x) => x.textContent);
     let known = news();
     new MutationObserver(() => {
       const was = look, told = news(), fresh = told.filter((x, i) => x !== known[i]);

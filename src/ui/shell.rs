@@ -384,6 +384,21 @@ impl Painter<'_> {
                 p.popover_border,
             );
         }
+        let chat = layout.chat;
+        if chat.w > 0.0 && self.visible(chat) {
+            // Dessiné en entier, même sous la page qui ne l'a pas encore découvert : la page bouge une
+            // image avant la coque. Sa page à lui, du même ton (`.chat` dans `aero.css`), en
+            // recouvre tout sauf les coins, lissés ici.
+            self.halo(chat, PAGE_RADIUS, 7, p.page_shadow);
+            c.round(chat, PAGE_RADIUS, p.chrome);
+            // En contraste élevé seulement. Autour de lui : sa page couvre le reste.
+            c.ring(
+                chat.inset(-1.0, -1.0),
+                PAGE_RADIUS + 1.0,
+                1.0,
+                p.popover_border,
+            );
+        }
     }
 
     /// Couleur d'accent des indicateurs, atténuée quand la fenêtre est inactive.
@@ -482,6 +497,7 @@ impl Painter<'_> {
             Hit::Address => self.address(item, tab),
             Hit::Site => self.hover(item.hit, r, glow),
             Hit::Star => self.star(item),
+            Hit::Assistant => self.assistant(item),
             Hit::Menu => self.icon_button(item, Icon::Ellipsis, 16.0, p.secondary),
             _ => {}
         }
@@ -509,6 +525,20 @@ impl Painter<'_> {
             self.p.secondary
         };
         self.icon_button(item, Icon::Glider, 17.0, ink);
+    }
+
+    /// Allumé tant que le panneau est ouvert, éteint sur la page de réponse.
+    fn assistant(&self, item: &Item) {
+        let (r, on) = (item.rect, self.s.view.usable(item.hit, self.s.now));
+        let lit = self.s.view.chat(self.s.now).unwrap_or(0.0);
+        self.c
+            .round(r, item.hit.radius(), self.p.accent.fade(0.16 * lit));
+        let glow = self.glow(item.hit) * on;
+        self.hover(item.hit, r, glow);
+        let ink = self.p.secondary.lerp(self.p.text, glow);
+        let ink = ink.fade(DISABLED + (1.0 - DISABLED) * on);
+        let ink = ink.lerp(self.indicator(), lit);
+        self.c.icon(Icon::MessageCircle, r.center(), 16.0, ink);
     }
 
     fn gliding(&self) -> bool {
