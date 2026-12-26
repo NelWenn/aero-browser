@@ -71,7 +71,7 @@ Sortie vérifiée : `dist\windows-x64\AERO-Windows-x64\`.
 AERO cherche ses mises à jour dans la dernière publication GitHub. Pour en faire une :
 
 1. Augmenter `version` dans `Cargo.toml`, compiler les deux architectures en `release`.
-2. Créer une publication dont l'étiquette est cette version (`v0.2.0`), sans la marquer « pre-release ».
+2. Créer une publication dont l'étiquette est cette version (`v0.3.0`), sans la marquer « pre-release ».
 3. Y joindre `AERO-Setup-arm64.exe` et `AERO-Setup-x64.exe`, sous ces noms : AERO choisit le sien, et GitHub calcule l'empreinte qu'il vérifie.
 
 ## Option de diagnostic sans sandbox

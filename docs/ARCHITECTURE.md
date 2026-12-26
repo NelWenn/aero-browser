@@ -52,10 +52,12 @@ AERO.exe (bootstrap.exe CEF)
 | `src/engine/scheme.rs` | Transport des pages `aero://` | `cef`, `pages` |
 | `src/app/state.rs` | **Modèle** : espaces, onglets, groupes, favoris, historique, téléchargements, réglages ; règle ACTIVE / WARM / PARKED | pur |
 | `src/app/state/session.rs` | Session et historique en texte (ADR-021) | pur |
+| `src/app/icons.rs`, `src/app/state/icons.rs` | Icônes des sites de la session, gardées dans `icons.bin` | pur |
 | `src/app/controller.rs` | File d'événements, exécution des effets, mise à jour de la coque | tous |
 | `src/app/{shortcuts,suggest,prefs,dates,files}.rs` | Raccourcis, suggestions locales, préférences (`shell.conf`), dates, noms de fichiers | pur |
 | `src/ui/theme.rs` | Source unique des couleurs, rayons et durées (UI_DESIGN A.2 à A.6) | pur |
-| `src/ui/{layout,view,anim,menu,tips,tiles,shadow,icons}.rs` | Géométrie, état d'affichage éphémère, animations, contenu des menus, infobulles, pastilles, ombres, icônes | pur |
+| `src/ui/glass.rs` | La matière des surfaces : corps, lumière de bord, ombre et grain (ADR-037) | pur |
+| `src/ui/{layout,view,anim,menu,tips,tiles,shadow,icons}.rs` | Géométrie, état d'affichage éphémère, animations, contenu des menus, infobulles, pastilles et logos des sites, ombres, icônes | pur |
 | `src/ui/{render,shell,popup}.rs` | Primitives Direct2D / DirectWrite ; dessin de la fenêtre et des surfaces flottantes | `windows` |
 | `src/window/win32.rs` | Fenêtre principale sans barre de titre native : cadre, souris, clavier, focus, DPI | `windows-sys` |
 | `src/window/win32/gestures.rs` | Glisser un onglet, survol du bord en mode immersif | `windows-sys` |
@@ -66,7 +68,8 @@ AERO.exe (bootstrap.exe CEF)
 | `src/window/popup.rs` | Menus, suggestions, questions, infobulles et notifications en fenêtres superposées | `windows-sys` |
 | `src/window/address.rs` | Champ `EDIT` natif de la barre d'adresse (IME, sélection, presse-papiers) | `windows-sys` |
 | `src/window/accessibility.rs` | Fournisseurs UI Automation de la coque et des menus (ADR-017) | `windows` |
-| `src/pages/` | Pages internes : HTML autonome, CSP à nonce ; `manage.rs` et `passwords.rs` celles qui agissent, `actions.rs` leurs actions, `setup.rs` les réglages d'apparence, `welcome.rs` l'accueil, `french.rs` ses phrases en français | pur |
+| `src/pages/` | Pages internes : HTML autonome, CSP à nonce ; `manage.rs` et `passwords.rs` celles qui agissent, `actions.rs` leurs actions, `setup.rs` les réglages d'apparence, `welcome.rs` l'accueil, `french.rs` le tableau français de tout AERO | pur |
+| `src/lang.rs` | Langue du moment, `tr`, `fill` (ADR-039) | pur |
 | `src/import/` | Favoris et historique des autres navigateurs, lus sans rien y écrire (ADR-028) | pur ; `sqlite.rs` : `winsqlite3` |
 | `src/vault/` | Coffre des mots de passe : règles, fichier, CSV ; `seal.rs` chiffre par DPAPI (ADR-029) | pur ; `seal.rs` : `windows-sys` |
 | `src/app/keeper.rs` | Quand proposer, remplir, montrer, copier ou exporter un mot de passe | tous |
@@ -76,7 +79,7 @@ AERO.exe (bootstrap.exe CEF)
 | `src/setup/` | Installateur : `install.rs` fichiers et registre, `pack.rs` archive, `stage.rs` fenêtres et textes, `show.rs` et `show.glsl` la mise en scène, `tide.rs` Direct3D 11, `sound.rs` le son | `windows-sys`, `windows` |
 | `src/navigation.rs` | Normalisation des adresses, recherche, liste blanche `aero://`, échappement HTML | pur |
 | `src/settings.rs`, `src/logging.rs` | Chemins locaux et options ; journal logfmt et assainissement des URL | std |
-| `build.rs` | Convertit les SVG Lucide de `assets/icons/lucide/` en tracés Rust ; compile les passes de la marée pour Direct3D | std |
+| `build.rs` | Convertit les SVG Lucide de `assets/icons/lucide/` et les logos de `assets/icons/sites/` en tracés Rust ; compile les passes de la marée pour Direct3D | std |
 
 « Pur » : sans Win32 ni CEF, donc testé par `cargo test` sur Mac comme sous Windows.
 
@@ -84,6 +87,7 @@ AERO.exe (bootstrap.exe CEF)
 
 - **Géométrie unique** : `ui/layout.rs` calcule une liste de zones qui sert au dessin, au test de clic, au parcours clavier et à UI Automation.
 - **Dessin** : seules les zones invalidées sont recalculées, par la carte graphique pour la fenêtre principale (ADR-020), dans un contexte GDI pour les surfaces flottantes (ADR-009). Aucune boucle de rendu : l'horloge ne tourne que pendant une animation, au rythme de l'écran, et les animations sont supprimées si Windows le demande.
+- **Verre** : une surface sélectionnée passe toujours par `shell::selection`, et sa matière par `Canvas::pane` (ADR-037).
 - **Superposition** : la page CEF est un rectangle opaque. Tout ce qui passe devant (menus, suggestions, questions, infobulles, notifications) est une fenêtre superposée séparée (ADR-012).
 
 ## Onglets
@@ -97,13 +101,16 @@ AERO.exe (bootstrap.exe CEF)
 
 Le plafond vaut quel que soit le nombre d'onglets : l'onglet affiché, les onglets WARM et une page « Nouvel onglet » préparée d'avance (ADR-020), un de plus pendant un instant lors d'un échange.
 
+- **Favoris** (ADR-034) : l'onglet d'un favori vit dans `Space::tabs` comme les autres ; `Favorite::tab` le désigne. `Space::rows` donne la liste sans eux, `Space::ring` l'ordre du clavier, favoris ouverts d'abord. Deux favoris masqués au plus restent WARM.
+- **Décharger** (ADR-035) : `Event::Tick`, toutes les 15 secondes, demande à une page au repos depuis assez longtemps où elle en est (`Effect::Probe`). Sa réponse (`Hold` : libre, en pause, en lecture, texte commencé) décide. `Event::Heard` signale un son dès qu'il commence, et `window/audio.rs` demande à Windows s'il dure encore. `Event::Draft` signale un texte commencé, même dans un cadre. Une page qui joue ou retient un texte n'est jamais parquée, même au-delà du plafond : `enforce_limit` interroge avant de décharger.
+
 ## Sécurité et cycle de vie des processus
 
 - **Architecture multi-processus préservée** : les processus `renderer`, `gpu-process` et `utility` restent séparés et isolés.
 - **Sandbox activé par défaut** (`feature = "sandbox"`). Sur Windows, `cef-rs 158` utilise l'architecture officielle `bootstrap.exe` (renommé en `AERO.exe`) + `AERO.dll` exportant `RunWinMain`.
 - **Contrainte NTFS locale** : le sandbox Chromium peut bloquer l'exécution depuis un partage réseau. Les scripts `run-arm64.ps1` et `LANCER-AERO.cmd` copient donc automatiquement le package et placent le profil Chromium sous `%LOCALAPPDATA%\AERO\`.
 - **Pages internes** : `aero://` est isolé (`DISPLAY_ISOLATED`), limité à une liste blanche et refusé à toute navigation venue d'une page web. Deux courts scripts à nonce font exception : `tide.js` dessine l'accueil, `live.js` anime les glissières et le filtre des mots de passe. Leurs demandes passent par les mêmes liens à clé ; aucun pont JavaScript → Rust n'existe (ADR-013). Leurs boutons sont des liens à clé, interceptés avant la navigation (ADR-022).
-- **Adresse affichée** : une page ne peut pas faire apparaître une adresse qui n'a pas répondu, et la ligne de commande n'accepte que `--url=` et `--demo` (ADR-018).
+- **Adresse affichée** : une page ne peut pas faire apparaître une adresse qui n'a pas répondu, et la ligne de commande n'accepte que `--url=`, `--demo`, ou une adresse ou un fichier à ouvrir (ADR-018).
 - **Fermer un onglet** : `close_browser()` laisse la page demander confirmation (`beforeunload`). `do_close()` ne détruit que la surface de cet onglet, jamais la fenêtre principale ; `on_before_close()` retire le navigateur de la liste. La question d'une page qui retient des modifications est dessinée par AERO, qui garde le rappel CEF et y répond quand l'utilisateur a choisi (ADR-011).
 - **Fenêtres indépendantes** : `window.open` avec des dimensions (connexion à un compte, par exemple) garde une vraie fenêtre Windows, au thème et à l'icône d'AERO. Son titre commence toujours par le site, elle s'ouvre entière à l'écran, reçoit le clavier et se ferme avec `Ctrl+W` ; `Échap` y quitte le plein écran demandé par la page.
 - **Fermer AERO** : les fenêtres indépendantes répondent d'abord, l'une après l'autre, puis chaque page vivante est interrogée à son tour, celle à l'écran en premier ; une page masquée qui retient un brouillon passe au premier plan pour poser sa question. « Annuler » arrête tout, et les onglets déjà fermés gardent leur place. Un second essai ne force que la page restée muette plus de trois secondes, jamais les suivantes ni une page dont la question attend son tour ; une touche maintenue ne compte que pour un appui. Toute commande donnée entre-temps, ou un second lancement, abandonne la fermeture. Chromium n'attend lui-même qu'environ une demi-seconde la réponse d'une page : au-delà, il la ferme sans tenir compte de sa question, comme Chrome. Après le dernier `on_before_close()`, la fenêtre est détruite et `quit_message_loop()` est appelé hors des rappels CEF. Toute référence CEF est libérée avant `shutdown()`. Après la boucle, `engine::run_main` détruit en dernier recours une fenêtre restante.
@@ -124,4 +131,4 @@ Le plafond vaut quel que soit le nombre d'onglets : l'onglet affiché, les ongle
 
 - `cef-dll-sys` résout automatiquement les bindings (`aarch64_pc_windows_msvc.rs` ou `x86_64_pc_windows_msvc.rs`) et les binaires précompilés (`cef_windows_aarch64` ou `cef_windows_x86_64`) en fonction de `TARGET`.
 - `CEF_PATH` stocke les deux architectures dans des sous-dossiers distincts : `<CEF_PATH>/158.0.7/cef_windows_aarch64` et `<CEF_PATH>/158.0.7/cef_windows_x86_64`.
-- `package.ps1` refuse tout packaging incomplet et vérifie les fichiers critiques (`AERO.exe`, `AERO.dll`, `AERO.exe.manifest`, `libcef.dll`, `chrome_elf.dll`, `icudtl.dat`, `resources.pak`, `v8_context_snapshot.bin`, `locales\fr.pak`).
+- `package.ps1` refuse tout packaging incomplet et vérifie les fichiers critiques (`AERO.exe`, `AERO.dll`, `AERO.exe.manifest`, `libcef.dll`, `chrome_elf.dll`, `icudtl.dat`, `resources.pak`, `v8_context_snapshot.bin`, `locales\en-GB.pak`, `locales\fr.pak`).

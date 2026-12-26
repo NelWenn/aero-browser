@@ -71,10 +71,11 @@ const MAX_URL: usize = 2 * 1024 * 1024;
 /// identifiant, port, fragment ni caractère de contrôle.
 pub fn parse_internal(url: &str) -> Option<(Page, Option<&str>)> {
     let forbidden = |b: u8| b <= 0x20 || b == 0x7F || matches!(b, b'\\' | b'@' | b'#');
-    if url.len() > MAX_URL || url.bytes().any(forbidden) {
+    // D'abord le schéma : la barre latérale pose la question à chaque image, même pour un long `data:`.
+    let rest = url.strip_prefix("aero://")?;
+    if url.len() > MAX_URL || rest.bytes().any(forbidden) {
         return None;
     }
-    let rest = url.strip_prefix("aero://")?;
     let (path, query) = match rest.split_once('?') {
         Some((path, query)) => (path, Some(query)),
         None => (rest, None),
@@ -111,10 +112,24 @@ pub fn query_param(query: &str, name: &str) -> Option<String> {
     })
 }
 
+/// Ce que demande une saisie, avant tout choix de moteur. Une réponse rédigée par une IA serait une
+/// intention de plus, pas un moteur : la recherche doit rester là quand elle ne répond pas.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Intent {
+    Open(String),
+    Search(String),
+}
+
 /// Transforme une saisie en URL : adresse si elle en a la forme, sinon recherche web.
-///
-/// Un schéma inconnu (`javascript:` notamment) n'est jamais exécuté : il est recherché.
 pub fn normalize_user_input(raw: &str) -> Option<String> {
+    Some(match intent(raw)? {
+        Intent::Open(url) => url,
+        Intent::Search(terms) => search_url(&terms),
+    })
+}
+
+/// Un schéma inconnu (`javascript:` notamment) n'est jamais exécuté : il est recherché.
+pub fn intent(raw: &str) -> Option<Intent> {
     let input = raw.trim();
     if input.is_empty() {
         return None;
@@ -137,14 +152,14 @@ pub fn normalize_user_input(raw: &str) -> Option<String> {
     let explicit = web || lower.strip_prefix("file://").is_some_and(|r| !r.is_empty());
     let engine = !spaced(input) && (lower.starts_with("about:") || lower.starts_with("chrome:"));
     if explicit || engine || (lower.starts_with("data:") && input.contains(',')) {
-        return Some(input.to_string());
+        return Some(Intent::Open(input.to_string()));
     }
     if let Some((page, _)) = parse_internal(&lower) {
-        return Some(page.url());
+        return Some(Intent::Open(page.url()));
     }
     Some(match implied_scheme(input) {
-        Some(scheme) => format!("{scheme}://{input}"),
-        None => search_url(input),
+        Some(scheme) => Intent::Open(format!("{scheme}://{input}")),
+        None => Intent::Search(input.to_string()),
     })
 }
 
@@ -163,7 +178,7 @@ pub fn file_url(path: &str) -> String {
 
 /// Vrai si la saisie sera ouverte comme une adresse et non recherchée.
 pub fn is_address(raw: &str) -> bool {
-    normalize_user_input(raw).is_some_and(|url| url != search_url(raw.trim()))
+    matches!(intent(raw), Some(Intent::Open(_)))
 }
 
 /// Moteur de recherche de la barre d'adresse.
@@ -172,26 +187,40 @@ pub enum Engine {
     DuckDuckGo,
     Google,
     Bing,
+    Brave,
+    Ecosia,
     Qwant,
     Startpage,
+    Perplexity,
+    Yahoo,
 }
 
 impl Engine {
-    pub const ALL: [Engine; 5] = [
+    /// Dans l'ordre de la déclaration, dont `set_engine` se sert.
+    pub const ALL: [Engine; 9] = [
         Engine::DuckDuckGo,
         Engine::Google,
         Engine::Bing,
+        Engine::Brave,
+        Engine::Ecosia,
         Engine::Qwant,
         Engine::Startpage,
+        Engine::Perplexity,
+        Engine::Yahoo,
     ];
 
+    /// Nom affiché, qui sert aussi à enregistrer le choix : il ne se traduit pas.
     pub fn label(self) -> &'static str {
         match self {
             Engine::DuckDuckGo => "DuckDuckGo",
             Engine::Google => "Google",
             Engine::Bing => "Bing",
+            Engine::Brave => "Brave Search",
+            Engine::Ecosia => "Ecosia",
             Engine::Qwant => "Qwant",
             Engine::Startpage => "Startpage",
+            Engine::Perplexity => "Perplexity",
+            Engine::Yahoo => "Yahoo",
         }
     }
 
@@ -200,8 +229,12 @@ impl Engine {
             Engine::DuckDuckGo => "https://duckduckgo.com/?q=",
             Engine::Google => "https://www.google.com/search?q=",
             Engine::Bing => "https://www.bing.com/search?q=",
+            Engine::Brave => "https://search.brave.com/search?q=",
+            Engine::Ecosia => "https://www.ecosia.org/search?q=",
             Engine::Qwant => "https://www.qwant.com/?q=",
-            Engine::Startpage => "https://www.startpage.com/do/search?q=",
+            Engine::Startpage => "https://www.startpage.com/sp/search?q=",
+            Engine::Perplexity => "https://www.perplexity.ai/search?q=",
+            Engine::Yahoo => "https://search.yahoo.com/search?p=",
         }
     }
 }
@@ -283,6 +316,33 @@ pub fn host_of(url: &str) -> &str {
         host.split(':').next().unwrap_or_default()
     };
     host.strip_prefix("www.").unwrap_or(host)
+}
+
+/// Adresse qui reprend une vidéo YouTube à cette seconde. Rien pour les autres pages.
+pub fn resume_at(url: &str, seconds: u32) -> Option<String> {
+    let query = url.split_once("/watch?")?.1.split('#').next()?;
+    if seconds == 0 || host_of(url) != "youtube.com" {
+        return None;
+    }
+    let kept = query
+        .split('&')
+        .filter(|p| !p.starts_with("t=") && !p.starts_with("start="));
+    let query = kept.collect::<Vec<_>>().join("&");
+    Some(format!(
+        "https://www.youtube.com/watch?{query}&t={seconds}s"
+    ))
+}
+
+/// À qui appartient l'icône d'une adresse : l'hôte et, sur `docs.google.com` que Docs, Sheets et
+/// Slides se partagent, le premier dossier.
+pub fn icon_key(url: &str) -> String {
+    let host = host_of(url);
+    if host != "docs.google.com" {
+        return host.to_string();
+    }
+    let path = split(url).unwrap_or_default().2;
+    let app = path.split(['/', '\\', '?', '#']).nth(1).unwrap_or_default();
+    format!("{host}/{app}")
 }
 
 /// `(schéma, hôte[:port], reste)`. Les identifiants sont écartés : ils feraient passer
@@ -434,6 +494,31 @@ pub fn escape_html(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_video_resumes_where_it_was_paused() {
+        let at = |url: &str| resume_at(url, 75);
+        let watch = "https://www.youtube.com/watch?v=abc";
+        assert_eq!(at(watch), Some(format!("{watch}&t=75s")));
+        assert_eq!(
+            at(&format!("{watch}&t=3s&list=x#c")),
+            Some(format!("{watch}&list=x&t=75s"))
+        );
+        assert_eq!(resume_at(watch, 0), None);
+        assert_eq!(at("https://www.youtube.com/"), None);
+        assert_eq!(at("https://pirate.fr/watch?v=abc"), None);
+    }
+
+    #[test]
+    fn engines_are_listed_in_their_own_order() {
+        assert!(
+            Engine::ALL
+                .iter()
+                .enumerate()
+                .all(|(i, e)| *e as usize == i)
+        );
+        assert!(Engine::ALL.iter().all(|e| e.prefix().ends_with('=')));
+    }
 
     #[test]
     fn an_address_chromium_would_ignore_is_searched() {
@@ -600,6 +685,20 @@ mod tests {
         assert_eq!(history_steps(1, &[false, true]), (None, None));
         assert_eq!(history_steps(0, &[false, true]), (None, None));
         assert_eq!(history_steps(0, &[]), (None, None));
+    }
+
+    #[test]
+    fn an_icon_belongs_to_a_host_and_google_docs_are_apart() {
+        let same = |a: &str, b: &str| icon_key(a) == icon_key(b);
+        assert!(same("https://www.youtube.com/", "https://youtube.com/watch?v=a"));
+        assert!(!same("https://www.youtube.com/", "https://music.youtube.com/"));
+        let docs = "https://docs.google.com/document/u/0/";
+        assert_eq!(icon_key(docs), "docs.google.com/document");
+        assert!(same(docs, "https://docs.google.com/document?usp=a#b"));
+        assert!(!same(docs, "https://docs.google.com/spreadsheets/d/a"));
+        assert!(!same(docs, "https://docs.google.com?/document/"));
+        assert_eq!(icon_key("https://docs.google.com@pirate.fr/document/"), "pirate.fr");
+        assert_eq!(icon_key("about:blank"), "");
     }
 
     #[test]

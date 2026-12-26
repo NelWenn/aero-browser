@@ -7,11 +7,12 @@ use super::render::{Align, Canvas, Font, Gfx};
 use super::shadow;
 use super::theme::{
     Palette, Rgba, Shadow, TOOLTIP_BG, TOOLTIP_SHADOW, TOOLTIP_SUB, TOOLTIP_TEXT, ThemeMode,
-    dialog_shadow, palette, popover_shadow, rgba,
+    dialog_shadow, high_contrast, palette, popover_shadow, rgba,
 };
 use super::tips::Tip;
 use crate::app::state::Command;
 use crate::app::suggest::{Glyph, Suggestion};
+use crate::lang::tr;
 
 const BRAND: Font = Font::new(11.0, 800).tracked(240);
 const SECTION: Font = Font::new(11.0, 700).tracked(85);
@@ -124,8 +125,10 @@ impl Content {
     pub fn paint(&self, c: &Canvas, size: (f32, f32), dark: bool, theme: ThemeMode) {
         let p = &palette(dark);
         let panel = Rect::new(0.0, 0.0, size.0, size.1);
+        c.set_glass(f32::from(dark), high_contrast());
         let raised = || {
             c.round(panel, self.radius(), p.raised);
+            c.edge(panel, self.radius());
             c.ring(panel, self.radius(), 1.0, p.popover_border);
         };
         match self {
@@ -238,7 +241,7 @@ fn paint_menu(
                 c.clipped(super::menu::field(r).inset(1.0, 1.0), |c| c.clear());
                 if menu.rows.len() > 1 {
                     let line = Rect::new(r.x + 6.0, r.bottom() - 1.0, r.w - 12.0, 1.0);
-                    c.fill(line, p.border_subtle);
+                    c.fill(line, p.popover_border);
                 }
             }
             Row::Brand => {
@@ -266,9 +269,10 @@ fn paint_menu(
                 marks.show(c, p, r, 8.0);
                 paint_entry(c, p, menu.compact, entry, r);
             }
+            // Un espace suffit.
             Row::Separator => c.fill(
-                Rect::new(r.x + 6.0, r.y + 6.0, r.w - 12.0, 1.0),
-                p.border_subtle,
+                Rect::new(r.x + 6.0, r.y + 3.0, r.w - 12.0, 1.0),
+                p.popover_border,
             ),
             Row::Appearance => paint_appearance(c, p, layout, r, marks, theme),
             Row::Colors(_, current) => {
@@ -318,7 +322,7 @@ fn paint_question(c: &Canvas, p: &Palette, title: &str, layout: &MenuLayout, mar
     let r = layout.rows[0];
     let line = |y: f32, h: f32| Rect::new(r.x + 16.0, r.y + y, r.w - 32.0, h);
     c.text(title, QUESTION, line(15.0, 22.0), p.text, Align::Left);
-    for (text, y) in UNSAVED.into_iter().zip([44.0, 64.0]) {
+    for (text, y) in UNSAVED.map(tr).into_iter().zip([44.0, 64.0]) {
         c.text(text, BODY, line(y, 20.0), p.secondary, Align::Left);
     }
     for button in &layout.targets {
@@ -404,7 +408,7 @@ fn paint_appearance(
         p.secondary,
     );
     c.text(
-        "Appearance",
+        tr("Appearance"),
         ENTRY,
         Rect {
             x: line.x + 28.0,
@@ -427,6 +431,7 @@ fn paint_appearance(
         if active {
             c.soft_shadow(s, 14.0, 1.0, rgba(0x101216, 0.10));
             c.round(s, 14.0, p.raised);
+            c.edge(s, 14.0);
             c.ring(s, 14.0, 1.0, p.popover_border);
         }
         let color = if marks.show(c, p, s, 14.0) || active {
@@ -434,11 +439,11 @@ fn paint_appearance(
         } else {
             p.secondary
         };
-        let width = 16.0 + 5.0 + c.measure(mode.label(), SEGMENT);
+        let width = 16.0 + 5.0 + c.measure(tr(mode.label()), SEGMENT);
         let x = s.center().0 - width / 2.0;
         c.icon(icon, (x + 8.0, s.center().1), 16.0, color);
         c.text(
-            mode.label(),
+            tr(mode.label()),
             SEGMENT,
             Rect::new(x + 21.0, s.y, s.right() - x - 21.0, s.h),
             color,
@@ -495,7 +500,7 @@ fn paint_suggestion(c: &Canvas, p: &Palette, s: &Suggestion, r: Rect, marks: &Ma
 fn paint_keys(c: &Canvas, p: &Palette, r: Rect) {
     c.fill(
         Rect::new(r.x + 4.0, r.y + 5.0, r.w - 8.0, 1.0),
-        p.border_subtle,
+        p.popover_border,
     );
     let (mut x, y) = (r.x + 14.0, r.y + 15.0);
     let chip = |x: f32, w: f32| {
@@ -528,8 +533,8 @@ fn paint_keys(c: &Canvas, p: &Palette, r: Rect) {
         ink,
     );
     x = arrows.right();
-    label(&mut x, "navigate");
-    for (key, text) in [("Enter", "open"), ("Esc", "close")] {
+    label(&mut x, tr("navigate"));
+    for (key, text) in [(tr("Enter"), tr("open")), (tr("Esc"), tr("close"))] {
         let w = c.measure(key, TAG) + 10.0;
         let r = chip(x, w);
         c.text(key, TAG, r, ink, Align::Center);

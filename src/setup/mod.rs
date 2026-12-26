@@ -129,6 +129,8 @@ pub fn run() -> i32 {
     let _ = std::env::set_current_dir(&temp);
     #[cfg(debug_assertions)]
     install::use_test_registry();
+    // Ce que `window::system` écrit dans le registre suit aussi la langue de Windows.
+    crate::lang::choose(Default::default(), crate::window::util::french());
 
     let started = match args[..] {
         ["--uninstall"] => {

@@ -5,6 +5,7 @@
 //! pages servies par AERO.
 
 use crate::app::state::{Command, Flight, Handling, Named, Options, SidebarMode, Updates};
+use crate::lang::Language;
 use crate::update::Act as Update;
 use crate::navigation::{Engine, percent_encode, query_param};
 use crate::ui::theme::{Look, ThemeMode, parse_hex};
@@ -41,6 +42,13 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
         "theme" => {
             let mode = ThemeMode::ALL.into_iter().find(|m| m.key() == value)?;
             Some(Command::SetTheme(mode))
+        }
+        "language" => {
+            let language = Language::ALL.into_iter().find(|l| l.key() == value)?;
+            Some(Command::SetOptions(Options {
+                language,
+                ..options
+            }))
         }
         "sidebar" => SIDEBARS
             .into_iter()
@@ -169,7 +177,14 @@ mod tests {
         for (action, value) in [("place", "x y"), ("rename", "-1"), ("grain", "101")] {
             assert_eq!(run(action, value), None);
         }
-        assert_eq!(run("accent", "red;}"), None);
+        assert_eq!(
+            run("language", "fr"),
+            Some(Command::SetOptions(Options {
+                language: Language::French,
+                ..options
+            }))
+        );
+        assert_eq!((run("accent", "red;}"), run("language", "de")), (None, None));
         assert_eq!((run("open", "x"), run("inconnu", "1")), (None, None));
         for (query, key) in [
             ("do=clear&key=faux", "abc"),

@@ -9,7 +9,7 @@ use super::{Snapshot, sheet, tile};
 use crate::import::Browser;
 use crate::navigation::{Page, escape_html};
 use crate::ui::icons::Icon;
-use crate::vault::{Report, host};
+use crate::vault::{DRAFT, Report, host};
 
 fn count(n: usize) -> String {
     format!("{n} password{}", if n == 1 { "" } else { "s" })
@@ -32,11 +32,11 @@ fn guides(data: &Snapshot) -> String {
         let name = browser.name();
         let steps = match browser {
             Browser::Firefox | Browser::Zen => format!(
-                "In {name}, open <code>{}</code>, then the menu at the top right, and choose Export Passwords.",
+                "In {name}, open <code translate=\"no\">{}</code>, then the menu at the top right, and choose Export Passwords.",
                 browser.export_page()
             ),
             _ => format!(
-                "In {name}, open <code>{}</code> and choose Export passwords. {name} locks them for itself, so only {name} can export them.",
+                "In {name}, open <code translate=\"no\">{}</code> and choose Export passwords. {name} locks them for itself, so only {name} can export them.",
                 browser.export_page()
             ),
         };
@@ -74,9 +74,11 @@ fn report(data: &Snapshot, report: &Report) -> String {
     if let Some(file) = &report.file {
         let _ = write!(
             out,
-            "<p>Anyone who opens {} can read your passwords. Delete it for good if you no longer need it.</p>\
-             <div class=\"row\">{}{}</div>",
-            escape_html(file),
+            "<p translate=\"no\">{}</p><div class=\"row\">{}{}</div>",
+            data.say(
+                "Anyone who opens {} can read your passwords. Delete it for good if you no longer need it.",
+                &[&escape_html(file)]
+            ),
             button(data, "primary", ("shred", ""), "Delete the file"),
             button(data, "", ("keep", ""), "Keep it")
         );
@@ -95,9 +97,9 @@ pub fn import(data: &Snapshot) -> String {
     if let Some(file) = &data.passwords.found {
         let _ = write!(
             out,
-            "<div class=\"notice\">{}<div><strong>{} is in your downloads.</strong><p>It looks like exported passwords.</p>{}</div></div>",
+            "<div class=\"notice\">{}<div><strong translate=\"no\">{}</strong><p>It looks like exported passwords.</p>{}</div></div>",
             Icon::FileText.svg(20),
-            escape_html(file),
+            data.say("{} is in your downloads.", &[&escape_html(file)]),
             button(data, "primary", ("found", ""), "Import it")
         );
     }
@@ -134,22 +136,28 @@ pub fn page(data: &Snapshot, tiles: &mut Vec<String>) -> String {
         for (id, site, user) in &all.logins {
             let (id, tile) = (id.to_string(), tile(&format!("{site}/"), tiles));
             let site = escape_html(host(site));
-            let user = if user.is_empty() {
-                "No user name".into()
-            } else {
-                escape_html(user)
+            let user = match user.as_str() {
+                "" => data.say("No user name", &[]),
+                DRAFT => data.say(DRAFT, &[]),
+                user => escape_html(user),
             };
-            let act = |action: &str, label: &str| {
-                let href = href(&data.key, action, &id);
-                format!("<a role=\"button\" aria-label=\"{label}: {site}, {user}\" href=\"{href}\">{label}</a>")
+            let act = |action: &str, label: &'static str, told: &'static str| {
+                format!(
+                    "<a role=\"button\" translate=\"no\" aria-label=\"{}\" href=\"{}\">{}</a>",
+                    data.say(told, &[&site, &user]),
+                    href(&data.key, action, &id),
+                    data.say(label, &[])
+                )
             };
             let _ = write!(
                 out,
-                "<li data-find=\"{site} {user}\">{tile}<div><strong>{site}</strong><p>{user}</p></div>\
-                 <span class=\"tools\">{}{}{}<a role=\"button\" title=\"Remove\" aria-label=\"Remove: {site}, {user}\" href=\"{}\">{}</a></span></li>",
-                act("copyuser", "Copy name"),
-                act("copy", "Copy password"),
-                act("reveal", "Show"),
+                "<li data-find=\"{site} {user}\">{tile}<div><strong translate=\"no\">{site}</strong><p translate=\"no\">{user}</p></div>\
+                 <span class=\"tools\">{}{}{}<a role=\"button\" translate=\"no\" title=\"{}\" aria-label=\"{}\" href=\"{}\">{}</a></span></li>",
+                act("copyuser", "Copy name", "Copy name: {}, {}"),
+                act("copy", "Copy password", "Copy password: {}, {}"),
+                act("reveal", "Show", "Show: {}, {}"),
+                data.say("Remove", &[]),
+                data.say("Remove: {}, {}", &[&site, &user]),
                 href(&data.key, "erase", &id),
                 Icon::X.svg(16)
             );
@@ -187,7 +195,7 @@ pub fn page(data: &Snapshot, tiles: &mut Vec<String>) -> String {
         for site in &all.never {
             let _ = write!(
                 list,
-                "<li>{}<div><strong>{}</strong></div>{}</li>",
+                "<li>{}<div><strong translate=\"no\">{}</strong></div>{}</li>",
                 tile(&format!("{site}/"), tiles),
                 escape_html(host(site)),
                 button(data, "", ("allow", site), "Ask again")

@@ -59,15 +59,16 @@ Une fois copié dans `%LOCALAPPDATA%\AERO\AERO-Windows-ARM64\`, vous pouvez auss
 3. **Navigation** : `Ctrl+L`, saisir `rust-lang.org`, `Entrée` — `https://` est ajouté, l'adresse, le titre et le favicon se mettent à jour ; Retour, Suivant et Actualiser fonctionnent, et Actualiser devient Arrêter pendant le chargement.
 4. **Recherche** : saisir deux mots (ex. `rust cef`) et valider — résultats DuckDuckGo.
 5. **Onglets ouverts par une page** : clic du milieu, `Ctrl+clic` et `window.open` ouvrent un onglet ; une fenêtre à dimensions imposées (connexion OAuth) reste une fenêtre.
-6. **Limite de navigateurs** : ouvrir 10 onglets — `tab_lifecycle … alive=` ne dépasse pas 3 (4 pendant un échange) ; revenir au premier onglet le recharge.
-7. **Veille** : une animation ou une minuterie visible dans un onglet ralentit quand il est masqué ou que la fenêtre est réduite.
-8. **Page d'erreur** : ouvrir `https://inexistant.invalid/reset/SECRET?token=SECRET#frag` — page interne en anglais, « Try again » et « Home » ; `aero.log` ne contient que `https://inexistant.invalid`.
-9. **Page plantée** : terminer un processus de rendu dans le Gestionnaire des tâches — « The page stopped », puis « Try again ».
-10. **Fermeture propre** : fermer la fenêtre avec la croix — tous les processus `AERO.exe` disparaissent du Gestionnaire des tâches sous quelques secondes. Sur un PC occupé à 100 % par un autre programme, compter jusqu'à 30 s : les derniers fils de Chromium ont une priorité basse.
-11. **Journaux** : vérifier `%LOCALAPPDATA%\AERO\logs\aero.log` (journal applicatif logfmt, `INFO` par défaut, `AERO_LOG=debug` pour le détail) et `aero-cef.log` (messages CEF) en cas d'anomalie. La fermeture normale se termine par `session_stop code=0 duration_ms=…`.
-12. **Instance unique** : lancer AERO une seconde fois, avec et sans `--url=` — aucune fenêtre Chromium n'apparaît, la fenêtre existante revient au premier plan (même réduite) et l'adresse s'ouvre dans un nouvel onglet. Journal : `instance_relaunch_received` d'un côté, `instance_already_running cef_exit_code=24` puis `session_stop code=0 reason=already_running` de l'autre.
-13. **URL sensibles** : lancer avec une URL contenant des marqueurs dans les identifiants, le chemin, `;jsessionid`, la requête et le fragment (domaine inexistant), puis vérifier qu'aucun marqueur n'apparaît dans `aero.log` ni dans `aero-cef.log` et que les champs URL ne contiennent que le schéma et l'hôte.
-14. **Brouillon non envoyé** : taper du texte dans une page qui demande confirmation (`beforeunload`), d'abord dans un onglet masqué, puis dans une fenêtre indépendante — la croix d'AERO montre la question à l'endroit concerné, « Cancel » garde tout, « Leave » poursuit la fermeture. Après « Cancel », fermer ce seul onglet le fait disparaître sans fermer AERO.
+6. **Son en fond** : une vidéo lancée dans un favori continue de s'entendre pendant dix minutes sur un autre onglet, même avec dix onglets ouverts ensuite.
+7. **Limite de navigateurs** : ouvrir 10 onglets — `tab_lifecycle … alive=` ne dépasse pas 3 (4 pendant un échange) ; revenir au premier onglet le recharge.
+8. **Veille** : une animation ou une minuterie visible dans un onglet ralentit quand il est masqué ou que la fenêtre est réduite.
+9. **Page d'erreur** : ouvrir `https://inexistant.invalid/reset/SECRET?token=SECRET#frag` — page interne, « Try again » et « Home » ; `aero.log` ne contient que `https://inexistant.invalid`.
+10. **Page plantée** : terminer un processus de rendu dans le Gestionnaire des tâches — « The page stopped », puis « Try again ».
+11. **Fermeture propre** : fermer la fenêtre avec la croix — tous les processus `AERO.exe` disparaissent du Gestionnaire des tâches sous quelques secondes. Sur un PC occupé à 100 % par un autre programme, compter jusqu'à 30 s : les derniers fils de Chromium ont une priorité basse.
+12. **Journaux** : vérifier `%LOCALAPPDATA%\AERO\logs\aero.log` (journal applicatif logfmt, `INFO` par défaut, `AERO_LOG=debug` pour le détail) et `aero-cef.log` (messages CEF) en cas d'anomalie. La fermeture normale se termine par `session_stop code=0 duration_ms=…`.
+13. **Instance unique** : lancer AERO une seconde fois, avec et sans `--url=` — aucune fenêtre Chromium n'apparaît, la fenêtre existante revient au premier plan (même réduite) et l'adresse s'ouvre dans un nouvel onglet. Journal : `instance_relaunch_received` d'un côté, `instance_already_running cef_exit_code=24` puis `session_stop code=0 reason=already_running` de l'autre.
+14. **URL sensibles** : lancer avec une URL contenant des marqueurs dans les identifiants, le chemin, `;jsessionid`, la requête et le fragment (domaine inexistant), puis vérifier qu'aucun marqueur n'apparaît dans `aero.log` ni dans `aero-cef.log` et que les champs URL ne contiennent que le schéma et l'hôte.
+15. **Brouillon non envoyé** : taper du texte dans une page qui demande confirmation (`beforeunload`), d'abord dans un onglet masqué, puis dans une fenêtre indépendante — la croix d'AERO montre la question à l'endroit concerné, « Cancel » garde tout, « Leave » poursuit la fermeture. Après « Cancel », fermer ce seul onglet le fait disparaître sans fermer AERO.
     - La question vient aussi avec `Ctrl+W`, un lien ou `F5` (le bouton s'appelle alors « Reload ») ; `Entrée` quitte, `Échap` et `Alt+F4` restent, et le texte suivant se tape dans la page sans recliquer.
     - Continuer à taper une phrase pendant que la question s'ouvre n'y répond pas. `Alt+F4` maintenu n'ouvre qu'une question.
     - Deux fenêtres indépendantes ouvertes par la même page, un brouillon dans chacune : la croix d'AERO les interroge l'une après l'autre, même si la seconde montrait déjà sa question.
@@ -77,7 +78,7 @@ Une fois copié dans `%LOCALAPPDATA%\AERO\AERO-Windows-ARM64\`, vous pouvez auss
 
 ## Checklist : coque
 
-L'interface est en anglais (ADR-024). Les sites, eux, s'affichent dans la première langue choisie dans Windows.
+L'interface suit la langue de Windows, français ou anglais (ADR-039). Les noms ci-dessus sont ceux de l'anglais. Les sites, eux, s'affichent dans la première langue choisie dans Windows.
 
 Comparer chaque point aux maquettes `docs/mockups/png/01` à `08`.
 

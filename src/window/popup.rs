@@ -31,6 +31,7 @@ use super::util::{REPEAT, cursor, key_down, now, point, scale_of, wide};
 use super::win32::WM_APP_FRAME;
 use crate::app::controller;
 use crate::app::state::Command;
+use crate::lang::tr;
 use crate::logging::span;
 use crate::ui::anim::{self, Anim};
 use crate::ui::layout::{Hit, Rect};
@@ -529,7 +530,7 @@ impl Popup {
         let (r, (x, y)) = (target.rect, self.origin.get());
         let mut name = target.name.clone();
         if target.command == Command::SetTheme(self.look.get().1) {
-            name += ", selected";
+            name += tr(", selected");
         }
         Some(Node {
             name,
@@ -556,7 +557,7 @@ impl Popup {
     /// Nom lu quand le clavier entre dans la surface.
     pub fn name(&self) -> String {
         match (self.kind, self.content.borrow().question()) {
-            (_, Some(title)) => format!("{title} {}", UNSAVED.join(" ")),
+            (_, Some(title)) => format!("{title} {}", UNSAVED.map(tr).join(" ")),
             (Kind::Menu, None) => "Menu".to_string(),
             _ => "Suggestions".to_string(),
         }

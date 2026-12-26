@@ -1,4 +1,4 @@
-//! Icônes Lucide 1.94.0 et logo AERO, générés par `build.rs` depuis leurs SVG.
+//! Icônes Lucide 1.94.0, logo AERO et logos des sites, générés par `build.rs` depuis leurs SVG.
 
 /// Commande vectorielle dans le repère 24 × 24 de Lucide.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -11,7 +11,7 @@ pub enum IconCmd {
 
 #[allow(dead_code)]
 mod generated {
-    use super::{IconCmd, stroke_width};
+    use super::{IconCmd, Logo, stroke_width};
     include!(concat!(env!("OUT_DIR"), "/lucide_icons.rs"));
 
     impl Icon {
@@ -37,7 +37,26 @@ mod generated {
     }
 }
 
-pub use generated::Icon;
+pub use generated::{AMAZON, FIGMA, GMAIL, GOOGLE_DOCS, Icon, SPOTIFY, YOUTUBE};
+
+/// Logo d'un site : des couches unies dans le même repère, la première au fond. Les trous suivent
+/// la règle pair-impair, celle de Direct2D.
+#[derive(Debug, PartialEq)]
+pub struct Logo {
+    pub layers: &'static [(u32, &'static [IconCmd])],
+    /// Contenu du SVG, sans sa balise.
+    markup: &'static str,
+}
+
+impl Logo {
+    /// SVG en ligne pour les pages internes, à la taille de sa pastille.
+    pub fn svg(&self) -> String {
+        format!(
+            "<svg width=\"100%\" height=\"100%\" viewBox=\"0 0 24 24\" fill-rule=\"evenodd\">{}</svg>",
+            self.markup
+        )
+    }
+}
 
 /// Seconde aile du logo, dans tous les thèmes.
 pub const FLAP: u32 = 0x8FB4FF;
@@ -99,6 +118,10 @@ mod tests {
                     "{icon:?} {cmd:?}"
                 );
             }
+        }
+        for logo in [&AMAZON, &FIGMA, &GMAIL, &GOOGLE_DOCS, &SPOTIFY, &YOUTUBE] {
+            assert!(logo.layers.iter().all(|(_, shape)| matches!(shape[0], IconCmd::Move(..))));
+            assert_eq!(logo.svg().matches("<path fill=\"#").count(), logo.layers.len());
         }
         // `rx` ne doit pas être pris pour `x` : la croix du carré part de 3 + 2.
         assert_eq!(Icon::Square.shape()[0], IconCmd::Move(5.0, 3.0));

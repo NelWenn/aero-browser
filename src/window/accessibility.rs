@@ -27,6 +27,7 @@ use super::popup::{self, Kind};
 use super::win32;
 use crate::app::controller::{self, App};
 use crate::app::state::Event;
+use crate::lang::tr;
 use crate::ui::layout::Hit;
 
 /// Zone de la fenêtre principale ou ligne d'une surface flottante.
@@ -249,7 +250,7 @@ impl IRawElementProviderSimple_Impl for AddressName_Impl {
 
     fn GetPropertyValue(&self, property: UIA_PROPERTY_ID) -> Result<VARIANT> {
         Ok(match property {
-            UIA_NamePropertyId => "Address and search".into(),
+            UIA_NamePropertyId => tr("Address and search").into(),
             _ => VARIANT::default(),
         })
     }
@@ -293,7 +294,9 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
     fn GetPatternProvider(&self, pattern: UIA_PATTERN_ID) -> Result<IUnknown> {
         match pattern {
             UIA_InvokePatternId => Ok(self.to_interface::<IInvokeProvider>().into()),
-            UIA_SelectionItemPatternId if matches!(self.id, Id::Zone(Hit::Tab(_))) => {
+            UIA_SelectionItemPatternId
+                if matches!(self.id, Id::Zone(Hit::Tab(_) | Hit::Favorite(_))) =>
+            {
                 Ok(self.to_interface::<ISelectionItemProvider>().into())
             }
             _ => Err(Error::empty()),

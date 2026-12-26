@@ -5,7 +5,8 @@ use std::fmt::Write as _;
 use super::actions::href;
 use super::{Link, Snapshot, links, sheet};
 use crate::app::dates::{DAY, day_label, unix_now};
-use crate::app::state::{Download, Fetch, VISIBLE_FAVORITES};
+use crate::app::state::{Download, Fetch, GIVEN, VISIBLE_FAVORITES};
+use crate::lang::{fill_in, word};
 use crate::navigation::{Page, escape_html, host_of, is_web};
 use crate::ui::icons::Icon;
 
@@ -49,15 +50,20 @@ fn folders(data: &Snapshot, tiles: &mut Vec<String>) -> String {
         let all: Vec<Link> = inside.map(|b| b.link.clone()).collect();
         let remove = |_, url: &str, title: &str| {
             format!(
-                "<a class=\"remove\" role=\"button\" aria-label=\"Remove {title}\" href=\"{}\">{}</a>",
+                "<a class=\"remove\" role=\"button\" translate=\"no\" aria-label=\"{}\" href=\"{}\">{}</a>",
+                data.say("Remove {}", &[title]),
                 href(&data.key, "unfile", url),
                 Icon::X.svg(16)
             )
         };
+        let root = name.split(" / ").next().unwrap_or_default();
+        let given = GIVEN.into_iter().find(|&given| given == root);
+        let shown = given.map_or(root, |given| word(data.french, given));
+        let shown = escape_html(&format!("{shown}{}", &name[root.len()..]));
         let name = escape_html(name);
         let _ = write!(
             out,
-            "<details class=\"folder\" data-k=\"{name}\"><summary>{}{name}<span>{}</span></summary>{}</details>",
+            "<details class=\"folder\" data-k=\"{name}\"><summary>{}<bdi translate=\"no\">{shown}</bdi><span>{}</span></summary>{}</details>",
             Icon::ChevronRight.svg(16),
             all.len(),
             links("rows", &all, tiles, remove)
@@ -77,28 +83,44 @@ fn favorite_tools(data: &Snapshot, index: usize, url: &str, title: &str) -> Stri
     let tools = [
         (
             Icon::ChevronUp,
-            "Move up",
+            ("Move up", "Move up {}"),
             "place",
             index.checked_sub(1).map(place),
         ),
         (
             Icon::ChevronDown,
-            "Move down",
+            ("Move down", "Move down {}"),
             "place",
             (!last).then(|| place(index + 1)),
         ),
-        (Icon::Pencil, "Rename", "rename", Some(at.clone())),
-        (Icon::Globe, "Change the address of", "address", Some(at)),
-        (Icon::X, "Remove", "unstar", Some(url.to_string())),
+        (
+            Icon::Pencil,
+            ("Rename", "Rename {}"),
+            "rename",
+            Some(at.clone()),
+        ),
+        (
+            Icon::Globe,
+            ("Change the address", "Change the address of {}"),
+            "address",
+            Some(at),
+        ),
+        (
+            Icon::X,
+            ("Remove", "Remove {}"),
+            "unstar",
+            Some(url.to_string()),
+        ),
     ];
     let mut out = String::from("<span class=\"tools\">");
-    for (icon, verb, action, value) in tools {
+    for (icon, (tip, told), action, value) in tools {
         let icon = icon.svg(16);
         let _ = match value {
             Some(value) => write!(
                 out,
-                "<a role=\"button\" title=\"{}\" aria-label=\"{verb} {title}\" href=\"{}\">{icon}</a>",
-                verb.trim_end_matches(" of"),
+                "<a role=\"button\" translate=\"no\" title=\"{}\" aria-label=\"{}\" href=\"{}\">{icon}</a>",
+                data.say(tip, &[]),
+                data.say(told, &[title]),
                 href(&data.key, action, &value)
             ),
             None => write!(out, "<span aria-hidden=\"true\">{icon}</span>"),
@@ -133,7 +155,8 @@ pub fn history(data: &Snapshot, tiles: &mut Vec<String>) -> String {
         let shown = &data.history[..data.history.len().min(VISIBLE_VISITS)];
         let forget = |_, url: &str, title: &str| {
             format!(
-                "<a class=\"remove\" role=\"button\" aria-label=\"Remove {title} from history\" href=\"{}\">{}</a>",
+                "<a class=\"remove\" role=\"button\" translate=\"no\" aria-label=\"{}\" href=\"{}\">{}</a>",
+                data.say("Remove {} from history", &[title]),
                 href(&data.key, "forget", url),
                 Icon::X.svg(16)
             )
@@ -141,8 +164,8 @@ pub fn history(data: &Snapshot, tiles: &mut Vec<String>) -> String {
         for visits in shown.chunk_by(|a, b| day(a.at) == day(b.at)) {
             let _ = write!(
                 out,
-                "<section><div class=\"head\"><h2>{}</h2></div>{}</section>",
-                day_label(day(visits[0].at), today),
+                "<section><div class=\"head\"><h2 translate=\"no\">{}</h2></div>{}</section>",
+                day_label(day(visits[0].at), today, data.french),
                 links("rows", visits, tiles, forget)
             );
         }
@@ -157,8 +180,8 @@ pub fn history(data: &Snapshot, tiles: &mut Vec<String>) -> String {
     sheet(Icon::History, Page::History.title(), intro, &content)
 }
 
-/// « 12.4 MB ».
-fn size(bytes: u64) -> String {
+/// « 12.4 MB », « 12,4 Mo ».
+fn size(bytes: u64, french: bool) -> String {
     let (mut value, mut unit) = (bytes as f64, "B");
     for next in ["kB", "MB", "GB", "TB"] {
         if value < 1000.0 {
@@ -166,10 +189,15 @@ fn size(bytes: u64) -> String {
         }
         (value, unit) = (value / 1000.0, next);
     }
-    if unit == "B" || value >= 100.0 {
+    let text = if unit == "B" || value >= 100.0 {
         format!("{value:.0} {unit}")
     } else {
         format!("{value:.1} {unit}")
+    };
+    if french {
+        text.replace('.', ",").replace(' ', "\u{A0}").replace('B', "o")
+    } else {
+        text
     }
 }
 
@@ -183,10 +211,11 @@ fn duration(seconds: u64) -> String {
 }
 
 /// État d'un téléchargement, en une ligne.
-fn progress(item: &Download) -> String {
+fn progress(item: &Download, french: bool) -> String {
+    let size = |bytes| size(bytes, french);
     let amount = match item.total {
         0 => size(item.received),
-        total => format!("{} of {}", size(item.received), size(total)),
+        total => fill_in(french, "{} of {}", &[&size(item.received), &size(total)]),
     };
     match item.state {
         Fetch::Running => {
@@ -195,15 +224,16 @@ fn progress(item: &Download) -> String {
                 let _ = write!(text, " · {}/s", size(item.speed));
                 if item.total > item.received {
                     let left = (item.total - item.received) / item.speed;
-                    let _ = write!(text, " · {} left", duration(left));
+                    text += " · ";
+                    text += &fill_in(french, "{} left", &[&duration(left)]);
                 }
             }
             text
         }
-        Fetch::Paused => format!("Paused · {amount}"),
-        Fetch::Done => format!("Finished · {}", size(item.received)),
-        Fetch::Stopped => "Cancelled".to_string(),
-        Fetch::Failed => "Interrupted".to_string(),
+        Fetch::Paused => fill_in(french, "Paused · {}", &[&amount]),
+        Fetch::Done => fill_in(french, "Finished · {}", &[&size(item.received)]),
+        Fetch::Stopped => word(french, "Cancelled").to_string(),
+        Fetch::Failed => word(french, "Interrupted").to_string(),
     }
 }
 
@@ -222,10 +252,10 @@ pub fn downloads(data: &Snapshot) -> String {
         let bar = if !item.active() {
             String::new()
         } else if item.total == 0 {
-            format!("<progress aria-label=\"{name}\"></progress>")
+            format!("<progress translate=\"no\" aria-label=\"{name}\"></progress>")
         } else {
             format!(
-                "<progress aria-label=\"{name}\" max=\"{}\" value=\"{}\"></progress>",
+                "<progress translate=\"no\" aria-label=\"{name}\" max=\"{}\" value=\"{}\"></progress>",
                 item.total,
                 item.received.min(item.total)
             )
@@ -234,7 +264,8 @@ pub fn downloads(data: &Snapshot) -> String {
             String::new()
         } else {
             format!(
-                "<a class=\"remove\" role=\"button\" aria-label=\"Remove {name} from the list\" href=\"{}\">{}</a>",
+                "<a class=\"remove\" role=\"button\" translate=\"no\" aria-label=\"{}\" href=\"{}\">{}</a>",
+                data.say("Remove {} from the list", &[&name]),
                 href(&data.key, "drop", &id),
                 Icon::X.svg(16)
             )
@@ -246,10 +277,10 @@ pub fn downloads(data: &Snapshot) -> String {
         };
         let _ = write!(
             list,
-            "<li><div class=\"file\">{}<span class=\"title\">{name}</span><span class=\"host\">{host}</span>\
-             <span class=\"state\">{}</span>{bar}<div class=\"actions\">{buttons}</div></div>{drop}</li>",
+            "<li><div class=\"file\">{}<span class=\"title\" translate=\"no\">{name}</span><span class=\"host\" translate=\"no\">{host}</span>\
+             <span class=\"state\" translate=\"no\">{}</span>{bar}<div class=\"actions\">{buttons}</div></div>{drop}</li>",
             Icon::FileText.svg(20),
-            progress(item)
+            progress(item, data.french)
         );
     }
     let content = if list.is_empty() {
@@ -263,8 +294,11 @@ pub fn downloads(data: &Snapshot) -> String {
         format!("{tidy}<ul class=\"files\">{list}</ul>")
     };
     let intro = format!(
-        "Files are saved in {}. Removing them from this list doesn’t delete them.",
-        escape_html(&data.folder)
+        "<span translate=\"no\">{}</span>",
+        data.say(
+            "Files are saved in {}. Removing them from this list doesn’t delete them.",
+            &[&escape_html(&data.folder)]
+        )
     );
     sheet(Icon::Download, Page::Downloads.title(), &intro, &content)
 }
@@ -275,7 +309,7 @@ mod tests {
 
     #[test]
     fn amounts_read_naturally() {
-        let texts = [0, 999, 1000, 12_400_000, 345_000_000, 2_100_000_000].map(size);
+        let texts = [0, 999, 1000, 12_400_000, 345_000_000, 2_100_000_000].map(|bytes| size(bytes, false));
         assert_eq!(
             texts,
             ["0 B", "999 B", "1.0 kB", "12.4 MB", "345 MB", "2.1 GB"]
@@ -294,7 +328,18 @@ mod tests {
             state: Fetch::Running,
         };
         assert_eq!(item.name(), "a.zip");
-        assert_eq!(progress(&item), "20.0 MB of 80.0 MB · 3.0 MB/s · 20 s left");
+        assert_eq!(
+            progress(&item, false),
+            "20.0 MB of 80.0 MB · 3.0 MB/s · 20 s left"
+        );
+        assert_eq!(
+            [999, 12_400_000].map(|bytes| size(bytes, true)),
+            ["999\u{A0}o", "12,4\u{A0}Mo"]
+        );
+        assert_eq!(
+            progress(&item, true).replace('\u{A0}', " "),
+            "20,0 Mo sur 80,0 Mo · 3,0 Mo/s · encore 20 s"
+        );
     }
 
     #[test]

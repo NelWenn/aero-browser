@@ -113,7 +113,7 @@ fn coverage(x: f32, y: f32, hw: f32, hh: f32, radius: f32, sigma: f32) -> f32 {
 
 /// Compose les ombres dans `out`, pixels BGRA prémultipliés de `width × height`.
 /// `panel` est le rectangle du panneau (x, y, l, h) en pixels, `scale` le facteur DPI.
-fn paint(
+pub(super) fn paint(
     out: &mut [u32],
     (width, height): (usize, usize),
     panel: (f32, f32, f32, f32),
@@ -164,8 +164,14 @@ fn paint(
     }
 }
 
+/// Le même pixel prémultiplié, moins présent.
+pub(super) fn faded(pixel: u32, k: f32) -> u32 {
+    let bytes = pixel.to_le_bytes();
+    u32::from_le_bytes(bytes.map(|v| (f32::from(v) * k + 0.5) as u8))
+}
+
 /// `source-over` en BGRA prémultiplié.
-fn over(color: Rgba, a: f32, below: u32) -> u32 {
+pub(super) fn over(color: Rgba, a: f32, below: u32) -> u32 {
     let channel = |shift: u32, v: f32| {
         let under = ((below >> shift) & 0xFF) as f32;
         ((v * a * 255.0 + under * (1.0 - a) + 0.5) as u32) << shift

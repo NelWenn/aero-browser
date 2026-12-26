@@ -17,7 +17,8 @@ use windows::Win32::Graphics::Gdi::HDC;
 use windows::core::{HSTRING, Interface, Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use super::icons::{FLAP, Icon, IconCmd, LOGO_STROKE, stroke_width};
+use super::glass::{self, Frame, Pane, Rim};
+use super::icons::{FLAP, Icon, IconCmd, LOGO_STROKE, Logo, stroke_width};
 use super::layout::Rect;
 use super::theme::{Rgba, rgb};
 use super::tiles::Tile;
@@ -101,9 +102,14 @@ impl Default for IconStyle {
 /// Objets créés par une cible et réutilisés d'une image à l'autre.
 pub struct Kit {
     brush: ID2D1SolidColorBrush,
-    bitmaps: RefCell<HashMap<u64, ID2D1Bitmap>>,
+    bitmaps: RefCell<HashMap<u64, ID2D1BitmapBrush>>,
     gradients: RefCell<Vec<(Vec<D2D1_GRADIENT_STOP>, ID2D1LinearGradientBrush)>>,
-    grain: OnceCell<ID2D1Bitmap>,
+    /// Nappes de lumière, par couleur.
+    pools: RefCell<Vec<(Rgba, ID2D1RadialGradientBrush)>>,
+    /// Tours des surfaces de verre, à leur rayon en DIP et à l'échelle de l'écran.
+    rims: RefCell<Vec<((Rim, f32, f32), Frame, ID2D1Bitmap)>>,
+    /// Grain du thème clair, puis du sombre.
+    grain: [OnceCell<ID2D1BitmapBrush>; 2],
 }
 
 impl Kit {
@@ -117,7 +123,9 @@ impl Kit {
             brush,
             bitmaps: RefCell::default(),
             gradients: RefCell::default(),
-            grain: OnceCell::new(),
+            pools: RefCell::default(),
+            rims: RefCell::default(),
+            grain: Default::default(),
         })
     }
 }
@@ -142,13 +150,17 @@ pub struct Gfx {
     formats: RefCell<HashMap<Font, Format>>,
     /// Une mise en page coûte plus cher que son dessin.
     texts: RefCell<HashMap<TextKey, IDWriteTextLayout>>,
-    icons: RefCell<HashMap<Icon, ID2D1PathGeometry>>,
+    /// Un tracé embarqué ne change pas d'adresse : elle le désigne.
+    icons: RefCell<HashMap<*const [IconCmd], ID2D1PathGeometry>>,
 }
 
 /// Nombre de favicons gardés sous forme de bitmap Direct2D.
 const MAX_BITMAPS: usize = 256;
 const MAX_TEXTS: usize = 512;
 const MAX_GRADIENTS: usize = 32;
+const MAX_POOLS: usize = 16;
+/// Une trentaine sert aux deux thèmes ; le reste, aux couleurs des sites.
+const MAX_RIMS: usize = 48;
 
 fn color(c: Rgba) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
@@ -275,6 +287,8 @@ impl Gfx {
             scale,
             base: Matrix3x2::translation(origin.0, origin.1),
             opacity: Cell::new(1.0),
+            night: Cell::new(0.0),
+            flat: Cell::new(false),
         };
         // SAFETY: cible valide, entre BeginDraw et EndDraw.
         unsafe {
@@ -409,8 +423,8 @@ impl Gfx {
             .unwrap_or(0.0)
     }
 
-    fn geometry(&self, icon: Icon) -> Result<ID2D1PathGeometry> {
-        if let Some(geometry) = self.icons.borrow().get(&icon) {
+    fn geometry(&self, shape: &'static [IconCmd]) -> Result<ID2D1PathGeometry> {
+        if let Some(geometry) = self.icons.borrow().get(&(shape as *const _)) {
             return Ok(geometry.clone());
         }
         // SAFETY: suite d'appels conforme : Open, figures ouvertes puis fermées, Close.
@@ -418,7 +432,7 @@ impl Gfx {
             let geometry = self.factory.CreatePathGeometry()?;
             let sink = geometry.Open()?;
             let mut open = false;
-            for command in icon.shape() {
+            for command in shape {
                 match *command {
                     IconCmd::Move(x, y) => {
                         if open {
@@ -445,7 +459,7 @@ impl Gfx {
             sink.Close()?;
             geometry
         };
-        self.icons.borrow_mut().insert(icon, geometry.clone());
+        self.icons.borrow_mut().insert(shape, geometry.clone());
         Ok(geometry)
     }
 }
@@ -494,23 +508,6 @@ fn variable_fonts(dwrite: &IDWriteFactory) -> Option<(IDWriteFactory6, IDWriteFo
     }
 }
 
-/// Points blancs et noirs plus ou moins opaques, en BGRA prémultiplié : ils éclaircissent et
-/// assombrissent à parts égales, sur n'importe quelle couleur.
-fn noise(side: u32) -> Vec<u8> {
-    let mut seed = 0x9E37_79B9_u32;
-    let mut pixels = Vec::with_capacity((side * side * 4) as usize);
-    for _ in 0..side * side {
-        // xorshift : le même grain à chaque lancement.
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        let [value, sign, ..] = seed.to_le_bytes();
-        let ink = if sign & 1 == 0 { value } else { 0 };
-        pixels.extend([ink, ink, ink, value]);
-    }
-    pixels
-}
-
 /// Surface de dessin d'un appel à `Gfx::paint`. Une primitive en échec est ignorée : le
 /// défaut reste visuel et l'image suivante réessaie.
 pub struct Canvas<'a> {
@@ -520,6 +517,10 @@ pub struct Canvas<'a> {
     scale: f32,
     base: Matrix3x2,
     opacity: Cell<f32>,
+    /// Thème des surfaces de verre : 0, clair ; 1, sombre.
+    night: Cell<f32>,
+    /// Sans matière : des aplats seulement.
+    flat: Cell<bool>,
 }
 
 /// Pour l'installateur seul.
@@ -574,17 +575,38 @@ impl Canvas<'_> {
 }
 
 impl Canvas<'_> {
-    fn favicon(&self, icon: &Favicon) -> Result<ID2D1Bitmap> {
+    /// Favicon, dans un pinceau réglé par l'appelant.
+    fn favicon(&self, icon: &Favicon) -> Result<ID2D1BitmapBrush> {
         let mut bitmaps = self.kit.bitmaps.borrow_mut();
-        if let Some(bitmap) = bitmaps.get(&icon.id) {
-            return Ok(bitmap.clone());
+        if let Some(brush) = bitmaps.get(&icon.id) {
+            return Ok(brush.clone());
         }
         if bitmaps.len() >= MAX_BITMAPS {
             bitmaps.clear();
         }
         let bitmap = create_bitmap(self.target, (icon.width, icon.height), &icon.bgra)?;
-        bitmaps.insert(icon.id, bitmap.clone());
-        Ok(bitmap)
+        let brush = self.bitmap_brush(
+            &bitmap,
+            D2D1_EXTEND_MODE_CLAMP,
+            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+        )?;
+        bitmaps.insert(icon.id, brush.clone());
+        Ok(brush)
+    }
+
+    fn bitmap_brush(
+        &self,
+        bitmap: &ID2D1Bitmap,
+        edges: D2D1_EXTEND_MODE,
+        mode: D2D1_BITMAP_INTERPOLATION_MODE,
+    ) -> Result<ID2D1BitmapBrush> {
+        let properties = D2D1_BITMAP_BRUSH_PROPERTIES {
+            extendModeX: edges,
+            extendModeY: edges,
+            interpolationMode: mode,
+        };
+        // SAFETY: bitmap de cette cible, structure valide pendant l'appel.
+        unsafe { (self.target).CreateBitmapBrush(bitmap, Some(&properties), None) }
     }
 
     /// Pinceau dégradé, positionné et réglé par l'appelant. En créer un envoie une texture à la
@@ -604,19 +626,67 @@ impl Canvas<'_> {
         if known.len() >= MAX_GRADIENTS {
             known.clear();
         }
-        // SAFETY: tableau d'arrêts valide pendant l'appel.
+        let collection = self.collection(&stops)?;
+        let axis = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default();
+        // SAFETY: structure valide pendant l'appel.
         let brush = unsafe {
-            let collection = self.target.CreateGradientStopCollection(
-                &stops,
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            )?;
-            let axis = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default();
             self.target
                 .CreateLinearGradientBrush(&axis, None, &collection)?
         };
         known.push((stops, brush.clone()));
         Ok(brush)
+    }
+
+    fn collection(&self, stops: &[D2D1_GRADIENT_STOP]) -> Result<ID2D1GradientStopCollection> {
+        // SAFETY: tableau d'arrêts valide pendant l'appel.
+        unsafe {
+            self.target
+                .CreateGradientStopCollection(stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+        }
+    }
+
+    /// Nappe de cette couleur, pleine au centre, éteinte au bord sans que rien n'en marque la fin.
+    fn pool_brush(&self, c: Rgba) -> Result<ID2D1RadialGradientBrush> {
+        let mut known = self.kit.pools.borrow_mut();
+        if let Some((_, brush)) = known.iter().find(|(k, _)| *k == c) {
+            return Ok(brush.clone());
+        }
+        if known.len() >= MAX_POOLS {
+            known.clear();
+        }
+        let stops = [0.0f32, 0.2, 0.4, 0.6, 0.8, 1.0].map(|t| D2D1_GRADIENT_STOP {
+            position: t,
+            color: color(c.fade(1.0 - t * t * (3.0 - 2.0 * t))),
+        });
+        let collection = self.collection(&stops)?;
+        let circle = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES::default();
+        // SAFETY: structure valide pendant l'appel.
+        let brush = unsafe {
+            self.target
+                .CreateRadialGradientBrush(&circle, None, &collection)?
+        };
+        known.push((c, brush.clone()));
+        Ok(brush)
+    }
+
+    /// Tour d'une surface, calculé à son premier dessin.
+    fn rim_bitmap(&self, rim: Rim, radius: f32) -> Result<(Frame, ID2D1Bitmap)> {
+        let mut known = self.kit.rims.borrow_mut();
+        let key = (rim, radius, self.scale);
+        if let Some((_, frame, bitmap)) = known.iter().find(|(k, ..)| *k == key) {
+            return Ok((*frame, bitmap.clone()));
+        }
+        // La fenêtre a pu changer d'écran.
+        known.retain(|((.., scale), ..)| *scale == self.scale);
+        if known.len() >= MAX_RIMS {
+            known.remove(0);
+        }
+        let (frame, pixels) = rim.bake(radius, self.scale);
+        let bytes: Vec<u8> = pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
+        let side = frame.side as u32;
+        let bitmap = create_bitmap(self.target, (side, side), &bytes)?;
+        known.push((key, frame, bitmap.clone()));
+        Ok((frame, bitmap))
     }
 
     fn ink(&self, c: Rgba) -> &ID2D1SolidColorBrush {
@@ -644,6 +714,94 @@ impl Canvas<'_> {
         self.opacity.set(before);
     }
 
+    /// Thème des surfaces de verre dessinées ensuite, de 0 (clair) à 1 (sombre). `flat` : des
+    /// aplats, en vol plané et en contraste élevé.
+    pub fn set_glass(&self, night: f32, flat: bool) {
+        self.night.set(night);
+        self.flat.set(flat);
+    }
+
+    /// Dessine le verre de chaque thème à sa part du fondu : un seul, au repos. Rien n'est à refaire
+    /// d'une image à l'autre.
+    pub fn themes(&self, draw: impl Fn(&Self, bool)) {
+        let night = self.night.get();
+        for (dark, part) in [(false, 1.0 - night), (true, night)] {
+            if part > 0.0 {
+                self.faded(part, |c| draw(c, dark));
+            }
+        }
+    }
+
+    /// Surface posée sur le verre : son ombre, son corps, la lumière de ses bords. Sa taille peut
+    /// changer à chaque image, tant qu'elle garde la place de ses deux coins.
+    pub fn pane(&self, r: Rect, radius: f32, pane: Pane, opacity: f32) {
+        if opacity <= 0.0 {
+            return;
+        }
+        // ponytail: au DIP près, pour ne pas recalculer le tour à chaque image d'un rayon animé ; au
+        // demi-DIP si le saut se voyait.
+        let (r, radius) = (self.snap(r), radius.round());
+        self.faded(opacity, |c| {
+            c.themes(|c, dark| {
+                let matter = pane.matter(dark);
+                let [top, bottom] = matter.body;
+                if c.flat.get() {
+                    c.round(r, radius, top);
+                } else {
+                    c.gradient(r, radius, 180.0, &[(0.0, top), (1.0, bottom)]);
+                    c.rim(r, radius, matter.rim);
+                }
+            });
+        });
+    }
+
+    /// Lumière prise par les bords d'une surface opaque, à la place d'un liseré.
+    pub fn edge(&self, r: Rect, radius: f32) {
+        if !self.flat.get() {
+            let r = self.snap(r);
+            self.themes(|c, dark| c.rim(r, radius.round(), Pane::Rest.matter(dark).rim));
+        }
+    }
+
+    /// Tour d'une surface, étiré entre ses quatre coins. `r` est déjà sur la grille de pixels.
+    fn rim(&self, r: Rect, radius: f32, rim: Rim) {
+        let Ok((frame, bitmap)) = self.rim_bitmap(rim, radius) else {
+            return;
+        };
+        let px = |v: f32| (v * self.scale).round() as i32;
+        let (x, y) = (px(r.x), px(r.y));
+        let columns = frame.cuts(px(r.right()) - x);
+        let rows = frame.cuts(px(r.bottom()) - y);
+        let opacity = self.opacity.get();
+        for (j, row) in rows.into_iter().enumerate() {
+            for (i, column) in columns.into_iter().enumerate() {
+                // Le milieu est vide : c'est le corps qui le remplit.
+                if (i, j) == (1, 1) || column[2] >= column[3] || row[2] >= row[3] {
+                    continue;
+                }
+                let area = |[left, right]: [i32; 2], [top, bottom]: [i32; 2], k: f32| D2D_RECT_F {
+                    left: left as f32 / k,
+                    top: top as f32 / k,
+                    right: right as f32 / k,
+                    bottom: bottom as f32 / k,
+                };
+                let from = area([column[0], column[1]], [row[0], row[1]], 1.0);
+                let to = [[column[2] + x, column[3] + x], [row[2] + y, row[3] + y]];
+                let to = area(to[0], to[1], self.scale);
+                // SAFETY: bitmap de cette cible, rectangles valides pendant l'appel.
+                unsafe {
+                    self.target.DrawBitmap(
+                        &bitmap,
+                        Some(&to),
+                        opacity,
+                        D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                        Some(&from),
+                    );
+                }
+            }
+        }
+    }
+
     pub fn clipped(&self, r: Rect, draw: impl FnOnce(&Self)) {
         // SAFETY: Push et Pop sont appariés.
         unsafe {
@@ -655,11 +813,13 @@ impl Canvas<'_> {
     }
 
     pub fn fill(&self, r: Rect, c: Rgba) {
-        // SAFETY: rectangle et pinceau valides.
-        unsafe {
-            self.target
-                .FillRectangle(&rect_f(self.snap(r)), self.ink(c))
-        };
+        if c.a > 0.0 {
+            // SAFETY: rectangle et pinceau valides.
+            unsafe {
+                self.target
+                    .FillRectangle(&rect_f(self.snap(r)), self.ink(c))
+            };
+        }
     }
 
     pub fn round(&self, r: Rect, radius: f32, c: Rgba) {
@@ -674,6 +834,9 @@ impl Canvas<'_> {
 
     /// Anneau de largeur `width` dessiné à l'intérieur du bord.
     pub fn ring(&self, r: Rect, radius: f32, width: f32, c: Rgba) {
+        if c.a <= 0.0 {
+            return;
+        }
         let half = width / 2.0;
         let shape = rounded(self.snap(r).inset(half, half), radius - half);
         // SAFETY: rectangle et pinceau valides.
@@ -709,6 +872,8 @@ impl Canvas<'_> {
             scale: self.scale,
             base: Matrix3x2::translation(dx, dy) * self.base,
             opacity: self.opacity.clone(),
+            night: self.night.clone(),
+            flat: self.flat.clone(),
         };
         // SAFETY: la transformation de base est rétablie après le tracé.
         unsafe { self.target.SetTransform(&inner.base) };
@@ -744,7 +909,7 @@ impl Canvas<'_> {
     }
 
     pub fn icon_with(&self, icon: Icon, center: (f32, f32), size: f32, c: Rgba, style: IconStyle) {
-        let Ok(geometry) = self.gfx.geometry(icon) else {
+        let Ok(geometry) = self.gfx.geometry(icon.shape()) else {
             return;
         };
         let k = size / 24.0 * style.scale;
@@ -798,7 +963,27 @@ impl Canvas<'_> {
         }
     }
 
-    /// Favicon réel, ou pastille à l'initiale du site.
+    /// Logo embarqué d'un site, couche par couche.
+    // ponytail: l'opacité s'applique à chaque couche, celles du dessous transparaissent donc un peu
+    // dans un onglet endormi ; `PushLayer` si cela se remarque.
+    fn logo(&self, logo: &Logo, r: Rect) {
+        let fit = Matrix3x2::scale(r.w / 24.0, r.h / 24.0)
+            * Matrix3x2::translation(r.x, r.y)
+            * self.base;
+        // SAFETY: géométries fermées ; la transformation de base est rétablie ensuite.
+        unsafe {
+            self.target.SetTransform(&fit);
+            for &(hex, shape) in logo.layers {
+                if let Ok(geometry) = self.gfx.geometry(shape) {
+                    self.target
+                        .FillGeometry(&geometry, self.ink(rgb(hex)), None);
+                }
+            }
+            self.target.SetTransform(&self.base);
+        }
+    }
+
+    /// Logo embarqué, favicon réel, ou pastille à l'initiale du site.
     pub fn site(
         &self,
         tile: &Tile,
@@ -807,8 +992,14 @@ impl Canvas<'_> {
         radius: f32,
         font_size: f32,
     ) {
-        if let Some(bitmap) = favicon.and_then(|icon| self.favicon(icon).ok()) {
-            self.rounded_bitmap(&bitmap, self.snap(r), radius * 0.8);
+        if let Some(logo) = tile.logo {
+            self.logo(logo, self.snap(r));
+            return;
+        }
+        let known = favicon.and_then(|icon| Some((icon, self.favicon(icon).ok()?)));
+        if let Some((icon, brush)) = known {
+            let size = (icon.width as f32, icon.height as f32);
+            self.rounded_bitmap(&brush, size, self.snap(r), radius * 0.8);
             return;
         }
         let snapped = self.snap(r);
@@ -866,59 +1057,59 @@ impl Canvas<'_> {
         }
     }
 
-    /// Grain de pellicule : un motif tiré une fois, répété au pixel près. `strength` : de 0 à 1.
-    pub fn grain(&self, r: Rect, radius: f32, strength: f32) {
-        /// Assez grand pour que la répétition ne se voie pas.
-        const SIDE: u32 = 256;
-        if strength <= 0.0 {
+    /// Nappe de lumière dans `r`, éteinte à `reach` de son centre.
+    pub fn pool(&self, r: Rect, radius: f32, (x, y): (f32, f32), reach: f32, c: Rgba) {
+        let Ok(brush) = self.pool_brush(Rgba { a: 1.0, ..c }) else {
             return;
-        }
-        let grain = self.kit.grain.get().cloned().or_else(|| {
-            let new = create_bitmap(self.target, (SIDE, SIDE), &noise(SIDE)).ok()?;
-            Some(self.kit.grain.get_or_init(|| new).clone())
-        });
-        let Some(grain) = grain else { return };
-        // SAFETY: bitmap de cette cible ; structures valides pendant l'appel.
+        };
+        // SAFETY: pinceau de cette cible, rectangle valide pendant l'appel.
         unsafe {
-            let tile = D2D1_BITMAP_BRUSH_PROPERTIES {
-                extendModeX: D2D1_EXTEND_MODE_WRAP,
-                extendModeY: D2D1_EXTEND_MODE_WRAP,
-                interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-            };
-            let look = D2D1_BRUSH_PROPERTIES {
-                opacity: strength * self.opacity.get(),
-                transform: Matrix3x2::scale(1.0 / self.scale, 1.0 / self.scale),
-            };
-            if let Ok(brush) = (self.target).CreateBitmapBrush(&grain, Some(&tile), Some(&look)) {
-                self.target
-                    .FillRoundedRectangle(&rounded(r, radius), &brush);
-            }
+            brush.SetCenter(Vector2::new(x, y));
+            brush.SetRadiusX(reach);
+            brush.SetRadiusY(reach);
+            brush.SetOpacity(c.a * self.opacity.get());
+            self.target
+                .FillRoundedRectangle(&rounded(r, radius), &brush);
         }
     }
 
-    /// Favicon aux coins arrondis, comme les pastilles.
-    fn rounded_bitmap(&self, bitmap: &ID2D1Bitmap, r: Rect, radius: f32) {
-        // SAFETY: bitmap créé par cette cible ; structures valides pendant l'appel.
+    /// Grain d'un thème : un motif tiré une fois, répété au pixel près.
+    pub fn grain(&self, r: Rect, radius: f32, dark: bool, opacity: f32) {
+        if opacity <= 0.0 {
+            return;
+        }
+        let slot = &self.kit.grain[usize::from(dark)];
+        let brush = slot.get().cloned().or_else(|| {
+            let side = glass::GRAIN as u32;
+            let tile = create_bitmap(self.target, (side, side), glass::grain(dark)).ok()?;
+            let mode = D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR;
+            let new = self.bitmap_brush(&tile, D2D1_EXTEND_MODE_WRAP, mode).ok()?;
+            Some(slot.get_or_init(|| new).clone())
+        });
+        let Some(brush) = brush else { return };
+        // SAFETY: pinceau de cette cible, structures valides pendant l'appel.
         unsafe {
-            let size = bitmap.GetSize();
-            let fit = Matrix3x2::scale(r.w / size.width, r.h / size.height)
-                * Matrix3x2::translation(r.x, r.y);
-            let edges = D2D1_BITMAP_BRUSH_PROPERTIES {
-                extendModeX: D2D1_EXTEND_MODE_CLAMP,
-                extendModeY: D2D1_EXTEND_MODE_CLAMP,
-                interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-            };
-            let look = D2D1_BRUSH_PROPERTIES {
-                opacity: self.opacity.get(),
-                transform: fit,
-            };
-            if let Ok(brush) = self
-                .target
-                .CreateBitmapBrush(bitmap, Some(&edges), Some(&look))
-            {
-                self.target
-                    .FillRoundedRectangle(&rounded(r, radius), &brush);
-            }
+            brush.SetTransform(&Matrix3x2::scale(1.0 / self.scale, 1.0 / self.scale));
+            brush.SetOpacity(opacity * self.opacity.get());
+            self.target
+                .FillRoundedRectangle(&rounded(r, radius), &brush);
+        }
+    }
+
+    /// Favicon de `width` × `height` pixels aux coins arrondis, comme les pastilles.
+    fn rounded_bitmap(
+        &self,
+        brush: &ID2D1BitmapBrush,
+        (width, height): (f32, f32),
+        r: Rect,
+        radius: f32,
+    ) {
+        let fit = Matrix3x2::scale(r.w / width, r.h / height) * Matrix3x2::translation(r.x, r.y);
+        // SAFETY: pinceau de cette cible, structures valides pendant l'appel.
+        unsafe {
+            brush.SetTransform(&fit);
+            brush.SetOpacity(self.opacity.get());
+            self.target.FillRoundedRectangle(&rounded(r, radius), brush);
         }
     }
 }

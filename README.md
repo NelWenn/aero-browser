@@ -36,12 +36,16 @@ The window, sidebar, menus and command bar are drawn natively with Direct2D, wit
 | --- | --- |
 | **Spaces** | Separate sets of tabs, groups and favourites. The whole window takes the colour of the space you are in. |
 | **Sidebar** | Full, compact or immersive. In immersive mode the page takes the full width: touch the left edge and the sidebar floats in over it. |
+| **Favourites** | Not shortcuts but tabs that stay: one click takes you back to the page you were on, and they take no memory until you open them. The one you are on glows in the colour of its site. |
 | **Tabs** | Pin, group, fold, and drag them where you want. Everything returns after a restart. |
 | **Command bar** | <kbd>Ctrl</kbd>+<kbd>L</kbd> to search, open an address or jump to an open tab. |
 | **Cruise and Glide** | Cruise is AERO as designed: animated, translucent, recent tabs back at once. Glide is for when you play: no animation, no transparency, and a tab left for a minute gives its memory back. |
 | **Yours** | Accent colour, translucency, film grain, compact or comfortable, light or dark. Everything changes as you touch it. |
 | **Your old browser** | Favourites and history come over from Chrome, Edge, Brave, Firefox and Zen in one click, or from an HTML file. |
 | **Passwords** | Saved, suggested and filled by AERO, encrypted by Windows for your account and unlocked with Windows Hello. Bring yours in from Apple Passwords or any other manager with a CSV file, and take them out the same way. |
+| **Sound** | Music and videos keep playing while you are elsewhere, without decoding the picture. A page that is playing, or where AERO sees text you have started and not sent, is not unloaded. |
+| **Search** | Google, DuckDuckGo, Bing, Brave, Ecosia, Qwant, Startpage, Perplexity or Yahoo. |
+| **English and French** | AERO follows the language of Windows, or the one you choose. |
 | **Downloads** | Pause, resume, cancel, and a file never overwrites another. |
 | **Windows 11** | Snap Layouts, translucent backdrop, light and dark themes, and window buttons where you expect them. |
 
@@ -52,7 +56,7 @@ The window, sidebar, menus and command bar are drawn natively with Direct2D, wit
 
 ## Install it
 
-Download `AERO-Setup-arm64.exe` or `AERO-Setup-x64.exe` from the [latest release](https://github.com/NelWenn/aero-browser/releases/latest) and open it. AERO installs for your account only and never asks for administrator rights. The installer and the welcome follow the language of Windows, in French or English.
+Download `AERO-Setup-arm64.exe` or `AERO-Setup-x64.exe` from the [latest release](https://github.com/NelWenn/aero-browser/releases/latest) and open it. AERO installs for your account only and never asks for administrator rights. It speaks French or English, like your Windows.
 
 The installer is not signed yet, so Windows shows a SmartScreen warning the first time: choose "More info", then "Run anyway". Each release lists the SHA-256 of its files.
 
@@ -132,7 +136,7 @@ cargo test --bin aero-setup
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | Reopen the last closed tab |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Sidebar: full, compact, immersive |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> | Cruise or Glide |
-| <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>8</kbd>, <kbd>9</kbd> | Go to a tab, go to the last one |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>8</kbd>, <kbd>9</kbd> | Go to a favourite, then a tab, in sidebar order; go to the last one |
 | <kbd>Ctrl</kbd>+<kbd>D</kbd> | Add to favourites |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Copy the page address |
 | <kbd>F11</kbd> | Full screen |

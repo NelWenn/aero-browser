@@ -11,14 +11,16 @@ use std::path::PathBuf;
 /// aussi sans CEF.
 pub const ENGINE: &str = "CEF 158.0.7 · Chromium 158.0.8127.108";
 
-/// Langue de l'interface, pour les textes que Chromium affiche lui-même.
-pub const LOCALE: &str = "en-GB";
+/// Textes que Chromium affiche lui-même, quand AERO est en anglais puis en français.
+// ponytail: fixés à l'ouverture d'AERO, Chromium ne change pas de langue en route ; dessiner nous-mêmes
+// ses boîtes de dialogue si cela gêne.
+pub const LOCALES: [&str; 2] = ["en-GB", "fr"];
 
 /// Configuration runtime lue au démarrage.
 #[derive(Debug, Clone)]
 pub struct AeroSettings {
     /// Répertoire racine local pour le profil Chromium, caches et cookies.
-    /// Doit impérativement résider sur un disque NTFS local (jamais sur `\\Mac\...`).
+    /// Doit impérativement résider sur un disque NTFS local (jamais sur un partage réseau).
     pub root_cache_path: PathBuf,
     /// Répertoire local des journaux (`%LOCALAPPDATA%\AERO\logs`).
     pub log_dir: PathBuf,

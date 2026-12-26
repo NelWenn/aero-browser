@@ -7,8 +7,9 @@ use std::rc::Rc;
 use windows::Win32::UI::Accessibility::{UIA_ButtonControlTypeId, UIA_TabItemControlTypeId};
 use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWA_CLOAK, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+    DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR, DWMWA_CLOAK, DWMWA_COLOR_DEFAULT,
+    DWMWA_COLOR_NONE, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BLACKNESS, BeginPaint, DC_BRUSH, EndPaint, GetStockObject, HDC, InvalidateRect, OffsetRect,
@@ -25,14 +26,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::accessibility::{self, Id, Node};
 use super::address::Address;
+use super::audio;
 use super::clipboard;
 use super::clock;
 use super::popup::{self, Kind, Look, Popup};
 use super::screen::Screen;
 use super::system;
 use super::util::{
-    REPEAT, animations_enabled, char_key, client_size, cursor, key_down, memory_load, mods,
-    monitor_rects, now, point, scale_of, system_dark, wide,
+    REPEAT, animations_enabled, char_key, client_size, contrast_theme, cursor, key_down,
+    memory_load, mods, monitor_rects, now, point, scale_of, system_dark, wide,
 };
 use crate::app::controller::{self, App};
 use crate::app::keeper;
@@ -42,13 +44,15 @@ use crate::app::state::{
     Command, Event, Life, Named, Place, SIDEBAR_DEFAULT, SidebarMode, State, Tab, TabId,
 };
 use crate::app::suggest::suggest;
+use crate::lang::tr;
 use crate::logging::span;
 use crate::navigation::{Page, normalize_user_input, without_credentials};
-use crate::ui::layout::{self, DEFAULT_WINDOW, Hit, Input, Layout, MIN_WINDOW, Rect};
+use crate::ui::layout::{self, DEFAULT_WINDOW, Hit, Input, Layout, MIN_WINDOW, Rect, SPILL};
 use crate::ui::menu::{self, Menu};
 use crate::ui::popup::Content;
 use crate::ui::render::{Canvas, Gfx};
 use crate::ui::shell::{self, Scene, title_is_cut};
+use crate::ui::theme::{high_contrast, set_high_contrast};
 use crate::ui::tiles;
 use crate::ui::tips::{self, tip};
 use crate::ui::view::View;
@@ -108,6 +112,9 @@ const TOAST_DURATION: u32 = 2000;
 /// Un clic sur le bouton d'un menu ouvert le ferme (perte d'activation) puis arrive au
 /// bouton : pendant ce délai il ne doit pas le rouvrir.
 const REOPEN_GUARD: f64 = 350.0;
+/// Ce qu'une image peut faire avancer une animation, en ms. ponytail: sous 40 images par seconde, les
+/// mouvements durent plus longtemps au lieu de sauter.
+const LONGEST_STEP: f64 = 25.0;
 /// Hauteur de la bordure de redimensionnement superposée à la barre, en DIP.
 const TOP_BORDER: f32 = 6.0;
 /// Défilement d'un cran de molette, en DIP.
@@ -132,7 +139,7 @@ pub struct MainWindow {
     pub gfx: Gfx,
     pub view: RefCell<View>,
     pub address: Address,
-    layout: RefCell<Layout>,
+    pub layout: RefCell<Layout>,
     scale: Cell<f32>,
     focus: Cell<Focus>,
     menu: RefCell<Option<Rc<Popup>>>,
@@ -145,6 +152,9 @@ pub struct MainWindow {
     /// Dernier menu fermé : bouton, instant et coin haut-gauche à l'écran.
     closed: Cell<(Option<Hit>, f64, (i32, i32))>,
     animating: Cell<bool>,
+    /// Heure réelle de la dernière image animée, et retard pris par l'heure des animations.
+    beat: Cell<f64>,
+    late: Cell<f64>,
     dragging: Cell<bool>,
     /// Onglet sous le bouton enfoncé.
     grip: Cell<Option<Grip>>,
@@ -177,6 +187,7 @@ impl MainWindow {
     /// Crée la fenêtre, masquée jusqu'au premier `show`.
     pub fn create(placement: Option<Placement>) -> Result<Self, &'static str> {
         let gfx = Gfx::new().map_err(|_| "Direct2D or DirectWrite is unavailable.")?;
+        set_high_contrast(contrast_theme());
         let hwnd = create_window(placement)?;
         let Some(address) = Address::new(hwnd) else {
             // SAFETY: fenêtre créée ci-dessus.
@@ -201,13 +212,19 @@ impl MainWindow {
             toast: RefCell::new(None),
             closed: Cell::new((None, f64::MIN, (0, 0))),
             animating: Cell::new(false),
+            beat: Cell::new(0.0),
+            late: Cell::new(0.0),
             dragging: Cell::new(false),
             grip: Cell::new(None),
             float: RefCell::new(None),
             near: Cell::new(0.0),
             naming: Cell::new(None),
             // Dès maintenant : une fenêtre qui n'est pas encore montrée peut déjà prendre le clavier.
-            veiled: Cell::new(std::env::args_os().any(|arg| arg == CURTAIN).then_some(false)),
+            veiled: Cell::new(
+                std::env::args_os()
+                    .any(|arg| arg == CURTAIN)
+                    .then_some(false),
+            ),
             quiet: Cell::new(0.0),
             windowed: Cell::new(None),
             page_fullscreen: Cell::new(None),
@@ -266,8 +283,12 @@ impl MainWindow {
     fn may_focus(&self) -> bool {
         let installer = wide(INSTALLER);
         // SAFETY: simples lectures, nom terminé par zéro.
-        let (front, installer) =
-            unsafe { (GetForegroundWindow(), FindWindowW(installer.as_ptr(), ptr::null())) };
+        let (front, installer) = unsafe {
+            (
+                GetForegroundWindow(),
+                FindWindowW(installer.as_ptr(), ptr::null()),
+            )
+        };
         self.veiled.get().is_none() || front == self.hwnd || front == installer
     }
 
@@ -347,10 +368,11 @@ impl MainWindow {
 
     fn invalidate(&self, r: Rect) {
         // Marge pour les ombres et les anneaux de focus qui débordent.
-        let area = self.px(r.inset(-6.0, -6.0));
+        let r = r.inset(-SPILL, -SPILL);
+        let area = self.px(r);
         // SAFETY: fenêtre vivante, rectangle valide.
         unsafe { InvalidateRect(self.hwnd, &area, 0) };
-        float::invalidate(self, Some(r.inset(-6.0, -6.0)));
+        float::invalidate(self, Some(r));
     }
 
     pub fn invalidate_all(&self) {
@@ -367,8 +389,10 @@ impl MainWindow {
     }
 
     pub fn invalidate_favorites(&self) {
-        let grid = self.layout.borrow().favorites;
-        self.invalidate(grid);
+        let layout = self.layout.borrow();
+        // Repliée, la sidebar les range dans la liste.
+        let grid = Some(layout.favorites).filter(|grid| grid.w > 0.0);
+        self.invalidate(grid.unwrap_or(layout.list));
     }
 
     pub fn invalidate_toolbar(&self) {
@@ -379,8 +403,15 @@ impl MainWindow {
     /// Demande des images tant que quelque chose bouge.
     pub fn animate(&self) {
         if !self.animating.replace(true) {
+            self.beat.set(now());
             clock::start(self.hwnd);
         }
+    }
+
+    /// Heure des animations. Une page qui se crée retient ce fil : l'heure attend alors avec lui,
+    /// sinon le début du mouvement serait perdu.
+    pub fn time(&self) -> f64 {
+        now() - self.late.get()
     }
 
     fn to_screen(&self, x: f32, y: f32) -> (i32, i32) {
@@ -511,8 +542,20 @@ fn set_glass(hwnd: HWND, on: bool) -> bool {
     } else {
         DWMSBT_NONE
     };
-    // SAFETY: attribut entier, taille annoncée exacte.
+    // Sans trait autour : l'ombre de Windows suffit. Le contraste élevé garde le sien.
+    let border = if high_contrast() {
+        DWMWA_COLOR_DEFAULT
+    } else {
+        DWMWA_COLOR_NONE
+    };
+    // SAFETY: attributs entiers, tailles annoncées exactes ; Windows 10 ignore la couleur du bord.
     let known = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR as u32,
+            (&raw const border).cast(),
+            size_of::<u32>() as u32,
+        );
         DwmSetWindowAttribute(
             hwnd,
             DWMWA_SYSTEMBACKDROP_TYPE as u32,
@@ -527,7 +570,7 @@ fn set_glass(hwnd: HWND, on: bool) -> bool {
 pub fn set_flight(app: &App, glide: bool) {
     let w = &app.window;
     w.glide.set(glide);
-    w.glass.set(set_glass(w.hwnd, !glide));
+    w.glass.set(set_glass(w.hwnd, !glide && !high_contrast()));
     w.view.borrow_mut().motion = !glide && animations_enabled();
     // SAFETY: fenêtre vivante ; un nouvel appel remplace la minuterie.
     unsafe { SetTimer(w.hwnd, TIMER_TICK, TICK, None) };
@@ -643,7 +686,7 @@ pub fn relayout(app: &App) {
     if width == 0 || height == 0 {
         return; // Fenêtre réduite dans la barre des tâches.
     }
-    let (scale, time) = (w.scale.get(), now());
+    let (scale, time) = (w.scale.get(), w.time());
     let (layout, page, editing) = {
         let state = app.state.borrow();
         let view = w.view.borrow();
@@ -674,9 +717,7 @@ pub fn relayout(app: &App) {
     {
         let mut view = w.view.borrow_mut();
         (view.scroll, view.focus) = (layout.scroll, focus);
-        let state = app.state.borrow();
-        let favorites = &state.space().favorites;
-        view.flow(&w.layout.borrow(), &layout, favorites, time);
+        view.flow(&w.layout.borrow(), &layout, &app.state.borrow(), time);
     }
     *w.layout.borrow_mut() = layout;
     if focus != held {
@@ -712,7 +753,7 @@ pub fn save_later(hwnd: HWND) {
 /// Amène l'onglet actif dans la partie visible de la liste.
 pub fn scroll_to_active(app: &App) {
     let w = &app.window;
-    let Some(hit) = app.state.borrow().active_id().map(Hit::Tab) else {
+    let Some(hit) = Hit::active(&app.state.borrow()) else {
         return;
     };
     let scroll = w.layout.borrow().scroll_to(hit);
@@ -758,7 +799,7 @@ fn show_loading(app: &App, screen: &RefCell<Option<Screen>>, floating: bool) {
             view: &view,
             layout: &layout,
             glass: w.glass.get(),
-            now: now(),
+            now: w.time(),
         };
         shell::loading(&scene, floating)
     };
@@ -793,7 +834,7 @@ fn draw(
         view: &view,
         layout: &layout,
         glass: w.glass.get(),
-        now: now(),
+        now: w.time(),
     };
     let mut slot = slot.borrow_mut();
     let fresh = slot.is_none();
@@ -832,13 +873,23 @@ fn draw(
 fn frame(app: &App) {
     let _span = span("frame");
     let w = &app.window;
-    let time = now();
-    if w.view.borrow().panel_moving() {
+    let gap = now() - w.beat.replace(now());
+    w.late.set(w.late.get() + (gap - LONGEST_STEP).max(0.0));
+    let time = w.time();
+    let folding = w.view.borrow().panel_moving();
+    if folding {
         relayout(app);
     }
-    let (rects, more) = w.view.borrow_mut().frame(&w.layout.borrow(), time);
+    let (rects, mut more) = w.view.borrow_mut().frame(&w.layout.borrow(), time);
     for r in rects {
         w.invalidate(r);
+    }
+    if folding && !w.view.borrow().panel_moving() {
+        // Repliée, la liste commence par les favoris : l'onglet affiché n'y est plus au même endroit.
+        scroll_to_active(app);
+        let list = w.layout.borrow().list;
+        w.invalidate(list);
+        more |= w.view.borrow_mut().tick(time);
     }
     show_loading(app, &w.screen, false);
     float::pose(app);
@@ -917,7 +968,7 @@ fn leave_shell(app: &App, to: Focus) {
     }
     if to == Focus::Shell && left {
         // La fenêtre avait déjà le clavier : Windows n'annonce rien.
-        accessibility::say(w.hwnd, Page::NewTab.title());
+        accessibility::say(w.hwnd, tr(Page::NewTab.title()));
     }
 }
 
@@ -959,6 +1010,8 @@ pub fn focus_shell(app: &App, hit: Hit) {
     }
     relayout(app);
     w.invalidate_all();
+    // La liste a pu défiler jusqu'à cette zone.
+    w.animate();
     accessibility::focused(w.hwnd, Id::Zone(hit));
 }
 
@@ -990,7 +1043,7 @@ pub fn describe(app: &App, hit: Hit) -> Option<Node> {
     Some(Node {
         name: tips::name(&state, hit, view.maximized)?,
         help: tip(&state, hit).map(|t| t.sub).unwrap_or_default(),
-        role: if matches!(hit, Hit::Tab(_)) {
+        role: if matches!(hit, Hit::Tab(_) | Hit::Favorite(_)) {
             UIA_TabItemControlTypeId
         } else {
             UIA_ButtonControlTypeId
@@ -1005,7 +1058,7 @@ pub fn describe(app: &App, hit: Hit) -> Option<Node> {
         enabled: open && tips::enabled(&state, hit),
         focusable: open && hit.focusable(),
         focused: keyboard && view.focus == Some(hit),
-        selected: matches!(hit, Hit::Tab(id) if state.active_id() == Some(id)),
+        selected: Hit::active(&state) == Some(hit),
     })
 }
 
@@ -1022,12 +1075,7 @@ fn cycle_focus(app: &App, back: bool) {
     let w = &app.window;
     let first = {
         let layout = w.layout.borrow();
-        let active = app
-            .state
-            .borrow()
-            .active_id()
-            .map(Hit::Tab)
-            .filter(|h| layout.rect(*h).is_some());
+        let active = Hit::active(&app.state.borrow()).filter(|h| layout.rect(*h).is_some());
         // Repliée ou masquée, elle garde au moins son bouton.
         active.or_else(|| layout.next_focus(None, false))
     };
@@ -1096,11 +1144,11 @@ fn fill_address(app: &App) {
         }
         .unwrap_or_default()
     };
-    w.address.set_hint(match naming {
+    w.address.set_hint(tr(match naming {
         Some(Named::Address(_)) => "Address",
         Some(_) => "Name",
         None => "Search or enter an address",
-    });
+    }));
     w.address.set_text(&text);
     w.view.borrow_mut().typed = text.is_empty();
 }
@@ -1533,8 +1581,9 @@ pub fn notice(app: &App, text: &'static str) {
     }
 }
 
+/// Message bref. Il arrive en anglais : c'est ici qu'il est traduit.
 pub fn toast(app: &App, text: &'static str) {
-    let (w, text) = (&app.window, app.message(text));
+    let (w, text) = (&app.window, tr(text));
     // Une page peut provoquer le même message en boucle : il reste simplement à l'écran.
     let shown = w.toast.borrow().as_ref().is_some_and(|p| p.is_toast(text));
     if !shown {
@@ -1888,7 +1937,7 @@ pub fn key(app: &App, key: u16, mods: Mods, repeat: bool) -> bool {
 
 fn hover(app: &App, hit: Option<Hit>) {
     let w = &app.window;
-    if !w.view.borrow_mut().set_hover(hit, now()) {
+    if !w.view.borrow_mut().set_hover(hit, w.time()) {
         return;
     }
     w.animate();
@@ -2026,7 +2075,9 @@ fn wheel(app: &App, delta: i16, at: (i32, i32)) {
         )
     };
     if inside {
-        w.view.borrow_mut().wheel(scroll, now());
+        // Un cran de molette glisse ; un pavé tactile envoie déjà un mouvement continu.
+        let held = delta % 120 != 0;
+        w.view.borrow_mut().wheel(scroll, held, w.time());
         relayout(app);
         let list = w.layout.borrow().list;
         w.invalidate(list);
@@ -2253,7 +2304,7 @@ pub fn field_menu(app: &App, field: HWND, (x, y): (i32, i32)) {
         for (id, label, enabled) in rows {
             let kind = if id == 0 { MF_SEPARATOR } else { MF_STRING };
             let state = if enabled { MF_ENABLED } else { MF_GRAYED };
-            AppendMenuW(menu, kind | state, id as usize, wide(label).as_ptr());
+            AppendMenuW(menu, kind | state, id as usize, wide(tr(label)).as_ptr());
         }
         let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
         let chosen = TrackPopupMenu(menu, flags, x, y, 0, field, ptr::null()) as u32;
@@ -2309,6 +2360,16 @@ fn reveal(app: &App) {
     }
 }
 
+/// Le temps passe : le modèle décide des pages à interroger.
+fn tick(app: &App) {
+    controller::dispatch(Event::Tick {
+        tight: memory_load() >= TIGHT,
+        // SAFETY: lecture de l'état d'une fenêtre vivante.
+        away: unsafe { IsIconic(app.window.hwnd) } != 0,
+        sounding: app.state.borrow().listened() && audio::sounding(),
+    });
+}
+
 /// `None` : laisser Windows traiter le message.
 fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     let w = &app.window;
@@ -2343,11 +2404,7 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
             TIMER_TOAST => hide_toast(app),
             TIMER_DRAG => gestures::drag_scroll(app),
             TIMER_PEEK => gestures::peek(app),
-            TIMER_TICK => controller::dispatch(Event::Tick {
-                tight: memory_load() >= TIGHT,
-                // SAFETY: lecture de l'état d'une fenêtre vivante.
-                away: unsafe { IsIconic(hwnd) } != 0,
-            }),
+            TIMER_TICK => tick(app),
             TIMER_SAVE => {
                 // SAFETY: minuterie à un coup.
                 unsafe { KillTimer(hwnd, TIMER_SAVE) };
@@ -2428,8 +2485,14 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
             press(app, None);
         }
         WM_MBUTTONUP => match w.hit(point(lparam)) {
-            Some(Hit::Tab(id) | Hit::CloseTab(id)) => controller::command(Command::CloseTab(id)),
-            Some(Hit::Favorite(index)) => open_favorite_in_new_tab(app, index),
+            Some(hit @ (Hit::Tab(_) | Hit::CloseTab(_) | Hit::Favorite(_))) => {
+                let tab = hit.tab(&app.state.borrow());
+                match (tab, hit) {
+                    (Some(id), _) => controller::command(Command::CloseTab(id)),
+                    (None, Hit::Favorite(index)) => open_favorite_in_new_tab(app, index),
+                    _ => {}
+                }
+            }
             _ => {}
         },
         WM_RBUTTONUP => {
@@ -2507,7 +2570,7 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
         WM_CTLCOLOREDIT => {
             let p = {
                 let dark = app.state.borrow().dark();
-                w.view.borrow().palette(dark, now())
+                w.view.borrow().palette(dark, w.time())
             };
             // SAFETY: DC fourni par le contrôle ; DC_BRUSH est un objet système.
             unsafe {
@@ -2552,7 +2615,10 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
             return Some(unsafe { DefWindowProcW(hwnd, WM_NCACTIVATE, 1, -1) });
         }
         WM_SIZE => {
-            app.tabs.minimized(wparam as u32 == SIZE_MINIMIZED);
+            // Le modèle le sait tout de suite : une réponse en route ne décharge pas la page revenue.
+            if app.tabs.minimized(wparam as u32 == SIZE_MINIMIZED) {
+                tick(app);
+            }
             if wparam as u32 != SIZE_MINIMIZED {
                 // En vol plané, la page affichée a pu partir pendant que la fenêtre était réduite.
                 let gone = |t: &&Tab| t.life == Life::Parked;
@@ -2599,6 +2665,11 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
             w.invalidate_all();
         }
         WM_SETTINGCHANGE => {
+            if set_high_contrast(contrast_theme()) {
+                set_flight(app, w.glide.get());
+                restyle_popups(app);
+                w.invalidate_all();
+            }
             w.view.borrow_mut().motion = !w.glide.get() && animations_enabled();
             controller::dispatch(Event::SystemTheme {
                 dark: system_dark(),
@@ -2617,7 +2688,7 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
 /// Titre de la fenêtre, dans la barre des tâches et Alt+Tab.
 pub fn window_title(state: &State) -> String {
     match state.active() {
-        Some(tab) if !tab.title.is_empty() => format!("{} — AERO", tab.title),
+        Some(tab) if !tab.title.is_empty() => format!("{} — AERO", tab.name()),
         _ => "AERO".to_string(),
     }
 }

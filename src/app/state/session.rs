@@ -11,6 +11,18 @@ use crate::navigation::without_credentials;
 
 const HEADER: &str = "aero-session 1";
 
+/// Favoris de départ d'AERO 0.2.
+const FORMER: [(&str, &str); 8] = [
+    ("GitHub", "https://github.com/"),
+    ("Rust", "https://www.rust-lang.org/"),
+    ("Figma", "https://www.figma.com/"),
+    ("Notion", "https://www.notion.com/"),
+    ("MDN", "https://developer.mozilla.org/en-US/"),
+    ("Linear", "https://linear.app/"),
+    ("Vercel", "https://vercel.com/"),
+    ("Are.na", "https://www.are.na/"),
+];
+
 /// Un titre vient de la page : ni tabulation ni saut de ligne.
 fn field(text: &str) -> String {
     let clean = |c: char| if c.is_control() { ' ' } else { c };
@@ -49,8 +61,22 @@ impl State {
             let color = color_index(space.color).to_string();
             line(&["space", current, &color, &field(&space.name)]);
             for favorite in &space.favorites {
-                if let Some(url) = lasting(&favorite.url) {
-                    line(&["favorite", &url, &field(&favorite.title)]);
+                let Some(url) = lasting(&favorite.url) else {
+                    continue;
+                };
+                line(&["favorite", &url, &field(&favorite.title)]);
+                let open = favorite.tab.filter(|_| self.options.restore);
+                let open = open.filter(|&id| space.kept(id).is_some());
+                let Some(tab) = open.and_then(|id| space.tabs.iter().find(|t| t.id == id)) else {
+                    continue;
+                };
+                if let Some(url) = lasting(tab.shown_url()) {
+                    let active = if space.active == Some(tab.id) {
+                        "1"
+                    } else {
+                        "0"
+                    };
+                    line(&["open", active, &url, &field(&tab.title)]);
                 }
             }
             let groups: Vec<&Group> = space.shown_groups().collect();
@@ -63,7 +89,7 @@ impl State {
                     &field(&group.name),
                 ]);
             }
-            for tab in &space.tabs {
+            for tab in space.tabs.iter().filter(|t| space.kept(t.id).is_none()) {
                 // Sans reprise au démarrage, seuls les onglets épinglés reviennent.
                 let kept = self.options.restore || tab.pinned;
                 let Some(url) = lasting(tab.shown_url()).filter(|_| kept) else {
@@ -105,8 +131,11 @@ impl State {
         let (mut spaces, mut current): (Vec<Space>, usize) = (Vec::new(), 0);
         // Numéros du fichier et identifiants de cette session.
         let mut groups: Vec<(&str, u32)> = Vec::new();
+        // La ligne lue juste avant est un favori retenu : son onglet peut suivre.
+        let mut owner = false;
         for line in lines {
             let parts: Vec<&str> = line.split('\t').collect();
+            let owned = std::mem::take(&mut owner);
             match (&parts[..], spaces.last_mut()) {
                 (["space", shown, color, name], _) => {
                     if *shown == "1" {
@@ -116,11 +145,24 @@ impl State {
                     spaces.push(Space::new(name, color_of(color)));
                 }
                 (["favorite", url, title], Some(space)) => {
-                    space.favorites.extend(lasting(url).map(|url| Favorite {
-                        title: title.to_string(),
-                        url,
-                        favicon: None,
-                    }));
+                    let url = lasting(url);
+                    owner = url.is_some();
+                    let favorite = url.map(|url| Favorite::new(title, &url));
+                    space.favorites.extend(favorite);
+                }
+                // Onglet du favori qui précède : il attend, comme les autres, qu'on y revienne.
+                (["open", active, url, title], Some(space))
+                    if owned && lasting(url).is_some() =>
+                {
+                    if let Some(favorite) = space.favorites.last_mut() {
+                        let mut tab = self.make_tab(url.to_string());
+                        tab.title = title.to_string();
+                        favorite.tab = Some(tab.id);
+                        if *active == "1" {
+                            space.active = Some(tab.id);
+                        }
+                        space.tabs.push(tab);
+                    }
                 }
                 (["group", old, color, collapsed, name], Some(space)) => {
                     let id = self.new_id();
@@ -163,6 +205,17 @@ impl State {
                     });
                 }
                 _ => {}
+            }
+        }
+        // Les favoris d'AERO 0.2, laissés tels quels, deviennent ceux d'aujourd'hui.
+        for space in &mut spaces {
+            space.settle();
+            let old = space
+                .favorites
+                .iter()
+                .map(|f| (f.title.as_str(), f.url.as_str()));
+            if old.eq(FORMER) {
+                space.favorites = starters(self.shop);
             }
         }
         if !spaces.is_empty() {
@@ -251,7 +304,7 @@ mod tests {
             url: secret.into(),
         });
         run(&mut state, Command::ToggleFavorite);
-        assert!(state.is_favorite(secret) && state.is_favorite("https://exemple.fr/a"));
+        assert!(state.favored() && state.session().contains("open\t1\thttps://exemple.fr/a"));
         assert!(
             state
                 .space()
@@ -270,6 +323,58 @@ mod tests {
     }
 
     #[test]
+    fn an_open_favorite_comes_back_once_and_waits() {
+        let mut state = State::new(2);
+        run(&mut state, Command::OpenInNewTab("https://a.fr/".into()));
+        run(&mut state, Command::OpenFavorite(0));
+        let tab = state.active_id().unwrap();
+        let watch = "https://www.youtube.com/watch?v=abc";
+        state.update(Event::Address {
+            tab,
+            url: watch.into(),
+        });
+        let text = state.session();
+
+        let mut back = State::new(2);
+        assert!(back.restore(&text));
+        assert_eq!(back.session(), text);
+        let space = back.space();
+        assert_eq!((space.tabs.len(), space.rows().len()), (2, 1));
+        assert_eq!(space.favorites[0].tab, space.active);
+        assert!(space.favorites[1].tab.is_none() && back.favored());
+        let tab = back.active().unwrap();
+        assert_eq!((tab.url.as_str(), tab.life), (watch, Life::Cold));
+
+        // Sans reprise des onglets, il repart de son adresse.
+        state.options.restore = false;
+        assert!(back.restore(&state.session()));
+        assert!(back.space().tabs.is_empty() && back.space().favorites[0].tab.is_none());
+    }
+
+    #[test]
+    fn the_first_favorites_of_an_old_profile_are_replaced_once() {
+        let old = |last: &str| {
+            let line = |(title, url): &(&str, &str)| format!("favorite\t{url}\t{title}\n");
+            let lines: String = FORMER[..7].iter().map(line).collect();
+            format!("{HEADER}\nspace\t1\t0\tA\n{lines}{last}")
+        };
+        let mut state = State::new(2);
+        state.settle("fr");
+        assert!(state.restore(&old("favorite\thttps://www.are.na/\tAre.na")));
+        let urls: Vec<_> = state
+            .space()
+            .favorites
+            .iter()
+            .map(|f| f.url.as_str())
+            .collect();
+        assert_eq!((urls.len(), urls[0]), (6, "https://www.youtube.com/"));
+        assert_eq!(urls[4], "https://www.amazon.fr/");
+        // Une liste retouchée est la sienne.
+        assert!(state.restore(&old("favorite\thttps://a.fr/\tA")));
+        assert_eq!(state.space().favorites.len(), 8);
+    }
+
+    #[test]
     fn a_damaged_file_is_ignored_line_by_line() {
         let mut state = State::new(2);
         assert!(!state.restore("autre chose") && !state.restore(""));
@@ -285,5 +390,17 @@ mod tests {
 
         state.restore_visits("12\thttps://a.fr/\tUn\tdeux\nabc\thttps://b.fr/\tB\n9\tfile:///c\tC");
         assert_eq!(state.visits(), "12\thttps://a.fr/\tUn deux\n");
+    }
+
+    #[test]
+    fn a_damaged_favourite_does_not_give_its_tab_to_the_one_before() {
+        let mut state = State::new(2);
+        let text = format!(
+            "{HEADER}\nspace\t1\t0\tA\nfavorite\thttps://www.youtube.com/\tYouTube\n\
+             favorit\thttps://mail.google.com/\tGmail\nopen\t1\thttps://mail.google.com/a\tInbox\n"
+        );
+        assert!(state.restore(&text));
+        let favorite = &state.space().favorites[0];
+        assert_eq!((favorite.title.as_str(), favorite.tab), ("YouTube", None));
     }
 }

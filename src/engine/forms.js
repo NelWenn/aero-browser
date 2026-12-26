@@ -78,4 +78,21 @@
   });
   on('submit', (event, target) => sent(target));
   for (const type of ['input', 'focusout', 'scroll', 'wheel']) on(type, leave);
+
+  // Texte commencé, que décharger la page perdrait. Une recherche n'en est pas un, ni le champ
+  // seul d'un filtre. ponytail: au-delà de 5 000 signes, un éditeur de page est un document, que
+  // son site enregistre ou défend lui-même (`beforeunload`).
+  const drafts = new Set();
+  on('beforeinput', (event, target) => {
+    if (!(target instanceof HTMLElement) || /combobox|searchbox/.test(target.role)) return;
+    if (target.isContentEditable || target.type === 'textarea' || plain(target)) drafts.add(target);
+  });
+  on('visibilitychange', () => {
+    if (!document.hidden) return;
+    const text = (e) => (e.isContentEditable ? e.textContent : e.value).trim().length;
+    for (const e of drafts) if (!e.isConnected) drafts.delete(e);
+    const left = [...drafts].filter((e) => text(e) && !(e.isContentEditable && text(e) > 5000));
+    const lone = left.length === 1 && plain(left[0]) && left[0].form?.method !== 'post';
+    if (left.length && !lone) send('draft');
+  });
 })

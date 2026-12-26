@@ -1,13 +1,16 @@
 //! État d'affichage éphémère de la coque : survol, focus, défilement, animations.
 
 use super::anim::{self, Anim};
+use super::glass::ROW_TINT;
 use super::layout::{Hit, Item, Layout, Rect, folded};
 use super::theme::{Palette, Rgba, palette};
-use crate::app::state::{Favorite, SidebarMode, State, TabId};
+use crate::app::state::{SidebarMode, State, Tab, TabId};
 
 /// Délai avant d'afficher la ligne de chargement : une page rapide ne clignote pas.
 pub const LINE_DELAY: f64 = 150.0;
 const SCROLLBAR_HOLD: f64 = 800.0;
+/// Allongement du sélecteur en chemin, au plus, en DIP.
+const STRETCH: f32 = 26.0;
 
 /// Sidebar qui se replie, se masque ou revient.
 struct Panel {
@@ -62,7 +65,93 @@ impl Fades {
 
 /// Reste d'un trajet, de 1 à 0.
 fn settle(now: f64) -> Anim {
-    Anim::new(1.0, 0.0, now, anim::FLOW).along(anim::SPRING)
+    slide(1.0, 0.0, now)
+}
+
+fn slide(from: f32, to: f32, now: f64) -> Anim {
+    Anim::new(from, to, now, anim::FLOW).along(anim::SPRING)
+}
+
+/// Le contenu d'une ligne n'apparaît que lorsqu'elle est assez ouverte pour lui.
+fn legible(open: f32) -> f32 {
+    ((open - 0.3) / 0.7).max(0.0)
+}
+
+/// Onglet affiché : sa zone, et la couleur de son site.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shown {
+    pub tab: TabId,
+    pub hit: Hit,
+    pub tint: Option<Rgba>,
+}
+
+/// Sélecteur à un instant donné.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pane {
+    pub rect: Rect,
+    pub radius: f32,
+    pub tint: Rgba,
+    /// 0 : neutre, 1 : de la couleur du site.
+    pub strength: f32,
+    pub opacity: f32,
+    /// Zone hors de laquelle il est coupé.
+    pub clip: Rect,
+}
+
+impl Pane {
+    /// Ce qu'il en reste une fois coupé.
+    fn seen(&self) -> Rect {
+        let y = self.rect.y.max(self.clip.y);
+        let h = (self.rect.bottom().min(self.clip.bottom()) - y).max(0.0);
+        Rect { y, h, ..self.rect }
+    }
+}
+
+/// Trajet du sélecteur, depuis l'endroit où il était.
+struct Glide {
+    from: Option<Pane>,
+    lead: Anim,
+    tail: Anim,
+}
+
+/// Ligne à sa place du moment. Pendant qu'elle s'ouvre ou se referme, `folds` : son contenu
+/// dépasse de `rect`, à limiter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placed {
+    pub rect: Rect,
+    pub opacity: f32,
+    pub folds: bool,
+}
+
+/// Ligne qui s'ouvre (0 → 1) ou se referme (1 → 0). Celles d'un groupe se déplient ensemble,
+/// comme un accordéon : `depth` les sépare de la première.
+struct Fold {
+    hit: Hit,
+    depth: f32,
+    open: Anim,
+}
+
+impl Fold {
+    fn apply(&self, r: Rect, now: f64) -> Placed {
+        let open = self.open.value(now);
+        let rect = Rect {
+            y: r.y - self.depth * (1.0 - open),
+            h: r.h * open,
+            ..r
+        };
+        Placed {
+            rect,
+            opacity: legible(open),
+            folds: true,
+        }
+    }
+}
+
+/// Onglet fermé ou rangé, le temps que sa ligne se referme. `rect` : dans le contenu de la liste.
+struct Ghost {
+    tab: Tab,
+    rect: Rect,
+    fold: Fold,
 }
 
 pub struct View {
@@ -94,8 +183,9 @@ pub struct View {
     /// Animations autorisées par Windows (`SPI_GETCLIENTAREAANIMATION`).
     pub motion: bool,
     glows: Fades,
-    /// Onglet affiché, et fondus de sélection.
-    selected: Option<TabId>,
+    /// Onglet affiché, trajet de son sélecteur, et encre des titres.
+    selected: Option<Shown>,
+    glide: Option<Glide>,
     tabs: Fades,
     /// Boutons utilisables sur la page du moment.
     usable: Fades,
@@ -109,7 +199,13 @@ pub struct View {
     /// Lignes de la liste en route vers leur nouvelle place : écart restant, en DIP.
     moves: Vec<(Hit, Anim)>,
     /// Onglets et favoris qui viennent d'apparaître.
-    fresh: Vec<(Hit, Anim)>,
+    fresh: Vec<Fold>,
+    /// Ceux qui viennent de partir.
+    ghosts: Vec<Ghost>,
+    /// Défilement qui reste à parcourir, en DIP.
+    drift: Anim,
+    /// La liste suit la main, sans glisser.
+    held_scroll: bool,
     /// Adresses des favoris affichés : chaque tuile est suivie quand leur ordre change.
     favorites: Vec<String>,
     /// Tuiles en route vers leur place : écart de départ en DIP, et part qui en reste.
@@ -143,6 +239,7 @@ impl View {
             motion,
             glows: Fades::default(),
             selected: None,
+            glide: None,
             tabs: Fades::default(),
             usable: Fades::default(),
             panel: None,
@@ -153,6 +250,9 @@ impl View {
             hue: None,
             moves: Vec::new(),
             fresh: Vec::new(),
+            ghosts: Vec::new(),
+            drift: Anim::fixed(0.0),
+            held_scroll: false,
             favorites: Vec::new(),
             tiles: Vec::new(),
             line: Anim::fixed(0.0),
@@ -177,23 +277,113 @@ impl View {
         true
     }
 
-    /// Accorde les fondus à l'onglet affiché et aux boutons utilisables.
-    pub fn follow(&mut self, active: Option<TabId>, usable: [(Hit, bool); 3], now: f64) {
-        if self.selected != active {
-            let duration = self.ms(anim::STATE);
-            let hit = active.map(Hit::Tab);
-            self.tabs.only(hit, now, duration, self.drawn);
-            self.selected = active;
+    /// Accorde la sélection à l'onglet affiché, et les fondus aux boutons utilisables. `layout` :
+    /// la fenêtre telle qu'elle est encore dessinée, d'où part le sélecteur.
+    pub fn follow(
+        &mut self,
+        layout: &Layout,
+        active: Option<Shown>,
+        usable: [(Hit, bool); 3],
+        now: f64,
+    ) {
+        let hit = |shown: &Option<Shown>| shown.map(|s| s.hit);
+        // Un favori déplacé dans sa grille reste le même : son sélecteur le suit.
+        let kind = |shown: &Option<Shown>| {
+            shown.map(|s| (s.tab, matches!(s.hit, Hit::Favorite(_)), s.tint))
+        };
+        let gone = kind(&self.selected) != kind(&active);
+        if hit(&self.selected) != hit(&active) {
+            let duration = if gone { self.ms(anim::STATE) } else { 0.0 };
+            self.tabs.only(hit(&active), now, duration, self.drawn);
         }
+        if gone {
+            let run = |ms| Anim::new(0.0, 1.0, now, self.ms(ms)).along(anim::SPRING);
+            // Caché par le défilement, il ne traverse pas la fenêtre : il apparaît à sa place.
+            let seen = |p: &Pane| p.rect.bottom() > p.clip.y && p.rect.y < p.clip.bottom();
+            self.glide = Some(Glide {
+                from: self.pane(layout, now).filter(seen),
+                lead: run(anim::GLIDE.0),
+                tail: run(anim::GLIDE.1),
+            });
+        }
+        self.selected = active;
         let duration = self.ms(anim::MICRO);
         for (hit, on) in usable {
             self.usable.set(hit, on, now, duration);
         }
     }
 
-    /// Sélection d'un onglet, 0–1.
-    pub fn selection(&self, tab: TabId, now: f64) -> f32 {
-        self.tabs.value(Hit::Tab(tab), now)
+    /// Sélection d'une ligne ou d'une tuile, 0–1.
+    pub fn selection(&self, hit: Hit, now: f64) -> f32 {
+        self.tabs.value(hit, now)
+    }
+
+    /// Sélecteur à cet instant : il va de l'onglet quitté à l'onglet affiché en s'étirant un peu,
+    /// et passe de la couleur d'un site à celle de l'autre. Rien si l'onglet n'a pas de ligne.
+    pub fn pane(&self, layout: &Layout, now: f64) -> Option<Pane> {
+        let shown = self.selected?;
+        let item = layout.item(shown.hit)?;
+        let placed = self.place(item, now);
+        let to = placed.rect;
+        let room = layout.room();
+        let glide = self.glide.as_ref().filter(|g| !g.tail.done(now));
+        let from = glide.and_then(|g| g.from);
+        // Entre la grille et la liste, rien ne le coupe en chemin.
+        let listed = |p: Pane| p.clip.y >= room.y || p.rect.y >= room.y;
+        let inside = item.scrolls && from.is_none_or(listed);
+        let top = if inside { room.y } else { layout.sidebar.y };
+        let clip = Rect {
+            y: top,
+            h: room.bottom() - top,
+            ..room
+        };
+        // Derrière un titre, la couleur du site s'adoucit.
+        let force = match shown.hit {
+            Hit::Favorite(_) => 1.0,
+            _ => ROW_TINT,
+        };
+        let rest = Pane {
+            rect: to,
+            radius: shown.hit.radius(),
+            tint: shown.tint.unwrap_or_default(),
+            strength: shown.tint.map_or(0.0, |_| force),
+            opacity: 1.0,
+            clip,
+        };
+        let Some(glide) = glide else {
+            return Some(rest);
+        };
+        let (lead, tail) = (glide.lead.value(now), glide.tail.value(now));
+        let Some(from) = from else {
+            return Some(Pane {
+                opacity: lead,
+                ..rest
+            });
+        };
+        let mix = |a: f32, b: f32| a + (b - a) * lead;
+        // Sur chaque axe, le bord avant mène et l'autre suit, sans jamais trop l'étirer.
+        let axis = |a: f32, b: f32, len: f32, to_len: f32| {
+            let late = a + (b - a) * tail;
+            let (near, size) = (mix(a, b), mix(len, to_len));
+            let pull = (near - late).clamp(-STRETCH, STRETCH);
+            (near - pull.max(0.0), size + pull.abs())
+        };
+        let r = from.rect;
+        let ((x, w), (y, h)) = (axis(r.x, to.x, r.w, to.w), axis(r.y, to.y, r.h, to.h));
+        // Un onglet sans couleur ne ternit pas celle de l'autre.
+        let tint = match (from.strength > 0.0, rest.strength > 0.0) {
+            (true, true) => from.tint.lerp(rest.tint, lead),
+            (true, false) => from.tint,
+            (false, _) => rest.tint,
+        };
+        Some(Pane {
+            rect: Rect::new(x, y, w, h),
+            radius: mix(from.radius, rest.radius),
+            tint,
+            strength: mix(from.strength, rest.strength),
+            opacity: mix(from.opacity, 1.0),
+            clip,
+        })
     }
 
     /// 0 : bouton désactivé, 1 : utilisable.
@@ -314,10 +504,18 @@ impl View {
             .map_or(to, |from| from.lerp(to, self.space.value(now)))
     }
 
-    /// Fait glisser les lignes de la liste vers leur nouvelle place quand un onglet s'ouvre, se
-    /// ferme ou se range. Un changement d'espace ou de forme a déjà son propre fondu.
-    pub fn flow(&mut self, before: &Layout, after: &Layout, favorites: &[Favorite], now: f64) {
-        let shown = || favorites.iter().map(|f| &f.url);
+    /// Les mêmes couleurs, chacune avec sa part : la fenêtre les superpose, à pinceaux constants.
+    pub fn hues(&self, to: Rgba, now: f64) -> [(Rgba, f32); 2] {
+        let part = self.space.value(now);
+        [(self.hue.unwrap_or(to), 1.0 - part), (to, part)]
+    }
+
+    /// Quand un onglet s'ouvre, se ferme ou se range : sa ligne s'ouvre ou se referme, et les
+    /// autres glissent vers leur nouvelle place. Un changement d'espace ou de forme a déjà son
+    /// propre fondu.
+    pub fn flow(&mut self, before: &Layout, after: &Layout, state: &State, now: f64) {
+        let shown = || state.space().favorites.iter().map(|f| &f.url);
+        let held = std::mem::take(&mut self.held_scroll);
         let sorted = !shown().eq(&self.favorites);
         let old = if sorted {
             std::mem::replace(&mut self.favorites, shown().cloned().collect())
@@ -331,32 +529,92 @@ impl View {
         if other || !self.motion || before.items.is_empty() {
             self.moves.clear();
             self.fresh.clear();
+            self.ghosts.clear();
             self.tiles.clear();
+            self.drift = Anim::fixed(0.0);
+            self.glide.take_if(|_| other);
             return;
+        }
+        // Un défilement voulu par la fenêtre, et non par la main, se voit.
+        if !held && before.scroll != after.scroll && before.window == after.window {
+            let left = after.scroll - before.scroll + self.drift.value(now);
+            self.drift = slide(left, 0.0, now);
         }
         if sorted {
             self.flow_tiles(before, after, &old, now);
         }
         // Le défilement ne déplace pas les lignes ; une rangée de favoris en plus ou en moins, si.
         let place = |l: &Layout, y: f32| y + l.scroll - if sorted { 0.0 } else { l.list.y };
-        for item in after.items.iter().filter(|i| i.scrolls) {
-            if matches!(item.hit, Hit::CloseTab(_)) {
-                continue;
-            }
+        let rows = |l: &'_ Layout| -> Vec<Item> {
+            let row =
+                |i: &&Item| i.scrolls && !matches!(i.hit, Hit::CloseTab(_) | Hit::Favorite(_));
+            l.items.iter().filter(row).copied().collect()
+        };
+        // Haut de la suite de lignes nouvelles, ou disparues, où l'on se trouve.
+        let mut run = None;
+        for item in rows(after) {
             let to = place(after, item.rect.y);
             let Some(old) = before.rect(item.hit) else {
-                let fade = Anim::new(0.0, 1.0, now, anim::FLOW);
-                self.fresh.push((item.hit, fade));
+                // Rouverte pendant qu'elle se refermait, elle repart d'où elle en est.
+                let ghost = self.ghosts.iter().position(|g| g.fold.hit == item.hit);
+                let ghost = ghost.map(|at| self.ghosts.remove(at));
+                let open = ghost.map_or(0.0, |g| g.fold.open.value(now));
+                self.fresh.push(Fold {
+                    hit: item.hit,
+                    depth: item.rect.y - *run.get_or_insert(item.rect.y),
+                    open: slide(open, 1.0, now),
+                });
                 continue;
             };
+            run = None;
             let from = place(before, old.y);
             if (from - to).abs() > 0.5 {
                 let start = from - to + self.shift(item.hit, now);
-                let slide = Anim::new(start, 0.0, now, anim::FLOW).along(anim::SPRING);
                 self.moves.retain(|(hit, _)| *hit != item.hit);
-                self.moves.push((item.hit, slide));
+                self.moves.push((item.hit, slide(start, 0.0, now)));
             }
         }
+        run = None;
+        for item in rows(before) {
+            if after.rect(item.hit).is_some() {
+                run = None;
+                continue;
+            }
+            let top = *run.get_or_insert(item.rect.y);
+            let Hit::Tab(id) = item.hit else { continue };
+            // Monté dans les favoris, il est déjà sur sa tuile.
+            let tab = state
+                .leaving(id)
+                .filter(|_| state.space().kept(id).is_none());
+            if let Some(tab) = tab {
+                let y = place(before, item.rect.y) - place(after, 0.0) + after.scroll;
+                // Elle bougeait ou s'ouvrait peut-être encore.
+                let y = y + self.shift(item.hit, now);
+                let open = self.fold(item.hit).map_or(1.0, |f| f.open.value(now));
+                self.fresh.retain(|f| f.hit != item.hit);
+                self.ghosts.push(Ghost {
+                    tab: tab.clone(),
+                    rect: Rect { y, ..item.rect },
+                    fold: Fold {
+                        hit: item.hit,
+                        depth: item.rect.y - top,
+                        open: slide(open, 0.0, now),
+                    },
+                });
+            }
+        }
+    }
+
+    /// Onglets partis dont la ligne se referme encore.
+    pub fn ghosts(&self, layout: &Layout, now: f64) -> impl Iterator<Item = (&Tab, Placed)> {
+        let dy = self.drift.value(now) - layout.scroll;
+        self.ghosts.iter().map(move |ghost| {
+            let r = Rect {
+                y: ghost.rect.y + dy,
+                ..ghost.rect
+            };
+            (&ghost.tab, ghost.fold.apply(r, now))
+        })
     }
 
     /// Fait glisser les favoris de leur ancienne place, dans l'ordre `old`, vers la nouvelle.
@@ -364,11 +622,21 @@ impl View {
         let mut tiles = Vec::new();
         for (index, url) in self.favorites.iter().enumerate() {
             let hit = Hit::Favorite(index);
-            let Some(to) = after.rect(hit) else { break };
+            // Repliée, la sidebar les fait défiler avec la liste, qui glisse déjà.
+            let rect = |l: &Layout, hit| {
+                let item = l.item(hit)?;
+                let y = item.rect.y + if item.scrolls { l.scroll } else { 0.0 };
+                Some(Rect { y, ..item.rect })
+            };
+            let Some(to) = rect(after, hit) else { break };
             let at = old.iter().position(|o| o == url);
-            let from = at.and_then(|at| Some((at, before.rect(Hit::Favorite(at))?)));
+            let from = at.and_then(|at| Some((at, rect(before, Hit::Favorite(at))?)));
             let Some((at, from)) = from else {
-                self.fresh.push((hit, Anim::new(0.0, 1.0, now, anim::FLOW)));
+                self.fresh.push(Fold {
+                    hit,
+                    depth: 0.0,
+                    open: slide(0.0, 1.0, now),
+                });
                 continue;
             };
             let (dx, dy) = self.offset(at, now);
@@ -394,15 +662,21 @@ impl View {
         held.is_some() && held == self.favorites.get(index)
     }
 
-    /// Écart d'une tuile avec sa place `r`, et son opacité.
-    pub fn tile(&self, index: usize, r: Rect, now: f64) -> ((f32, f32), f32) {
-        if let Some((_, (x, y))) = self.held.as_ref().filter(|_| self.holds(index)) {
-            return ((x - r.x, y - r.y), 1.0);
+    fn tile(&self, index: usize, r: Rect, now: f64) -> Placed {
+        let ((x, y), opacity) = match self.held.as_ref().filter(|_| self.holds(index)) {
+            Some((_, corner)) => (*corner, 1.0),
+            None => {
+                let (dx, dy) = self.offset(index, now);
+                let new = self.fold(Hit::Favorite(index));
+                let opacity = new.map_or(1.0, |f| f.open.value(now));
+                ((r.x + dx, r.y + dy), opacity)
+            }
+        };
+        Placed {
+            rect: Rect { x, y, ..r },
+            opacity,
+            folds: false,
         }
-        (
-            self.offset(index, now),
-            self.arrival(Hit::Favorite(index), now),
-        )
     }
 
     /// Le favori glissé est lâché : il rejoint sa place.
@@ -425,27 +699,45 @@ impl View {
         let hit = Hit::Tab(tab);
         self.moves.retain(|(h, _)| *h != hit);
         if self.motion {
-            let slide = Anim::new(top - y, 0.0, now, anim::FLOW).along(anim::SPRING);
-            self.moves.push((hit, slide));
+            self.moves.push((hit, slide(top - y, 0.0, now)));
         }
     }
 
-    /// Écart d'une ligne avec sa place, et son opacité.
-    pub fn row(&self, item: &Item, now: f64) -> (f32, f32) {
+    /// Une ligne ou une tuile à sa place du moment.
+    pub fn place(&self, item: &Item, now: f64) -> Placed {
+        let r = item.rect;
         let hit = match item.hit {
+            Hit::Favorite(index) => {
+                let mut tile = self.tile(index, r, now);
+                if item.scrolls && !self.holds(index) {
+                    tile.rect.y += self.drift.value(now);
+                }
+                return tile;
+            }
             Hit::CloseTab(id) => Hit::Tab(id),
             hit => hit,
         };
-        if let Some((_, top)) = self.drag.filter(|(tab, _)| hit == Hit::Tab(*tab)) {
-            return (top - item.rect.y, 1.0);
+        let at = |y: f32| Rect { y, ..r };
+        let still = |rect| Placed {
+            rect,
+            opacity: 1.0,
+            folds: false,
+        };
+        if !item.scrolls {
+            return still(r);
         }
-        (self.shift(hit, now), self.arrival(hit, now))
+        if let Some((_, top)) = self.drag.filter(|(tab, _)| hit == Hit::Tab(*tab)) {
+            return still(at(top));
+        }
+        let rect = at(r.y + self.shift(hit, now) + self.drift.value(now));
+        match self.fold(hit) {
+            Some(fold) => fold.apply(rect, now),
+            None => still(rect),
+        }
     }
 
-    /// Opacité d'une zone qui vient d'apparaître.
-    fn arrival(&self, hit: Hit, now: f64) -> f32 {
-        let fade = self.fresh.iter().find(|(h, _)| *h == hit);
-        fade.map_or(1.0, |(_, a)| a.value(now))
+    fn fold(&self, hit: Hit) -> Option<&Fold> {
+        self.fresh.iter().find(|f| f.hit == hit)
     }
 
     fn shift(&self, hit: Hit, now: f64) -> f32 {
@@ -490,9 +782,11 @@ impl View {
         self.line.value(now)
     }
 
-    pub fn wheel(&mut self, scroll: f32, now: f64) {
+    /// Défile vers `scroll`. `held` : la liste suit la main, sans glisser.
+    pub fn wheel(&mut self, scroll: f32, held: bool, now: f64) {
         self.scroll = scroll;
         self.scrolled_at = now;
+        self.held_scroll = held;
     }
 
     /// Barre de défilement fine, visible pendant le défilement puis estompée.
@@ -510,16 +804,27 @@ impl View {
         if self.panel.is_some() || self.theme.is_some() || moved(&self.space) {
             rects.push(layout.window);
         } else {
-            if self.moves.iter().chain(&self.fresh).any(|(_, a)| moved(a)) {
+            let tile = |f: &&Fold| matches!(f.hit, Hit::Favorite(_));
+            let rows = self.moves.iter().map(|(_, a)| a);
+            let rows = rows.chain(self.fresh.iter().map(|f| &f.open));
+            let rows = rows.chain(self.ghosts.iter().map(|g| &g.fold.open));
+            if rows.chain([&self.drift]).any(moved) {
                 rects.push(layout.list);
             }
             let tiles = self.tiles.iter().map(|(.., a)| a);
-            let new = self
-                .fresh
-                .iter()
-                .filter(|(hit, _)| matches!(hit, Hit::Favorite(_)));
-            if tiles.chain(new.map(|(_, a)| a)).any(moved) {
-                rects.push(layout.favorites);
+            let new = self.fresh.iter().filter(tile).map(|f| &f.open);
+            if tiles.chain(new).any(moved) {
+                // Repliée, la sidebar les range dans la liste.
+                let grid = layout.favorites;
+                rects.push(if grid.w > 0.0 { grid } else { layout.list });
+            }
+            // Le sélecteur ne redessine que son passage depuis l'image précédente.
+            if self.glide.as_ref().is_some_and(|g| moved(&g.tail)) {
+                let was = self.glide.as_ref().and_then(|g| g.from);
+                let was = self.pane(layout, self.drawn).or(was);
+                let panes = [was, self.pane(layout, now)].into_iter().flatten();
+                let passed = panes.map(|p| p.seen()).reduce(|a, b| a.union(&b));
+                rects.extend(passed);
             }
             let fading = self
                 .fades()
@@ -554,18 +859,29 @@ impl View {
             self.theme = None;
         }
         self.moves.retain(|(_, a)| !a.done(now));
-        self.fresh.retain(|(_, a)| !a.done(now));
+        self.fresh.retain(|f| !f.open.done(now));
+        self.ghosts.retain(|g| !g.fold.open.done(now));
         self.tiles.retain(|(.., a)| !a.done(now));
+        self.glide.take_if(|g| g.tail.done(now));
         self.panel.is_some()
             || self.theme.is_some()
             || waited == Some(false)
             || !self.moves.is_empty()
             || !self.fresh.is_empty()
+            || !self.ghosts.is_empty()
             || !self.tiles.is_empty()
+            || self.glide.is_some()
             || self.fades().any(|(_, a)| !a.done(now))
-            || [&self.stop, &self.star, &self.space, &self.line, &self.float]
-                .iter()
-                .any(|a| !a.done(now))
+            || [
+                &self.stop,
+                &self.star,
+                &self.space,
+                &self.line,
+                &self.float,
+                &self.drift,
+            ]
+            .iter()
+            .any(|a| !a.done(now))
             || self.scrollbar_opacity(now) > 0.0
     }
 }
@@ -574,15 +890,45 @@ impl View {
 mod tests {
     use super::*;
 
-    fn row(hit: Hit) -> Item {
-        Item {
-            hit,
-            rect: Rect::new(0.0, 0.0, 10.0, 10.0),
-            scrolls: true,
+    use crate::app::state::{Command, Event, Favorite, WARM_TABS};
+    use crate::ui::layout::{DEFAULT_WINDOW, Input, MIN_WINDOW, RAIL, compute};
+
+    /// `favorites` favoris et `tabs` onglets ordinaires.
+    fn world(favorites: usize, tabs: usize) -> State {
+        let mut state = State::new(WARM_TABS);
+        for i in 0..tabs {
+            let open = Command::OpenInNewTab(format!("https://s{i}.fr/"));
+            state.update(Event::Command(open));
         }
+        let favorite = |i| Favorite::new(&format!("F{i}"), &format!("https://f{i}.fr/"));
+        state.spaces[0].favorites = (0..favorites).map(favorite).collect();
+        state
     }
-    use crate::app::state::WARM_TABS;
-    use crate::ui::layout::RAIL;
+
+    fn lay(state: &State, size: (f32, f32), fold: f32, scroll: f32) -> Layout {
+        compute(&Input {
+            state,
+            size,
+            fold,
+            sidebar_w: folded(state.sidebar_width, fold),
+            floating: false,
+            scroll,
+            fullscreen: false,
+            address_w: 80.0,
+        })
+    }
+
+    /// Une vue au repos devant `layout`.
+    fn resting_view(layout: &Layout, state: &State) -> View {
+        let mut view = View::new(true);
+        view.flow(layout, layout, state, 0.0);
+        view.frame(layout, 1000.0);
+        view
+    }
+
+    fn at(view: &View, layout: &Layout, hit: Hit, now: f64) -> Rect {
+        view.place(layout.item(hit).unwrap(), now).rect
+    }
 
     #[test]
     fn a_hover_repaints_only_its_own_zone_and_ends_with_a_last_image() {
@@ -689,30 +1035,44 @@ mod tests {
             items: vec![row(1, 0.0), row(2, 36.0)],
             ..Layout::default()
         };
+        let shown = |tab, tint| {
+            let hit = Hit::Tab(tab);
+            Some(Shown { tab, hit, tint })
+        };
         let buttons = |back| [(Hit::Back, back), (Hit::Forward, false), (Hit::Star, true)];
+        let ink = |view: &View, at| {
+            (
+                view.selection(Hit::Tab(1), at),
+                view.selection(Hit::Tab(2), at),
+            )
+        };
         let mut view = View::new(true);
-        view.follow(Some(1), buttons(false), 0.0);
+        view.follow(&layout, shown(1, None), buttons(false), 0.0);
         view.frame(&layout, 500.0);
-        assert_eq!(
-            (view.selection(1, 500.0), view.selection(2, 500.0)),
-            (1.0, 0.0)
-        );
-        view.follow(Some(2), buttons(true), 1000.0);
-        let (left, reached) = (view.selection(1, 1040.0), view.selection(2, 1040.0));
+        assert_eq!(ink(&view, 500.0), (1.0, 0.0));
+        let red = Rgba::default();
+        view.follow(&layout, shown(2, Some(red)), buttons(true), 1000.0);
+        let (left, reached) = ink(&view, 1040.0);
         assert!(left > 0.0 && left < 1.0 && (left + reached - 1.0).abs() < 1e-4);
         assert!((0.0..1.0).contains(&view.usable(Hit::Back, 1040.0)));
-        let (rects, more) = view.frame(&layout, 1180.0);
-        assert!(
-            rects.len() == 2 && !more,
-            "les deux lignes, une dernière fois"
-        );
-        assert_eq!(
-            (view.selection(1, 1180.0), view.selection(2, 1180.0)),
-            (0.0, 1.0)
-        );
-        assert_eq!(view.usable(Hit::Forward, 1180.0), 0.0);
+        // Il part de la première ligne, s'étire vers la seconde, et prend sa couleur en route.
+        let pane = |view: &View, at| view.pane(&layout, at).unwrap();
+        assert_eq!(pane(&view, 1000.0).rect, Rect::new(0.0, 0.0, 240.0, 34.0));
+        let midway = pane(&view, 1060.0);
+        assert!(midway.rect.h > 34.0 && midway.rect.h <= 34.0 + STRETCH);
+        assert!(midway.strength > 0.0 && midway.strength < 1.0);
+        // Un autre choix en chemin repart de là, sans saut.
+        view.follow(&layout, shown(1, None), buttons(true), 1060.0);
+        assert_eq!(pane(&view, 1060.0), midway);
+        view.follow(&layout, shown(2, None), buttons(true), 1100.0);
+        assert!(view.frame(&layout, 1300.0).1);
+        let (rects, more) = view.frame(&layout, 1500.0);
+        assert!(!rects.is_empty() && !more, "une dernière fois, en place");
+        assert_eq!(pane(&view, 1500.0).rect, Rect::new(0.0, 36.0, 240.0, 34.0));
+        assert_eq!(ink(&view, 1500.0), (0.0, 1.0));
+        assert_eq!(view.usable(Hit::Forward, 1500.0), 0.0);
         // Répéter le même état ne relance rien.
-        view.follow(Some(2), buttons(true), 2000.0);
+        view.follow(&layout, shown(2, None), buttons(true), 2000.0);
         assert_eq!(view.frame(&layout, 2000.0), (vec![], false));
     }
 
@@ -765,7 +1125,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_slide_to_their_new_place_and_a_new_tab_fades_in() {
+    fn a_row_opens_and_closes_while_the_others_make_room() {
         let list = |rows: &[(TabId, f32)]| Layout {
             items: rows
                 .iter()
@@ -777,16 +1137,121 @@ mod tests {
                 .collect(),
             ..Layout::default()
         };
-        let (one, two) = (list(&[(1, 0.0)]), list(&[(2, 0.0), (1, 38.0)]));
-        let mut view = View::new(true);
-        view.flow(&one, &two, &[], 0.0);
-        assert_eq!(view.row(&row(Hit::Tab(1)), 0.0), (-38.0, 1.0));
-        assert_eq!(view.row(&row(Hit::CloseTab(2)), 0.0), (0.0, 0.0));
+        let mut state = State::new(WARM_TABS);
+        let id = state.active_id().unwrap_or(1);
+        let (other, mut view) = (id + 1000, View::new(true));
+        let (one, two) = (list(&[(other, 0.0)]), list(&[(id, 0.0), (other, 38.0)]));
+        let at = |view: &View, layout: &Layout, tab, now| {
+            view.place(layout.item(Hit::Tab(tab)).unwrap(), now)
+        };
+        view.flow(&two, &two, &state, 0.0);
+        view.flow(&one, &two, &state, 0.0);
+        assert_eq!(at(&view, &two, other, 0.0).rect.y, 0.0);
+        let new = at(&view, &two, id, 0.0);
+        assert!(new.folds && new.rect.h == 0.0 && new.opacity == 0.0);
+        // La ligne d'en dessous suit exactement le bas de celle qui s'ouvre.
+        let gap = |now| at(&view, &two, other, now).rect.y - at(&view, &two, id, now).rect.bottom();
+        assert!((0.0..=2.0).contains(&gap(70.0)) && (gap(400.0) - 2.0).abs() < 1e-3);
         // Refermé en cours de route : la ligne repart d'où elle est, sans saut.
-        let midway = 38.0 + view.row(&row(Hit::Tab(1)), 80.0).0;
-        view.flow(&two, &one, &[], 80.0);
-        assert!((view.row(&row(Hit::Tab(1)), 80.0).0 - midway).abs() < 1e-3);
+        let midway = at(&view, &two, other, 80.0).rect.y;
+        state.update(Event::Command(Command::NewTab));
+        state.update(Event::Command(Command::CloseTab(id)));
+        view.flow(&two, &one, &state, 80.0);
+        assert!((at(&view, &one, other, 80.0).rect.y - midway).abs() < 1e-3);
+        assert_eq!(
+            view.ghosts(&one, 100.0).count(),
+            usize::from(state.leaving(id).is_some())
+        );
         assert!(view.tick(200.0) && !view.tick(400.0));
-        assert_eq!(view.row(&row(Hit::Tab(1)), 400.0), (0.0, 1.0));
+        assert_eq!(at(&view, &one, other, 400.0).rect.y, 0.0);
+        assert_eq!(view.ghosts(&one, 400.0).count(), 0);
+    }
+
+    #[test]
+    fn favourites_of_a_folded_sidebar_scroll_with_the_list() {
+        let mut state = world(6, 20);
+        state.sidebar = SidebarMode::Rail;
+        let [top, down] = [0.0, 48.0].map(|scroll| lay(&state, DEFAULT_WINDOW, 1.0, scroll));
+        let mut view = resting_view(&top, &state);
+        view.wheel(48.0, false, 1000.0);
+        view.flow(&top, &down, &state, 1000.0);
+        let gap = |view: &View, l: &Layout, now| {
+            at(view, l, Hit::NewTab, now).y - at(view, l, Hit::Favorite(5), now).bottom()
+        };
+        for now in [1000.0, 1040.0, 1400.0] {
+            assert_eq!(gap(&view, &down, now), gap(&view, &top, 1.0));
+        }
+        let start = at(&view, &down, Hit::Favorite(5), 1000.0);
+        assert_eq!(Some(start), top.rect(Hit::Favorite(5)));
+    }
+
+    #[test]
+    fn a_selector_hidden_by_the_scroll_does_not_cross_the_header() {
+        let state = world(6, 30);
+        let ids = state.space().order();
+        let shown = |at: usize| {
+            let (tab, tint) = (ids[at], None);
+            Some(Shown { tab, hit: Hit::Tab(tab), tint })
+        };
+        let usable = [(Hit::Back, false), (Hit::Forward, false), (Hit::Star, true)];
+        // Le premier onglet est caché, puis à moitié caché.
+        for scroll in [150.0, 60.0] {
+            let layout = lay(&state, DEFAULT_WINDOW, 0.0, scroll);
+            let mut view = resting_view(&layout, &state);
+            view.follow(&layout, shown(0), usable, 1000.0);
+            view.frame(&layout, 2000.0);
+            view.follow(&layout, shown(10), usable, 2000.0);
+            for now in (0..400).step_by(16) {
+                let pane = view.pane(&layout, 2000.0 + f64::from(now)).unwrap();
+                assert!(pane.seen().h == 0.0 || pane.seen().y >= layout.list.y);
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_interrupted_while_it_moves_does_not_jump() {
+        let mut state = world(0, 4);
+        let ids = state.space().order();
+        let layout = |state: &State| lay(state, DEFAULT_WINDOW, 0.0, 0.0);
+        let before = layout(&state);
+        let mut view = resting_view(&before, &state);
+        // Deux onglets fermés de suite.
+        state.update(Event::Closed(ids[0]));
+        let one = layout(&state);
+        view.flow(&before, &one, &state, 1000.0);
+        let seen = at(&view, &one, Hit::Tab(ids[1]), 1080.0).y;
+        state.update(Event::Closed(ids[1]));
+        let two = layout(&state);
+        view.flow(&one, &two, &state, 1080.0);
+        let ghost = |view: &View, layout: &Layout, id, now| {
+            let mut ghosts = view.ghosts(layout, now);
+            ghosts.find(|(tab, _)| tab.id == id).unwrap().1.rect
+        };
+        assert!((ghost(&view, &two, ids[1], 1080.0).y - seen).abs() < 0.01);
+        // Un groupe replié puis déplié aussitôt.
+        state.update(Event::Command(Command::NewGroup(ids[2])));
+        state.update(Event::Command(Command::Activate(ids[3])));
+        let group = state.space().groups[0].id;
+        let open = layout(&state);
+        let mut view = resting_view(&open, &state);
+        state.update(Event::Command(Command::ToggleGroup(group)));
+        let shut = layout(&state);
+        view.flow(&open, &shut, &state, 1000.0);
+        let left = ghost(&view, &shut, ids[2], 1060.0).h;
+        state.update(Event::Command(Command::ToggleGroup(group)));
+        view.flow(&shut, &open, &state, 1060.0);
+        let again = at(&view, &open, Hit::Tab(ids[2]), 1060.0).h;
+        assert!(left > 1.0 && (again - left).abs() < 0.01, "{left} {again}");
+    }
+
+    #[test]
+    fn the_tools_stay_clickable_while_the_sidebar_folds() {
+        let state = world(12, 3);
+        for step in 0..=20 {
+            let layout = lay(&state, MIN_WINDOW, step as f32 / 20.0, 0.0);
+            let tool = layout.rect(Hit::History).unwrap();
+            let (x, y) = (tool.x + tool.w / 2.0, tool.y + tool.h / 2.0);
+            assert_eq!(layout.hit(x, y), Some(Hit::History));
+        }
     }
 }

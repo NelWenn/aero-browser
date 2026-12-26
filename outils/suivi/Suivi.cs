@@ -325,7 +325,7 @@ public class Fenetre
         {
             if (saisie.Text.Trim() != "" && MessageBox.Show(w, "Ton retour n'est pas encore envoyé. Fermer quand même ?", "AERO Suivi", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) e.Cancel = true;
         };
-        // Les fichiers sont sur le partage du Mac, où Windows n'annonce pas les changements : relecture toutes les 3 s.
+        // Sur un partage réseau, Windows n'annonce pas les changements : relecture toutes les 3 s.
         var minuteur = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         minuteur.Tick += delegate { Actualiser(); };
         minuteur.Start();

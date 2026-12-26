@@ -7,7 +7,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -15,15 +15,18 @@ use std::sync::{Mutex, PoisonError};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyWindow, IsWindow, PostMessageW};
 
+use super::icons;
 use super::keeper::{self, Keeper};
 use super::prefs::{self, Prefs};
 use super::state::{
-    Command, Effect, Event, Favorite, Flight, Life, SidebarMode, State, Tab, TabId, warm_tabs,
+    Command, Effect, Event, Favicon, Favorite, Flight, Life, SidebarMode, State, Tab, TabId, warm_tabs,
 };
 use crate::engine::downloads::{self, Downloads};
+use crate::engine::handler::revive;
 use crate::engine::scheme::Pages;
 use crate::engine::tabs::Tabs;
 use crate::import;
+use crate::lang::{self, tr};
 use crate::logging::span;
 use crate::navigation::{Page, normalize_user_input, set_engine};
 use crate::pages::{self, Link, Snapshot, VISIBLE_RECENTS};
@@ -31,9 +34,10 @@ use crate::settings::AeroSettings;
 use crate::ui::layout::Hit;
 use crate::ui::theme::{Palette, Rgba, set_tint};
 use crate::ui::tips::enabled;
+use crate::ui::view::Shown;
 use crate::update::fetch::Updater;
 use crate::window::popup::Popup;
-use crate::window::util::{french, memory_gb, now, system_dark, utc_offset};
+use crate::window::util::{country, french, memory_gb, system_dark, utc_offset};
 use crate::window::{MainWindow, system, win32};
 use crate::{log_debug, log_info, log_warn};
 
@@ -44,6 +48,7 @@ const LIBRARY_FILE: &str = "bookmarks.txt";
 /// Au-delà, ce n'est pas un export de favoris.
 const MAX_LIBRARY: u64 = 50 * 1024 * 1024;
 const FILES: [&str; 3] = [SESSION_FILE, HISTORY_FILE, LIBRARY_FILE];
+const ICONS_FILE: &str = "icons.bin";
 
 /// Travail confié par un autre thread, exécuté sur celui de l'interface.
 type Errand = Box<dyn FnOnce(&App) + Send>;
@@ -88,6 +93,8 @@ pub struct App {
     due: Cell<bool>,
     /// Session, historique et favoris rangés déjà sur le disque.
     saved: RefCell<[String; 3]>,
+    /// Sites et images de `icons.bin`.
+    icons: RefCell<Vec<(String, u64)>>,
 }
 
 thread_local! {
@@ -133,7 +140,9 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
     state.options = prefs.options;
     set_engine(prefs.options.engine);
     set_tint(state.tint());
+    state.settle(&country());
     let mut saved: [String; 3] = Default::default();
+    let mut kept = Vec::new();
     if settings.demo {
         state.seed_demo();
     } else {
@@ -141,6 +150,8 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
             *text = std::fs::read_to_string(prefs_path.with_file_name(name)).unwrap_or_default();
         }
         let restored = state.restore(&saved[0]);
+        kept = load_icons(&prefs_path);
+        state.give_icons(&kept);
         state.restore_visits(&saved[1]);
         state.restore_library(&saved[2]);
         log_info!(
@@ -150,6 +161,7 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
         );
     }
     let last = state.active_id();
+    let sample = state.space().tabs.get(1).map(|t| t.id);
     let dark = state.dark();
     let folder = prefs_path.parent().filter(|_| !settings.demo);
     let keeper = Keeper::load(folder);
@@ -172,6 +184,7 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
         keep: !settings.demo,
         due: Cell::new(false),
         saved: RefCell::new(saved),
+        icons: RefCell::new(marks(&kept)),
     });
     APP.with_borrow_mut(|slot| *slot = Some(Rc::clone(&app)));
     win32::set_dark_frame(app.window.hwnd, dark);
@@ -185,7 +198,7 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
         .and_then(normalize_user_input)
     {
         Some(url) => Command::OpenInNewTab(url),
-        None if settings.demo => Command::ActivateIndex(1),
+        None if settings.demo => sample.map_or(Command::NewTab, Command::Activate),
         None if newcomer => Command::OpenPage(Page::Welcome),
         None => last.map_or(Command::NewTab, Command::Activate),
     };
@@ -193,6 +206,19 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
     command(first);
     app.window.open(prefs.window.is_some_and(|w| w.maximized));
     Ok(())
+}
+
+fn load_icons(prefs_path: &Path) -> Vec<(String, Rc<Favicon>)> {
+    let _span = span("icons");
+    let bytes = icons::load(&prefs_path.with_file_name(ICONS_FILE));
+    let icon = |(key, png): (&str, &[u8])| Some((key.to_string(), Rc::new(revive(png)?)));
+    icons::read(&bytes).into_iter().filter_map(icon).collect()
+}
+
+/// Ce qui distingue une liste d'icônes d'une autre, sans garder leurs images.
+fn marks(icons: &[(String, Rc<Favicon>)]) -> Vec<(String, u64)> {
+    let mark = |(key, icon): &(String, Rc<Favicon>)| (key.clone(), icon.id);
+    icons.iter().map(mark).collect()
 }
 
 /// Le dernier navigateur est fermé : détruit la fenêtre et quitte la boucle de messages.
@@ -285,27 +311,17 @@ impl App {
         self.queue.borrow_mut().pop_front()
     }
 
-    /// Un message d'AERO, dans la langue de la page qu'il recouvre : seul l'accueil en a deux.
-    pub fn message(&self, text: &'static str) -> &'static str {
-        let page = self.state.borrow().active().and_then(Tab::page);
-        if french() && page == Some(Page::Welcome) {
-            pages::french::message(text)
-        } else {
-            text
-        }
-    }
-
     fn look(&self) -> Before {
         let state = self.state.borrow();
         let dark = state.dark();
         Before {
-            palette: self.window.view.borrow().palette(dark, now()),
+            palette: self.window.view.borrow().palette(dark, self.window.time()),
             dark,
             sidebar: state.sidebar,
             space: state.current,
-            hue: (self.window.view.borrow()).hue(state.tint()[usize::from(dark)], now()),
+            hue: (self.window.view.borrow()).hue(state.tint()[usize::from(!dark)], self.window.time()),
             active: state.active_id(),
-            starred: state.active().is_some_and(|t| state.is_favorite(&t.url)),
+            starred: state.favored(),
             blank: state.active().is_some_and(Tab::is_blank),
         }
     }
@@ -360,10 +376,24 @@ impl App {
         }
         let progress = matches!(event, Event::Download { .. });
         let ready = match event {
-            Event::Loading { tab, loading: false, .. } => Some(tab),
+            Event::Loading {
+                tab,
+                loading: false,
+                ..
+            } => Some(tab),
             _ => None,
         };
-        let favorites = || self.state.borrow().space().favorites.clone();
+        // Sans son onglet : l'ouvrir ou le fermer ne change rien aux pages qui le montrent.
+        let favorites = || {
+            let state = self.state.borrow();
+            let shown = |f: &Favorite| (f.title.clone(), f.url.clone());
+            state
+                .space()
+                .favorites
+                .iter()
+                .map(shown)
+                .collect::<Vec<_>>()
+        };
         let sorted = matches!(event, Event::Command(_)).then(favorites);
         match &event {
             Event::UnloadPrompt(_) | Event::Stays(_) | Event::Unclaimed(_) => {}
@@ -373,7 +403,7 @@ impl App {
                 let due = state.all_tabs().filter(|t| t.busy() && !t.loading);
                 damage.tabs.extend(due.map(|t| t.id));
             }
-            Event::Probed { .. } => {}
+            Event::Probed { .. } | Event::Heard(_) | Event::Draft(_) => {}
             Event::Icon { tab, .. } => {
                 damage.tabs.push(*tab);
                 damage.favorites = true;
@@ -394,7 +424,7 @@ impl App {
         for effect in effects {
             match effect {
                 Effect::Park(tab) => damage.tabs.push(tab),
-                Effect::Probe { .. } | Effect::Refresh(_) => {}
+                Effect::Probe { .. } | Effect::Refresh(_) | Effect::Return { .. } => {}
                 _ => damage.all = true,
             }
             match effect {
@@ -429,7 +459,7 @@ impl App {
     }
 
     fn animate_change(&self, before: &Before, after: &Before, tinted: bool) {
-        let time = now();
+        let time = self.window.time();
         let width = self.state.borrow().sidebar_width;
         let mut view = self.window.view.borrow_mut();
         if before.dark != after.dark || tinted {
@@ -461,7 +491,9 @@ impl App {
             Effect::Close { tab, force } => self.tabs.close(self, tab, force),
             Effect::Park(tab) => self.tabs.park(self, tab),
             Effect::Probe { tab, leaving } => self.tabs.probe(tab, leaving),
+            Effect::Return { tab, spot } => self.tabs.bring_back(tab, spot),
             Effect::FlightChanged => self.set_flight(),
+            Effect::LanguageChanged => self.set_language(),
             Effect::Load { tab, url } => {
                 // Un état de chargement encore en file décrit la navigation que celle-ci remplace.
                 let stale = |e: &Event| matches!(e, Event::Loading { tab: t, .. } if *t == tab);
@@ -491,19 +523,34 @@ impl App {
                 );
             }
             Effect::ImportFile => {
-                let what = (self.message("Choose an exported bookmarks file"), "", ".html");
+                let what = (
+                    tr("Choose an exported bookmarks file"),
+                    "",
+                    ".html",
+                );
                 self.tabs.pick(what, false, |app, path| {
                     let read = move || {
                         let small = std::fs::metadata(&path).ok()?.len() <= MAX_LIBRARY;
                         let bytes = small.then(|| std::fs::read(&path).ok()).flatten()?;
                         Some(import::html_bookmarks(&String::from_utf8_lossy(&bytes)))
                     };
-                    app.work(read, |app, haul| app.post(Event::Imported { source: None, haul }));
+                    app.work(read, |app, haul| {
+                        app.post(Event::Imported { source: None, haul })
+                    });
                 });
             }
             Effect::Toast(text) => win32::notice(self, text),
             Effect::CloseAll => self.tabs.close_all(self),
             Effect::Raise => win32::raise(self),
+        }
+    }
+
+    /// Prend la langue choisie. La suite d'événements en cours redessine la fenêtre, son titre et
+    /// ce qui se prépare d'avance ; les pages internes ouvertes sont réécrites ici.
+    fn set_language(&self) {
+        lang::choose(self.state.borrow().options.language, french());
+        for tab in self.internal_tabs() {
+            self.refresh_page(tab);
         }
     }
 
@@ -521,11 +568,22 @@ impl App {
 
     /// Accorde la coque au modèle, une seule fois par série d'événements.
     fn sync(&self, previous: Option<TabId>, damage: Damage) {
-        let (active, loading, usable, title) = {
+        let (active, shown, loading, usable, title) = {
             let state = self.state.borrow();
             let usable = |hit| (hit, enabled(&state, hit));
+            let shown = |tab: &Tab| {
+                let hit = Hit::of(&state, tab.id);
+                // Une tuile garde l'icône de son favori, où que soit allée sa page.
+                let tint = match hit {
+                    Hit::Favorite(index) => state.space().favorites[index].tint(),
+                    _ => tab.tint(),
+                };
+                let tab = tab.id;
+                Shown { tab, hit, tint }
+            };
             (
                 state.active_id(),
+                state.active().map(shown),
                 state.active().is_some_and(|t| t.loading),
                 [Hit::Back, Hit::Forward, Hit::Star].map(usable),
                 win32::window_title(&state),
@@ -536,8 +594,8 @@ impl App {
             if active != previous {
                 view.reset_loading(loading);
             }
-            view.set_loading(loading, now());
-            view.follow(active, usable, now());
+            view.set_loading(loading, self.window.time());
+            view.follow(&self.window.layout.borrow(), shown, usable, self.window.time());
         }
         self.window.set_title(&title);
         win32::relayout(self);
@@ -554,10 +612,10 @@ impl App {
         if damage.all {
             self.window.invalidate_all();
         } else {
-            damage
-                .tabs
-                .iter()
-                .for_each(|&tab| self.window.invalidate_hit(Hit::Tab(tab)));
+            damage.tabs.iter().for_each(|&tab| {
+                let hit = Hit::of(&self.state.borrow(), tab);
+                self.window.invalidate_hit(hit);
+            });
             if damage.tabs.iter().any(|&tab| Some(tab) == active) {
                 self.window.invalidate_toolbar();
             }
@@ -579,6 +637,7 @@ impl App {
         };
         Snapshot {
             dark: state.dark(),
+            french: lang::french(),
             favorites: state.space().favorites.iter().map(link).collect(),
             history: state
                 .history
@@ -607,7 +666,6 @@ impl App {
             folder: downloads::folder().to_string_lossy().into_owned(),
             key: self.key.clone(),
             offset: utc_offset(),
-            french: french(),
             ..self.newtab_data()
         }
     }
@@ -629,7 +687,11 @@ impl App {
     pub fn look_around(&self) {
         self.work(
             || {
-                let folder = |name| std::env::var_os(name).map(PathBuf::from).unwrap_or_default();
+                let folder = |name| {
+                    std::env::var_os(name)
+                        .map(PathBuf::from)
+                        .unwrap_or_default()
+                };
                 let mut found = import::find(&folder("LOCALAPPDATA"), &folder("APPDATA"));
                 for profile in &mut found {
                     if let Some(icon) = system::program_icon(profile.browser.program()) {
@@ -680,10 +742,16 @@ impl App {
         let url = {
             let state = self.state.borrow();
             let ready = |t: &&Tab| t.life == Life::Live;
-            state.tab(tab).filter(ready).map(|t| t.url.clone())
+            (state.tab(tab).filter(ready)).map(|t| (!t.failed).then(|| t.url.clone()))
         };
+        // Un onglet en échec garde l'adresse du site : sa page d'erreur a la sienne.
+        let url = url.and_then(|url| url.or_else(|| self.tabs.internal_url(tab)));
         // Pas encore là, elle est servie avec les données d'avant : à refaire à son arrivée.
-        if self.arriving.get().is_some_and(|(arriving, _)| arriving == tab) {
+        if self
+            .arriving
+            .get()
+            .is_some_and(|(arriving, _)| arriving == tab)
+        {
             self.arriving.set(Some((tab, true)));
         }
         let script = url.and_then(|url| pages::patch(&url, &self.snapshot()));
@@ -752,6 +820,27 @@ impl App {
                     log_warn!("session_save_failed", kind = format!("{:?}", error.kind()));
                 }
             }
+        }
+        self.save_icons();
+    }
+
+    /// Écrit les icônes quand la session gagne ou perd un site. Une image qui change pour un même
+    /// site attend la fermeture : un site qui anime la sienne ferait réécrire le fichier sans fin.
+    fn save_icons(&self) {
+        let latest = self.state.borrow().icons();
+        let mut saved = self.icons.borrow_mut();
+        let closing = self.tabs.quitting();
+        let new = marks(&latest);
+        let same = |((site, id), (key, new)): (&(String, u64), &(String, u64))| {
+            site == key && (id == new || !closing)
+        };
+        if saved.len() == new.len() && saved.iter().zip(&new).all(same) {
+            return;
+        }
+        let content = icons::write(latest.iter().map(|(key, icon)| (key.as_str(), &icon.png[..])));
+        match prefs::write(&self.prefs_path.with_file_name(ICONS_FILE), content) {
+            Ok(()) => *saved = new,
+            Err(error) => log_warn!("icons_save_failed", kind = format!("{:?}", error.kind())),
         }
     }
 

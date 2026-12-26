@@ -172,6 +172,9 @@ pub struct Vault {
     next: u32,
 }
 
+/// Nom d'un mot de passe créé par AERO tant que le formulaire n'est pas parti. Le coffre le garde
+/// tel quel : il n'est traduit que pour être montré.
+pub const DRAFT: &str = "New password";
 /// Première ligne du fichier : une version inconnue n'est ni lue ni remplacée.
 const HEADER: &str = "aero-passwords 1";
 

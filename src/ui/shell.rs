@@ -3,12 +3,16 @@
 //!
 //! Lit le modèle et la géométrie, ne décide de rien : aucun état n'est modifié ici.
 
+use super::glass::{Pane, ROW_TINT, grain_opacity};
 use super::icons::Icon;
-use super::layout::{DIVIDER, Hit, INDENT, Item, Layout, PAD, PAGE_RADIUS, Rect};
+use super::layout::{DIVIDER, Hit, INDENT, Item, Layout, PAD, PAGE_RADIUS, Rect, SPILL};
 use super::render::{Align, Canvas, Font, Gfx, IconStyle};
-use super::theme::{CLOSE, Palette, Rgba, WorkspaceColor, backdrop, rgba};
-use super::view::View;
+use super::theme::{
+    CLOSE, Palette, RISE, Rgba, WHITE, WorkspaceColor, backdrop, high_contrast, light, rgba,
+};
+use super::view::{Placed, View};
 use crate::app::state::{Download, Flight, Life, State, Tab, TabId, Trust};
+use crate::lang::tr;
 use crate::navigation::{display_parts, keep_end};
 
 const SPACE: Font = Font::new(12.5, 650).tracked(-3);
@@ -20,8 +24,6 @@ const DOMAIN: Font = Font::new(13.0, 500).tracked(-2);
 /// Symboles des boutons de fenêtre.
 const GLYPH: Font = Font::symbol(10.0);
 const DISABLED: f32 = 0.35;
-/// Opacité du grain quand la glissière est au bout.
-const GRAIN: f32 = 0.16;
 
 pub struct Scene<'a> {
     pub state: &'a State,
@@ -30,18 +32,6 @@ pub struct Scene<'a> {
     /// Windows floute le bureau derrière la fenêtre.
     pub glass: bool,
     pub now: f64,
-}
-
-/// Rayon des surfaces de survol et de focus de chaque zone.
-fn radius(hit: Hit) -> f32 {
-    match hit {
-        Hit::Tab(_) | Hit::NewTab | Hit::Group(_) => 11.0,
-        Hit::Favorite(_) => 13.0,
-        Hit::Minimize | Hit::Maximize | Hit::Close => 4.0,
-        Hit::Space | Hit::AddTab => 10.0,
-        Hit::History | Hit::Downloads | Hit::Settings | Hit::Flight => 10.0,
-        _ => 9.0,
-    }
 }
 
 /// Milieu des icônes de la sidebar, depuis le bord de leur zone.
@@ -70,7 +60,7 @@ const PROMPT: &str = "Search or enter an address";
 /// Largeur de ce texte.
 pub fn address_width(gfx: &Gfx, state: &State) -> f32 {
     let text = address(state);
-    gfx.measure(text.as_deref().unwrap_or(PROMPT), DOMAIN)
+    gfx.measure(text.as_deref().unwrap_or(tr(PROMPT)), DOMAIN)
         .ceil()
 }
 
@@ -96,9 +86,9 @@ pub fn loading(scene: &Scene, floating: bool) -> Loading {
     let ring = |item: &Item| {
         let Hit::Tab(id) = item.hit else { return None };
         state.tab(id).filter(|tab| tab.busy())?;
-        let (dy, opacity) = view.row(item, scene.now);
-        let at = (item.rect.x + COLUMN, item.rect.center().1 + dy - top);
-        Some((at, opacity * fade))
+        let row = view.place(item, scene.now);
+        let at = (row.rect.x + COLUMN, row.rect.center().1 - top);
+        Some((at, row.opacity * fade))
     };
     let line = view.line_opacity(scene.now);
     Loading {
@@ -122,17 +112,41 @@ struct Painter<'a> {
     s: &'a Scene<'a>,
     p: Palette,
     dark: bool,
+    /// Vol plané ou contraste élevé : des aplats opaques, sans lumière ni grain.
+    flat: bool,
     dirty: Rect,
+}
+
+/// Dessine une surface sélectionnée : seul endroit où cela se décide. `tint` : couleur du site ;
+/// sans elle, le verre reste blanc. `strength` : sa force, `ROW_TINT` derrière un titre.
+fn selection(
+    c: &Canvas,
+    p: &Palette,
+    rect: Rect,
+    radius: f32,
+    tint: Option<Rgba>,
+    strength: f32,
+    opacity: f32,
+) {
+    c.pane(rect, radius, Pane::Selected, opacity);
+    if let Some(site) = tint {
+        c.pane(rect, radius, Pane::Site(site), strength * opacity);
+    }
+    c.ring(rect, radius, 1.0, p.popover_border.fade(opacity));
 }
 
 impl<'a> Painter<'a> {
     fn new(c: &'a Canvas<'a>, scene: &'a Scene<'a>, dirty: Rect) -> Self {
         let dark = scene.state.dark();
+        let p = scene.view.palette(dark, scene.now);
+        let flat = scene.state.options.flight == Flight::Glide || high_contrast();
+        c.set_glass(p.night(), flat);
         Self {
             c,
             s: scene,
-            p: scene.view.palette(dark, scene.now),
+            p,
             dark,
+            flat,
             dirty,
         }
     }
@@ -156,26 +170,39 @@ pub fn paint_floating(c: &Canvas, scene: &Scene, dirty: Rect) {
     let (p, r) = (&painter.p, scene.layout.sidebar);
     painter.halo(r, PAGE_RADIUS, 18, p.page_shadow.fade(1.6));
     // Posée sur la page, elle est opaque.
-    let [top, bottom] = painter.backdrop(false);
-    c.gradient(r, PAGE_RADIUS, 160.0, &[(0.0, top), (1.0, bottom)]);
-    painter.grain(r, PAGE_RADIUS);
+    painter.glass(r, PAGE_RADIUS, false);
+    c.edge(r, PAGE_RADIUS);
     c.ring(r, PAGE_RADIUS, 1.0, p.popover_border);
     painter.sidebar();
 }
 
 impl Painter<'_> {
     fn visible(&self, r: Rect) -> bool {
-        // Marge de 6 px : ombres et anneaux débordent des rectangles.
-        let (r, d) = (r.inset(-6.0, -6.0), self.dirty);
-        r.w > 12.0 && r.x < d.right() && r.right() > d.x && r.y < d.bottom() && r.bottom() > d.y
+        // Ombres et anneaux débordent des rectangles.
+        let (r, d) = (r.inset(-SPILL, -SPILL), self.dirty);
+        r.w > 2.0 * SPILL
+            && r.x < d.right()
+            && r.right() > d.x
+            && r.y < d.bottom()
+            && r.bottom() > d.y
     }
 
     fn glow(&self, hit: Hit) -> f32 {
         self.s.view.glow(hit, self.s.now)
     }
 
-    fn selection(&self, tab: &Tab) -> f32 {
-        self.s.view.selection(tab.id, self.s.now)
+    /// Dessine une zone à sa place du moment, et rien au-delà tant qu'elle s'ouvre.
+    fn placed(&self, item: &Item, at: Placed, draw: impl Fn(&Item)) {
+        let item = Item {
+            rect: at.rect,
+            ..*item
+        };
+        if self.visible(item.rect) {
+            self.c.faded(at.opacity, |c| match at.folds {
+                true => c.clipped(item.rect, |_| draw(&item)),
+                false => draw(&item),
+            });
+        }
     }
 
     /// Zones fixes de la sidebar ou de la barre.
@@ -186,15 +213,17 @@ impl Painter<'_> {
         };
         // Le favori glissé passe devant les autres.
         let held = |i: &&Item| self.held(i.hit);
+        let floor = self.s.layout.list.bottom();
         for item in items().filter(|i| !held(i)).chain(items().filter(held)) {
-            let (mut item, mut opacity) = (*item, 1.0);
-            if let Hit::Favorite(index) = item.hit {
-                let ((dx, dy), fade) = self.s.view.tile(index, item.rect, self.s.now);
-                (item.rect.x, item.rect.y) = (item.rect.x + dx, item.rect.y + dy);
-                opacity = fade;
-            }
-            if self.visible(item.rect) {
-                self.c.faded(opacity, |_| self.item(&item));
+            let at = self.s.view.place(item, self.s.now);
+            let draw = || self.placed(item, at, |item| self.item(item));
+            // Sidebar qui se replie : un favori sans place dans la liste ne passe pas sur les outils.
+            let tile = matches!(item.hit, Hit::Favorite(_)) && !held(&item);
+            if tile && at.rect.bottom() > floor {
+                let h = (floor - at.rect.y).max(0.0);
+                self.c.clipped(Rect { h, ..at.rect }, |_| draw());
+            } else {
+                draw();
             }
         }
         if let Some((tab, at)) = self.s.view.adding.filter(|_| sidebar) {
@@ -206,6 +235,8 @@ impl Painter<'_> {
     fn sidebar(&self) {
         let fade = self.s.view.sidebar_opacity(self.s.now);
         self.c.faded(fade, |_| {
+            self.hint();
+            self.selector();
             self.list();
             self.fixed(true);
         });
@@ -215,13 +246,49 @@ impl Painter<'_> {
         matches!(hit, Hit::Favorite(index) if self.s.view.holds(index))
     }
 
+    /// Sélecteur, sous les lignes et les tuiles. Ce que la souris tient emporte le sien.
+    fn selector(&self) {
+        let view = self.s.view;
+        let hit = Hit::active(self.s.state);
+        if hit.is_some_and(|hit| self.lifted(hit)) {
+            return;
+        }
+        let Some(pane) = view.pane(self.s.layout, self.s.now) else {
+            return;
+        };
+        if self.visible(pane.rect) {
+            let (rect, radius, opacity) = (pane.rect, pane.radius, pane.opacity);
+            self.c.clipped(pane.clip, |c| {
+                selection(c, &self.p, rect, radius, Some(pane.tint), pane.strength, opacity);
+            });
+        }
+    }
+
+    /// Vrai pour l'onglet ou le favori que la souris tient.
+    fn lifted(&self, hit: Hit) -> bool {
+        let row = self.s.view.drag.map(|(tab, _)| Hit::Tab(tab));
+        row == Some(hit) || self.held(hit)
+    }
+
+    /// Encre d'une ligne ou d'une tuile : 0 au repos, 1 sélectionnée ou tenue.
+    fn raised(&self, hit: Hit) -> f32 {
+        if self.lifted(hit) {
+            1.0
+        } else {
+            self.s.view.selection(hit, self.s.now)
+        }
+    }
+
     /// Onglet sur le point de devenir un favori : sa tuile suit la souris dans la grille.
     fn arriving(&self, tab: TabId, (x, y): (f32, f32)) {
         let (c, p, grid) = (self.c, &self.p, self.s.layout.favorites);
         let Some(tab) = self.s.state.tab(tab) else {
             return;
         };
-        c.ring(grid.inset(-3.0, -3.0), 16.0, 2.0, p.accent);
+        // La grille s'éclaire : l'onglet peut y être lâché.
+        let (place, corner) = (grid.inset(-4.0, -4.0), 17.0);
+        c.pane(place, corner, Pane::Hover, 1.0);
+        c.ring(place, corner, 1.0, p.popover_border);
         let (w, h) = (54.0, 46.0);
         let r = Rect::new(
             (x - w / 2.0).min(grid.right() - w).max(grid.x),
@@ -229,9 +296,9 @@ impl Painter<'_> {
             w,
             h,
         );
-        c.soft_shadow(r, 13.0, 2.0, p.tab_shadow);
+        // Opaque : il passe devant les autres favoris.
         c.round(r, 13.0, p.raised);
-        c.ring(r, 13.0, 1.0, p.popover_border);
+        selection(c, p, r, 13.0, tab.tint(), 1.0, 1.0);
         self.tab_icon(tab, r.centered(20.0), 6.0, 10.0);
     }
 
@@ -240,27 +307,43 @@ impl Painter<'_> {
         (1.0 - 2.0 * self.s.layout.fold).max(0.0)
     }
 
-    /// Couleurs du fond, de haut en bas, teintées par l'espace.
-    fn backdrop(&self, glass: bool) -> [Rgba; 2] {
-        let hue = self.s.state.tint()[usize::from(self.dark)];
-        let hue = self.s.view.hue(hue, self.s.now);
-        let clarity = self.s.state.options.look.clarity;
-        backdrop(&self.p, hue, self.dark, glass.then_some(clarity))
-    }
-
-    /// Grain choisi dans les Paramètres, posé sur un fond.
-    fn grain(&self, r: Rect, radius: f32) {
-        let grain = f32::from(self.s.state.options.look.grain) / 100.0;
-        self.c.grain(r, radius, grain * GRAIN);
+    /// Feuille de verre teintée par l'espace, éclairée d'en haut, avec le grain choisi dans les
+    /// Paramètres. `clear` : Windows floute ce qui est derrière.
+    fn glass(&self, r: Rect, radius: f32, clear: bool) {
+        /// Portée des deux nappes de lumière.
+        const REACH: f32 = 420.0;
+        let (c, look, r) = (self.c, self.s.state.options.look, self.c.snap(r));
+        let base = backdrop(&self.p, clear.then_some(look.clarity));
+        // Le sombre prend la couleur profonde de l'espace, le clair la plus douce.
+        let tint = self.s.state.tint();
+        let hues = |dark: bool| self.s.view.hues(tint[usize::from(!dark)], self.s.now);
+        if self.flat {
+            let [(from, _), (to, part)] = hues(self.dark);
+            c.round(r, radius, base.lerp(from.lerp(to, part), 0.16));
+            return;
+        }
+        c.round(r, radius, base);
+        c.themes(|c, dark| {
+            let [rise, lamp, halo] = light(dark, base.a);
+            for (hue, part) in hues(dark).into_iter().filter(|(_, part)| *part > 0.0) {
+                let stops = [(0.0, hue.fade(RISE)), (1.0, hue)];
+                c.faded(part * rise, |c| c.gradient(r, radius, 160.0, &stops));
+                let low = (r.x + 60.0, r.bottom() + 60.0);
+                c.pool(r, radius, low, REACH, hue.fade(part * halo));
+            }
+            let high = (r.x + 110.0, r.y - 60.0);
+            c.pool(r, radius, high, REACH, WHITE.fade(lamp));
+            c.grain(r, radius, dark, grain_opacity(dark, look.grain));
+        });
     }
 
     /// Ombre d'un DIP par cercle : bien moins chère qu'un vrai flou sur toute la page.
     fn halo(&self, r: Rect, radius: f32, reach: u8, ink: Rgba) {
-        for step in 0..reach {
-            let (grow, k) = (
-                f32::from(step) + 1.0,
-                1.0 - f32::from(step) / f32::from(reach),
-            );
+        // Décalée d'un DIP vers le bas, elle part du bord : sinon, un filet de verre nu soulignerait
+        // la surface.
+        for step in 0..=reach {
+            let grow = f32::from(step);
+            let k = (1.0 - (grow - 1.0) / f32::from(reach)).min(1.0);
             let halo = Rect { y: r.y + 1.0, ..r }.inset(-grow, -grow);
             self.c.ring(halo, radius + grow, 1.0, ink.fade(k * k));
         }
@@ -275,9 +358,17 @@ impl Painter<'_> {
             c.fill(layout.content, p.content);
             return;
         }
-        let [top, bottom] = self.backdrop(self.s.glass);
-        c.gradient(layout.window, 0.0, 160.0, &[(0.0, top), (1.0, bottom)]);
-        self.grain(layout.window, 0.0);
+        // Autour de la carte seulement : opaque, elle cache le reste.
+        let (all, hole) = (layout.window, c.snap(r.inset(radius, radius)));
+        let bands = [
+            Rect { h: hole.y, ..all },
+            Rect::new(0.0, hole.y, hole.x, hole.h),
+            Rect::new(hole.right(), hole.y, all.w - hole.right(), hole.h),
+            Rect::new(0.0, hole.bottom(), all.w, all.h - hole.bottom()),
+        ];
+        for band in bands.into_iter().filter(|&band| self.visible(band)) {
+            c.clipped(band, |_| self.glass(all, 0.0, self.s.glass));
+        }
         if !self.visible(r) {
             return;
         }
@@ -290,7 +381,7 @@ impl Painter<'_> {
             let line = layout.line();
             c.fill(
                 Rect::new(line.x, line.y + 1.0, line.w, 1.0),
-                p.border_subtle,
+                p.popover_border,
             );
         }
     }
@@ -301,15 +392,22 @@ impl Painter<'_> {
         p.indicator.lerp(p.tertiary, if active { 0.0 } else { 0.5 })
     }
 
-    /// Fond de survol ; un appui le renforce.
+    /// Fond de survol ; un appui le renforce. Il éclaire le verre et teinte la barre, opaque.
     fn hover(&self, hit: Hit, r: Rect, amount: f32) {
         let pressed = self.s.view.pressed == Some(hit) && self.s.view.hover == Some(hit);
+        let (x, y) = r.center();
+        if !self.s.layout.bar.contains(x, y) {
+            for _ in 0..=u8::from(pressed) {
+                self.c.pane(r, hit.radius(), Pane::Hover, amount);
+            }
+            return;
+        }
         let color = if pressed {
             self.p.hover_strong
         } else {
             self.p.hover
         };
-        self.c.round(r, radius(hit), color.fade(amount));
+        self.c.round(r, hit.radius(), color.fade(amount));
     }
 
     fn icon_button(&self, item: &Item, icon: Icon, size: f32, rest: Rgba) {
@@ -322,7 +420,7 @@ impl Painter<'_> {
     fn list(&self) {
         let layout = self.s.layout;
         if self.visible(layout.list) {
-            self.c.clipped(layout.list, |c| {
+            self.c.clipped(layout.room(), |_| {
                 let held = self.s.view.drag.map(|(tab, _)| Hit::Tab(tab));
                 let rows = || layout.items.iter().filter(|i| i.scrolls);
                 // L'onglet glissé passe devant les autres, sans sa croix.
@@ -330,13 +428,17 @@ impl Painter<'_> {
                     Hit::CloseTab(id) => held != Some(Hit::Tab(id)),
                     hit => held != Some(hit),
                 });
+                for (tab, at) in self.s.view.ghosts(layout, self.s.now) {
+                    let row = Item {
+                        hit: Hit::Tab(tab.id),
+                        rect: at.rect,
+                        scrolls: true,
+                    };
+                    self.placed(&row, at, |row| self.tab(row, tab));
+                }
                 for item in others.chain(rows().filter(|i| held == Some(i.hit))) {
-                    let (dy, opacity) = self.s.view.row(item, self.s.now);
-                    let mut item = *item;
-                    item.rect.y += dy;
-                    if self.visible(item.rect) {
-                        c.faded(opacity, |_| self.list_item(&item));
-                    }
+                    let at = self.s.view.place(item, self.s.now);
+                    self.placed(item, at, |item| self.list_item(item));
                 }
             });
             self.scrollbar();
@@ -349,14 +451,6 @@ impl Painter<'_> {
         let tab = state.active();
         match item.hit {
             Hit::Space => {
-                if state.space().favorites.is_empty() {
-                    c.faded(self.unfolded(), |c| {
-                        let hint = self.s.layout.favorites;
-                        c.round(hint, 13.0, p.tile);
-                        let text = "Drop a tab here to keep it";
-                        c.text(text, SMALL, hint, p.secondary, Align::Center);
-                    });
-                }
                 self.space(item, glow);
             }
             Hit::SpaceDot(index) => {
@@ -374,9 +468,7 @@ impl Painter<'_> {
                 });
             }
             Hit::SidebarToggle => self.icon_button(item, Icon::PanelLeft, 17.0, p.secondary),
-            Hit::Favorite(index) => {
-                c.faded(self.unfolded(), |_| self.favorite(item, index, glow));
-            }
+            Hit::Favorite(index) => self.favorite(item, index),
             Hit::AddTab => c.faded(self.unfolded(), |_| {
                 self.icon_button(item, Icon::Plus, 17.0, p.secondary);
             }),
@@ -389,9 +481,21 @@ impl Painter<'_> {
             Hit::Reload => self.reload_button(item),
             Hit::Address => self.address(item, tab),
             Hit::Site => self.hover(item.hit, r, glow),
-            Hit::Star => self.star(item, tab),
+            Hit::Star => self.star(item),
             Hit::Menu => self.icon_button(item, Icon::Ellipsis, 16.0, p.secondary),
             _ => {}
+        }
+    }
+
+    /// La place des favoris, tant qu'il n'y en a pas.
+    fn hint(&self) {
+        let at = self.s.layout.favorites;
+        if self.s.state.space().favorites.is_empty() && self.visible(at) {
+            self.c.faded(self.unfolded(), |c| {
+                c.pane(at, 13.0, Pane::Rest, 1.0);
+                let text = tr("Drop a tab here to keep it");
+                c.text(text, SMALL, at, self.p.text, Align::Center);
+            });
         }
     }
 
@@ -399,7 +503,7 @@ impl Painter<'_> {
     fn flight(&self, item: &Item) {
         let ink = if self.gliding() {
             let r = item.rect;
-            self.c.round(r, radius(item.hit), self.p.accent.fade(0.16));
+            self.c.round(r, item.hit.radius(), self.p.accent.fade(0.16));
             self.indicator()
         } else {
             self.p.secondary
@@ -454,19 +558,20 @@ impl Painter<'_> {
         });
     }
 
-    /// Tuile d'un favori, éclairée quand sa page est affichée.
-    fn favorite(&self, item: &Item, index: usize, glow: f32) {
+    /// Tuile d'un favori. Le sélecteur prend la place de son fond quand sa page est affichée.
+    fn favorite(&self, item: &Item, index: usize) {
         let (c, p, r, state) = (self.c, &self.p, item.rect, self.s.state);
         let Some(favorite) = state.space().favorites.get(index) else {
             return;
         };
-        let radius = radius(item.hit);
-        let shown = state.active().is_some_and(|t| t.url == favorite.url);
-        if shown || self.held(item.hit) {
-            c.soft_shadow(r, radius, 1.0, p.tab_shadow);
-            c.round(r, radius, p.selected);
-        } else {
-            c.round(r, radius, p.tile.lerp(p.tile_hover, glow));
+        let radius = item.hit.radius();
+        c.faded(1.0 - self.raised(item.hit), |c| {
+            c.pane(r, radius, Pane::Rest, 1.0);
+            c.pane(r, radius, Pane::Hover, self.glow(item.hit));
+        });
+        if self.held(item.hit) {
+            let tint = favorite.tint();
+            selection(c, p, r, radius, tint, 1.0, 1.0);
         }
         let site = super::tiles::tile_for(&favorite.url);
         c.site(
@@ -488,6 +593,7 @@ impl Painter<'_> {
                 self.group(item, &group.name, group.color, group.collapsed);
             }
             Hit::NewTab => self.new_tab(item),
+            Hit::Favorite(index) => self.favorite(item, index),
             Hit::Tab(id) => {
                 let Some(tab) = state.tab(id) else { return };
                 self.tab(item, tab);
@@ -503,11 +609,12 @@ impl Painter<'_> {
                 let radius = if badge { 9.0 } else { 7.0 };
                 self.c.faded(over, |c| {
                     if badge {
+                        c.soft_shadow(item.rect, radius, 1.0, rgba(0x101216, 0.30));
                         c.round(item.rect, radius, self.p.raised);
-                        c.ring(item.rect, radius, 1.0, self.p.border_strong);
+                        c.ring(item.rect, radius, 1.0, self.p.popover_border);
                     }
                     c.round(item.rect, radius, self.p.hover_strong.fade(glow));
-                    let color = self.p.tertiary.lerp(self.p.text, glow);
+                    let color = self.p.secondary.lerp(self.p.text, glow);
                     c.icon(Icon::X, item.rect.center(), 16.0, color);
                 });
             }
@@ -515,20 +622,20 @@ impl Painter<'_> {
         }
     }
 
-    /// « Nouvel onglet », sous le filet qui la sépare des onglets épinglés.
+    /// « Nouvel onglet », à l'écart des onglets épinglés.
     fn new_tab(&self, item: &Item) {
         let (c, p, r) = (self.c, &self.p, item.rect);
         let glow = self.glow(item.hit);
         let first = self.s.layout.items.iter().find(|i| i.scrolls);
         if first.is_none_or(|i| i.hit != Hit::NewTab) {
             let y = r.y - DIVIDER / 2.0 - 1.0;
-            c.fill(Rect::new(r.x + 10.0, y, r.w - 20.0, 1.0), p.hover_strong);
+            c.fill(Rect::new(r.x + 10.0, y, r.w - 20.0, 1.0), p.popover_border);
         }
         self.hover(item.hit, r, glow);
         let color = p.secondary.lerp(p.text, glow);
         let size = 16.0 + 2.0 * self.s.layout.fold;
         c.icon(Icon::Plus, (r.x + COLUMN, r.center().1), size, color);
-        self.label("New tab", TITLE, r, (false, true), color);
+        self.label(tr("New tab"), TITLE, r, (false, true), color);
     }
 
     fn group(&self, item: &Item, name: &str, color: WorkspaceColor, collapsed: bool) {
@@ -569,35 +676,15 @@ impl Painter<'_> {
         });
     }
 
-    /// Fond d'un onglet : survol, et par-dessus la sélection (0–1) avec son ombre.
-    fn tab_surface(&self, r: Rect, hit: Hit, on: f32, over: f32) {
-        self.hover(hit, r, over * (1.0 - on));
-        if on > 0.0 {
-            let radius = radius(hit);
-            self.c
-                .soft_shadow(r, radius, 1.0, self.p.tab_shadow.fade(on));
-            self.c.round(r, radius, self.p.selected.fade(on));
-        }
-    }
-
-    fn dragged(&self, tab: &Tab) -> bool {
-        self.s.view.drag.is_some_and(|(id, _)| id == tab.id)
-    }
-
-    /// Sélection d'un onglet, 0–1 ; un onglet glissé a le même relief.
-    fn raised(&self, tab: &Tab) -> f32 {
-        if self.dragged(tab) {
-            1.0
-        } else {
-            self.selection(tab)
-        }
-    }
-
     fn tab(&self, item: &Item, tab: &Tab) {
         let (p, r) = (&self.p, item.rect);
-        let on = self.raised(tab);
+        let on = self.raised(item.hit);
         let over = (self.glow(item.hit) + self.glow(Hit::CloseTab(tab.id))).min(1.0);
-        self.tab_surface(r, item.hit, on, over);
+        self.hover(item.hit, r, over * (1.0 - on));
+        if self.lifted(item.hit) {
+            let tint = tab.tint();
+            selection(self.c, p, r, item.hit.radius(), tint, ROW_TINT, 1.0);
+        }
         // L'icône grandit un peu quand elle reste seule.
         let fold = self.s.layout.fold;
         let icon = Rect::new(r.x, r.y, COLUMN * 2.0, r.h).centered(18.0 + 4.0 * fold);
@@ -608,7 +695,7 @@ impl Painter<'_> {
                 self.tab_icon(tab, icon, 5.0 + 1.5 * fold, 9.0 + 2.0 * fold);
             });
         }
-        let color = p.secondary.lerp(p.text, over.max(on));
+        let color = p.secondary.lerp(p.text, over).lerp(p.title, on);
         let grouped = tab.group.is_some() && !tab.pinned;
         self.label(tab.label(), TITLE, r, (grouped, tab.pinned), color);
     }
@@ -677,7 +764,7 @@ impl Painter<'_> {
         let area = self.s.layout.address_text;
         let Some(mut domain) = address(self.s.state) else {
             let ink = p.secondary.lerp(p.text, glow);
-            c.text(PROMPT, DOMAIN, area, ink, Align::Left);
+            c.text(tr(PROMPT), DOMAIN, area, ink, Align::Left);
             return;
         };
         let mut used = c.measure(&domain, DOMAIN);
@@ -691,11 +778,11 @@ impl Painter<'_> {
         c.text(&domain, DOMAIN, area, p.text, Align::Left);
     }
 
-    fn star(&self, item: &Item, tab: Option<&Tab>) {
+    fn star(&self, item: &Item) {
         let on = self.s.view.usable(item.hit, self.s.now);
         let (glow, center) = (self.glow(item.hit) * on, item.rect.center());
         self.hover(item.hit, item.rect, glow);
-        let filled = tab.is_some_and(|t| self.s.state.is_favorite(&t.url));
+        let filled = self.s.state.favored();
         let color = if filled {
             self.indicator()
         } else {
@@ -743,7 +830,9 @@ impl Painter<'_> {
         let Some(item) = self.s.layout.items.iter().find(|i| i.hit == hit) else {
             return;
         };
-        let ring = |c: &Canvas| c.ring(item.rect, radius(hit), 2.0, self.p.focus);
+        // Il suit sa ligne quand la liste défile jusqu'à elle.
+        let rect = self.s.view.place(item, self.s.now).rect;
+        let ring = |c: &Canvas| c.ring(rect, hit.radius(), 2.0, self.p.focus);
         if item.scrolls {
             self.c.clipped(self.s.layout.list, ring)
         } else {

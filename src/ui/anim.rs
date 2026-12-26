@@ -5,6 +5,8 @@ pub const MICRO: f32 = 120.0;
 pub const STATE: f32 = 180.0;
 /// Une ligne de la liste rejoint sa nouvelle place.
 pub const FLOW: f32 = 300.0;
+/// Le sélecteur va d'un onglet à l'autre : son bord avant, puis son bord arrière, qui l'étire.
+pub const GLIDE: (f32, f32) = (280.0, 400.0);
 pub const OVERLAY_IN: f32 = 220.0;
 pub const OVERLAY_OUT: f32 = 120.0;
 pub const PANEL: f32 = 380.0;

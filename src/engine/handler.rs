@@ -15,12 +15,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::app::controller::{self, App as Shell};
 use crate::app::shortcuts::{Mods, shortcut};
 use crate::app::state::{Command, Event, Favicon, PageAct, TabId, Target};
+use crate::lang::tr;
 use crate::logging::sanitize_url;
 use crate::navigation::{
     CRASHED, Page, display_parts, is_internal_scheme, is_web, keep_end, parse_internal, query_param,
 };
 use crate::pages::actions::{command, is_action};
 use crate::ui::menu::question;
+use crate::ui::theme::dominant;
 use crate::window::util::{REPEAT, wide};
 use crate::window::win32;
 use crate::{log_debug, log_info, log_warn};
@@ -75,9 +77,9 @@ fn name_window(browser: Option<&mut Browser>, url: &str, title: Option<&str>) {
     // Assez court pour la plus petite largeur accordée à ces fenêtres.
     let mut site = keep_end(&display_parts(url).0, 24);
     if site.is_empty() {
-        site.push_str("Unknown address");
+        site.push_str(tr("Unknown address"));
     } else if url.starts_with("http://") {
-        site.push_str(" (not secure)");
+        site.push_str(tr(" (not secure)"));
     }
     let mut current = [0u16; 128];
     // SAFETY: tampon de la taille annoncée.
@@ -138,6 +140,10 @@ wrap_client! {
             Some(AeroMenuHandler::new(self.key))
         }
 
+        fn audio_handler(&self) -> Option<AudioHandler> {
+            Some(AeroAudioHandler::new(self.key))
+        }
+
         fn on_process_message_received(
             &self,
             _browser: Option<&mut Browser>,
@@ -145,11 +151,33 @@ wrap_client! {
             source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> i32 {
-            let form = frame.zip(message).and_then(|(frame, message)| forms::read(frame, message));
-            if let Some(form) = form.filter(|_| source_process == ProcessId::RENDERER) {
+            let sent = frame.zip(message).filter(|_| source_process == ProcessId::RENDERER);
+            let Some((frame, message)) = sent else { return 1 };
+            if forms::is_draft(message) {
+                notify(self.key, Event::Draft);
+            } else if let Some(form) = forms::read(frame, message) {
                 notify(self.key, |tab| Event::Form { tab, form });
             }
             1
+        }
+    }
+}
+
+wrap_audio_handler! {
+    struct AeroAudioHandler {
+        key: u32,
+    }
+
+    impl AudioHandler {
+        /// Appelé chaque fois que la page se fait entendre. Zéro : AERO n'enregistre pas le son,
+        /// ce qui le couperait.
+        fn audio_parameters(
+            &self,
+            _browser: Option<&mut Browser>,
+            _params: Option<&mut AudioParameters>,
+        ) -> i32 {
+            notify(self.key, Event::Heard);
+            0
         }
     }
 }
@@ -241,13 +269,30 @@ wrap_download_image_callback! {
             _http_status_code: i32,
             image: Option<&mut Image>,
         ) {
-            let icon = image.and_then(|image| decode(image)).map(Rc::new);
+            let icon = image.and_then(|image| decode(image, None)).map(Rc::new);
             notify(self.key, |tab| Event::Icon { tab, icon });
         }
     }
 }
 
-fn decode(image: &Image) -> Option<Favicon> {
+/// Relit une icône gardée. `app::icons` a vérifié la taille qu'elle annonce.
+pub fn revive(png: &[u8]) -> Option<Favicon> {
+    let image = image_create()?;
+    (image.add_png(1.0, Some(png)) != 0).then(|| decode(&image, Some(png)))?
+}
+
+/// Contenu d'une valeur de CEF.
+fn bytes(value: &BinaryValue) -> &[u8] {
+    let data = value.raw_data().cast::<u8>();
+    if data.is_null() {
+        return &[];
+    }
+    // SAFETY: le tampon vit autant que `value` et contient `size` octets.
+    unsafe { std::slice::from_raw_parts(data, value.size()) }
+}
+
+/// `png` : la même image, si elle est déjà compressée.
+fn decode(image: &Image, png: Option<&[u8]>) -> Option<Favicon> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let scale = (FAVICON_SIZE / image.width().max(1) as f32).max(1.0);
     let (mut width, mut height) = (0, 0);
@@ -260,16 +305,18 @@ fn decode(image: &Image) -> Option<Favicon> {
     )?;
     let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
     let size = width as usize * height as usize * 4;
-    if size == 0 || bitmap.raw_data().is_null() || bitmap.size() < size {
-        return None;
-    }
-    // SAFETY: le tampon vit autant que `bitmap` et contient au moins `size` octets (vérifié).
-    let bgra = unsafe { std::slice::from_raw_parts(bitmap.raw_data().cast::<u8>(), size) }.to_vec();
+    let bgra = bytes(&bitmap).get(..size).filter(|b| !b.is_empty())?.to_vec();
+    let png = png.map(<[u8]>::to_vec).or_else(|| {
+        let png = image.as_png(scale, 1, None, None)?;
+        Some(bytes(&png).to_vec())
+    });
     Some(Favicon {
         id: NEXT.fetch_add(1, Ordering::Relaxed),
         width,
         height,
+        tint: dominant(&bgra),
         bgra,
+        png: png.unwrap_or_default(),
     })
 }
 
@@ -454,6 +501,18 @@ wrap_request_handler! {
                 }
             }
             if !is_internal_scheme(&url) {
+                // Un favori choisi sur une page d'AERO ouvre son onglet, pas une copie.
+                let listed = matches!(parse_internal(&from), Some((Page::NewTab | Page::Favorites, _)));
+                if let Some((app, _)) = attached(self.key).filter(|_| listed && !by_shell) {
+                    let index = {
+                        let state = app.state.borrow();
+                        state.space().favorites.iter().position(|f| f.url == url)
+                    };
+                    if let Some(index) = index {
+                        app.post(Event::Command(Command::OpenFavorite(index)));
+                        return 1;
+                    }
+                }
                 return 0;
             }
             let trusted = by_shell || is_internal_scheme(&from);

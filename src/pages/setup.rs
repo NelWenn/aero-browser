@@ -6,6 +6,7 @@ use super::actions::{SIDEBARS, href, live};
 use super::manage::button;
 use super::{Snapshot, sheet};
 use crate::app::state::{Flight, Progress, Source, Updates};
+use crate::lang::Language;
 use crate::navigation::{Engine, Page, escape_html};
 use crate::ui::icons::Icon;
 use crate::ui::theme::{ThemeMode, WorkspaceColor};
@@ -44,9 +45,10 @@ pub fn switch(on: bool) -> [(&'static str, &'static str, bool); 2] {
 
 /// Glissière de 0 à 100. `live.js` envoie sa valeur pendant qu'elle bouge.
 fn slider(data: &Snapshot, (name, help): (&str, &str), action: &str, value: u8) -> String {
+    let unit = data.say("%", &[]);
     let control = format!(
         "<div class=\"slide\"><input type=\"range\" min=\"0\" max=\"100\" step=\"5\" value=\"{value}\" \
-         aria-labelledby=\"set-{action}\" data-do=\"{}\"><output>{value}%</output></div>",
+         aria-labelledby=\"set-{action}\" data-do=\"{}\"><output translate=\"no\" data-unit=\"{unit}\">{value}{unit}</output></div>",
         live(&data.key, action)
     );
     row(name, &format!("set-{action}"), help, &control)
@@ -137,19 +139,20 @@ pub fn sources(data: &Snapshot) -> String {
         let browser = source.profile.browser;
         let mut name = browser.name().to_string();
         if several(source) {
-            let _ = write!(name, " <span class=\"host\">{}</span>", escape_html(&source.profile.name));
+            let _ = write!(name, " <span class=\"host\" translate=\"no\">{}</span>", escape_html(&source.profile.name));
         }
         // Plusieurs boutons « Import » se suivent : le lecteur d'écran dit de quel navigateur.
-        let act = |label: &str| {
+        let act = |label: &'static str, told: &'static str| {
             let who = format!("{} {}", browser.name(), if several(source) { &source.profile.name } else { "" });
             format!(
-                "<a class=\"button\" role=\"button\" aria-label=\"{label}: {}\" href=\"{}\">{label}</a>",
-                escape_html(who.trim_end()),
-                href(&data.key, "import", &index.to_string())
+                "<a class=\"button\" role=\"button\" translate=\"no\" aria-label=\"{}\" href=\"{}\">{}</a>",
+                data.say(told, &[&escape_html(who.trim_end())]),
+                href(&data.key, "import", &index.to_string()),
+                data.say(label, &[])
             )
         };
         let (state, control) = match source.progress {
-            Progress::Idle => ("Bookmarks and history".into(), act("Import")),
+            Progress::Idle => ("Bookmarks and history".into(), act("Import", "Import: {}")),
             Progress::Running => ("Importing…".into(), "<progress></progress>".into()),
             Progress::Done(found) if found.bookmarks + found.visits == 0 => {
                 ("Nothing new to bring over".into(), Icon::Check.svg(20))
@@ -164,7 +167,7 @@ pub fn sources(data: &Snapshot) -> String {
             ),
             Progress::Failed => (
                 format!("Couldn’t be read. Close {} and try again.", browser.name()),
-                act("Try again"),
+                act("Try again", "Try again: {}"),
             ),
         };
         let _ = write!(
@@ -258,7 +261,8 @@ pub fn settings(data: &Snapshot) -> String {
     let link = |name: &str, help: &str, url: String, label: &str| {
         row(name, "", help, &format!("<a class=\"button\" href=\"{url}\">{label}</a>"))
     };
-    let folder = format!("Otherwise, AERO saves to {}.", escape_html(&data.folder));
+    let folder = data.say("Otherwise, AERO saves to {}.", &[&escape_html(&data.folder)]);
+    let folder = format!("<span translate=\"no\">{folder}</span>");
     let content = [
         section(
             "Performance",
@@ -275,6 +279,12 @@ pub fn settings(data: &Snapshot) -> String {
         section(
             "Appearance",
             &[
+                setting(
+                    data,
+                    ("Language", "“Automatic” follows Windows."),
+                    "language",
+                    Language::ALL.map(|l| (l.key(), l.label(), l == options.language)),
+                ),
                 colours(data),
                 finish(data),
                 setting(

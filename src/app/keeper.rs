@@ -11,8 +11,9 @@ use std::time::Duration;
 use super::controller::{self, App};
 use super::state::{Command, Event, Options, TabId};
 use crate::engine::{downloads, forms};
+use crate::lang::tr;
 use crate::ui::menu;
-use crate::vault::{Act, Field, Form, Overview, Put, Report, Secret, Vault, csv, host, seal};
+use crate::vault::{Act, DRAFT, Field, Form, Overview, Put, Report, Secret, Vault, csv, host, seal};
 use crate::vault::{strong, wipe};
 use crate::window::util::now;
 use crate::window::{clipboard, win32};
@@ -24,8 +25,6 @@ const FILE: &str = "passwords.dat";
 const GRACE: f64 = 120_000.0;
 /// Un mot de passe copié quitte le presse-papiers après ce délai.
 const CLIPBOARD: Duration = Duration::from_secs(45);
-/// Nom d'un mot de passe créé par AERO tant que le formulaire n'est pas parti.
-const DRAFT: &str = "New password";
 /// Âge maximal d'un export proposé tout seul.
 const RECENT: Duration = Duration::from_secs(3600);
 
@@ -190,7 +189,7 @@ fn read(path: &Path) -> Option<Secret> {
 
 /// Exécute `then` après l'accord de Windows Hello, aussitôt s'il est récent ou non configuré.
 /// `always` : le redemander quand même.
-fn verified(app: &App, reason: &str, always: bool, then: impl FnOnce(&App) + 'static) {
+fn verified(app: &App, reason: &'static str, always: bool, then: impl FnOnce(&App) + 'static) {
     let keeper = &app.keeper;
     let recent = (keeper.passed.get()).is_some_and(|at| now() - at < GRACE);
     if keeper.open.get() || (recent && !always) {
@@ -201,7 +200,7 @@ fn verified(app: &App, reason: &str, always: bool, then: impl FnOnce(&App) + 'st
         return;
     }
     *keeper.waiting.borrow_mut() = Some(Box::new(then));
-    seal::verify(app.window.hwnd, reason, |passed| {
+    seal::verify(app.window.hwnd, tr(reason), |passed| {
         controller::deliver(move |app| {
             let then = app.keeper.waiting.borrow_mut().take();
             if let Some(then) = then.filter(|_| passed) {
@@ -451,7 +450,7 @@ pub fn run(app: &App, act: &Act) {
             keeper.save(app);
         }
         Act::Import => {
-            let what = (app.message("Choose an exported passwords file"), "", ".csv");
+            let what = (tr("Choose an exported passwords file"), "", ".csv");
             app.tabs.pick(what, false, import);
         }
         Act::ImportFound => {
@@ -485,7 +484,7 @@ pub fn run(app: &App, act: &Act) {
             keeper.conflicts.borrow_mut().clear();
         }
         Act::Export => verified(app, "Export every password", true, |app| {
-            let what = ("Export passwords", "AERO passwords.csv", ".csv");
+            let what = (tr("Export passwords"), tr("AERO passwords.csv"), ".csv");
             app.tabs.pick(what, true, export);
         }),
         &Act::Hello(hello) => {

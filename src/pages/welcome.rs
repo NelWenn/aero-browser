@@ -170,12 +170,12 @@ pub fn css(data: &Snapshot) -> String {
     let zone = |(wide, lines): (f32, f32)| {
         format!(
             ".hello .say{{width:calc({wide}*var(--text-size));\
-             height:calc({line}*var(--title) + {gap}px + {leading}*{lines}*var(--text-size))}}"
+             height:calc({line}*var(--headline) + {gap}px + {leading}*{lines}*var(--text-size))}}"
         )
     };
     format!(
         ":root{{--ink:{};--spark:{};--flap:{};--force:{force};--grain:{:.2};--wind:{};--done:{};\
-         --left:{};--top:{};--title:{};--text-size:{};--line:{line};--gap:{gap}px;--leading:{leading}}}\
+         --left:{};--top:{};--headline:{};--text-size:{};--line:{line};--gap:{gap}px;--leading:{leading}}}\
          {}@media(width<{NARROW}px){{{}}}{}",
         main.css(),
         spark.css(),

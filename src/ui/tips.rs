@@ -3,6 +3,7 @@
 
 use super::layout::Hit;
 use crate::app::state::{Flight, SidebarMode, State, Trust};
+use crate::lang::{fill, tr};
 use crate::navigation::{Page, display_parts};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -37,48 +38,55 @@ pub fn tip(state: &State, hit: Hit) -> Option<Tip> {
             side: true,
         })
     };
+    // Une action et son raccourci.
+    let action = |title: &'static str, keys: &'static str| named(tr(title), tr(keys));
+    let along = |title: &'static str, keys: &'static str| beside(tr(title), tr(keys));
     match hit {
-        Hit::Space if rail => beside(&state.space().name, "Space"),
-        Hit::SpaceDot(index) => named(&state.spaces.get(index)?.name, "Space"),
+        Hit::Space if rail => beside(&state.space().name, tr("Space")),
+        Hit::SpaceDot(index) => named(&state.spaces.get(index)?.name, tr("Space")),
         Hit::SidebarToggle => {
             let next = match state.sidebar {
                 SidebarMode::Expanded => "Compact sidebar",
                 SidebarMode::Rail => "Immersive mode",
                 SidebarMode::Hidden => "Show the sidebar",
             };
-            named(next, "Ctrl+Shift+S")
+            action(next, "Ctrl+Shift+S")
         }
         Hit::Favorite(index) => {
             let favorite = state.space().favorites.get(index)?;
-            named(&favorite.title, &display_parts(&favorite.url).0)
+            // Ouvert, il montre la page où il en est.
+            let tab = favorite.tab.and_then(|id| state.tab(id));
+            let (title, url) = tab.map_or((favorite.title.as_str(), &favorite.url), |tab| {
+                (tab.label(), &tab.url)
+            });
+            let place = if rail { beside } else { named };
+            place(title, &display_parts(url).0)
         }
-        Hit::AddTab => named("New tab", "Ctrl+T"),
-        Hit::NewTab if rail => beside("New tab", "Ctrl+T"),
-        Hit::History if rail => beside("History", "Ctrl+H"),
-        Hit::Downloads if rail => beside("Downloads", "Ctrl+J"),
-        Hit::Settings if rail => beside("Settings", "Ctrl+,"),
-        Hit::Flight if rail => beside(flight(state), "Ctrl+Shift+G"),
-        Hit::Flight => named(flight(state), "Ctrl+Shift+G"),
-        Hit::History => named("History", "Ctrl+H"),
-        Hit::Downloads => named("Downloads", "Ctrl+J"),
-        Hit::Settings => named("Settings", "Ctrl+,"),
+        Hit::AddTab => action("New tab", "Ctrl+T"),
+        Hit::NewTab if rail => along("New tab", "Ctrl+T"),
+        Hit::History if rail => along("History", "Ctrl+H"),
+        Hit::Downloads if rail => along("Downloads", "Ctrl+J"),
+        Hit::Settings if rail => along("Settings", "Ctrl+,"),
+        Hit::Flight if rail => along(flight(state), "Ctrl+Shift+G"),
+        Hit::Flight => action(flight(state), "Ctrl+Shift+G"),
+        Hit::History => action("History", "Ctrl+H"),
+        Hit::Downloads => action("Downloads", "Ctrl+J"),
+        Hit::Settings => action("Settings", "Ctrl+,"),
         // Sidebar développée : seulement si le titre est coupé (`win32::show_tip`).
         Hit::Tab(id) => {
             let tab = state.tab(id)?;
             beside(tab.label(), &display_parts(&tab.url).0)
         }
-        Hit::CloseTab(_) => named("Close tab", "Ctrl+W"),
-        Hit::Back => named("Back", "Alt+←"),
-        Hit::Forward => named("Forward", "Alt+→"),
-        Hit::Site => named("Site security and address", ""),
-        Hit::Reload if tab.is_some_and(|t| t.loading) => named("Stop loading", "Esc"),
-        Hit::Reload => named("Reload", "F5"),
-        Hit::Star if !state.can_favorite() => named("This page can’t be a favourite", ""),
-        Hit::Star if tab.is_some_and(|t| state.is_favorite(&t.url)) => {
-            named("Remove from favourites", "Ctrl+D")
-        }
-        Hit::Star => named("Add to favourites", "Ctrl+D"),
-        Hit::Menu => named("AERO menu", ""),
+        Hit::CloseTab(_) => action("Close tab", "Ctrl+W"),
+        Hit::Back => action("Back", "Alt+←"),
+        Hit::Forward => action("Forward", "Alt+→"),
+        Hit::Site => action("Site security and address", ""),
+        Hit::Reload if tab.is_some_and(|t| t.loading) => action("Stop loading", "Esc"),
+        Hit::Reload => action("Reload", "F5"),
+        Hit::Star if !state.can_favorite() => action("This page can’t be a favourite", ""),
+        Hit::Star if state.favored() => action("Remove from favourites", "Ctrl+D"),
+        Hit::Star => action("Add to favourites", "Ctrl+D"),
+        Hit::Menu => action("AERO menu", ""),
         _ => None,
     }
 }
@@ -86,8 +94,8 @@ pub fn tip(state: &State, hit: Hit) -> Option<Tip> {
 /// Nom d'une zone pour un lecteur d'écran.
 pub fn name(state: &State, hit: Hit, maximized: bool) -> Option<String> {
     let name = match hit {
-        Hit::Space => format!("Current space: {}", state.space().name),
-        Hit::SpaceDot(index) => format!("Space: {}", state.spaces.get(index)?.name),
+        Hit::Space => fill("Current space: {}", &[&state.space().name]),
+        Hit::SpaceDot(index) => fill("Space: {}", &[&state.spaces.get(index)?.name]),
         Hit::Group(id) => {
             let group = state.space().groups.iter().find(|g| g.id == id)?;
             let fold = if group.collapsed {
@@ -95,29 +103,29 @@ pub fn name(state: &State, hit: Hit, maximized: bool) -> Option<String> {
             } else {
                 "expanded"
             };
-            format!("Group {}, {fold}", group.name)
+            fill("Group {}, {}", &[&group.name, tr(fold)])
         }
         Hit::Tab(id) => state.tab(id)?.label().into(),
-        Hit::CloseTab(id) => format!("Close tab {}", state.tab(id)?.title),
-        Hit::NewTab => "New tab".into(),
+        Hit::CloseTab(id) => fill("Close tab {}", &[state.tab(id)?.name()]),
+        Hit::NewTab => tr("New tab").into(),
         Hit::Address => {
-            let mut name = String::from("Address and search");
+            let mut name = tr("Address and search").to_string();
             if let Some(tab) = state.active().filter(|t| t.page() != Some(Page::NewTab)) {
                 let (domain, rest) = display_parts(tab.shown_url());
-                name += &format!(": {domain}{rest}");
-                name += match tab.trust() {
+                name = fill("Address and search: {}", &[&(domain + &rest)]);
+                name += tr(match tab.trust() {
                     Trust::Secure => ", secure connection",
                     Trust::Plain => ", connection not secure",
                     Trust::Refused => ", certificate refused",
                     Trust::Internal | Trust::File | Trust::Unknown => "",
-                };
+                });
             }
             name
         }
-        Hit::Minimize => "Minimise".into(),
-        Hit::Maximize if maximized => "Restore".into(),
-        Hit::Maximize => "Maximise".into(),
-        Hit::Close => "Close".into(),
+        Hit::Minimize => tr("Minimise").into(),
+        Hit::Maximize if maximized => tr("Restore").into(),
+        Hit::Maximize => tr("Maximise").into(),
+        Hit::Close => tr("Close").into(),
         _ => tip(state, hit)?.title,
     };
     Some(name)

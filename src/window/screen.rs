@@ -57,7 +57,7 @@ pub struct Screen {
     size: (u32, u32),
     /// Taille des tampons ; Windows cache ce qui dépasse de la fenêtre.
     room: (u32, u32),
-    /// Zones des images précédentes, absentes du tampon qui revient : deux s'il y a trois tampons.
+    /// Zones des deux images précédentes, absentes du tampon qui revient.
     last: [RECT; 2],
     visual: IDCompositionVisual,
     effect: IDCompositionEffectGroup,
@@ -140,7 +140,7 @@ impl Screen {
         Self::on(self.card.clone(), hwnd, size, false)
     }
 
-    /// `film` : une image à l'écran, une prête, une en cours.
+    /// `film` : montre chaque image calculée, au lieu de la plus récente.
     fn on(card: Card, hwnd: HWND, size: (u32, u32), film: bool) -> Result<Self> {
         let room = (fit(size.0, 0), fit(size.1, 0));
         // SAFETY: appels COM sur le thread UI, structures valides pendant chaque appel.
@@ -161,7 +161,9 @@ impl Screen {
                         Quality: 0,
                     },
                     BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                    BufferCount: if film { 3 } else { 2 },
+                    // Une à l'écran, une prête, une en cours. Avec deux, AERO redessinerait celle
+                    // que Windows montre encore : la sidebar s'y vidait le temps d'une image.
+                    BufferCount: 3,
                     Flags: if film { WAITABLE.0 as u32 } else { 0 },
                     Scaling: DXGI_SCALING_STRETCH,
                     SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
@@ -453,14 +455,10 @@ impl Screen {
             return Ok(false);
         }
         sent.ok()?;
-        let before = match &mut self.gate {
-            Some(gate) => {
-                gate.open = false;
-                self.last[0]
-            }
-            None => RECT::default(),
-        };
-        self.last = [dirty, before];
+        if let Some(gate) = &mut self.gate {
+            gate.open = false;
+        }
+        self.last = [dirty, self.last[0]];
         Ok(true)
     }
 }

@@ -231,7 +231,7 @@ fn shipped(folder: &Path) -> io::Result<Vec<PathBuf>> {
             let name = entry.file_name().to_string_lossy().to_lowercase();
             let unused = name == "archive.json"
                 || [".pdb", ".lib", ".cmd", ".txt"].iter().any(|end| name.ends_with(end));
-            let foreign = at.ends_with("locales") && !matches!(&*name, "en-gb.pak" | "en-us.pak");
+            let foreign = at.ends_with("locales") && !matches!(&*name, "en-gb.pak" | "en-us.pak" | "fr.pak");
             if !unused && !foreign {
                 found.push(path);
             }
@@ -379,7 +379,7 @@ mod tests {
         fs::write(from.join("empty.bin"), "").unwrap();
         fs::write(from.join("AERO.pdb"), "symboles").unwrap();
         fs::write(from.join("locales/en-GB.pak"), "bonjour").unwrap();
-        fs::write(from.join("locales/fr.pak"), "inutile").unwrap();
+        fs::write(from.join("locales/de.pak"), "inutile").unwrap();
         let (stub, out) = (root.join("stub.exe"), root.join("setup.exe"));
         fs::write(&stub, "programme").unwrap();
         build(&stub, &from, &out).unwrap();
@@ -391,7 +391,7 @@ mod tests {
         assert!(fs::read(to.join("big.bin")).unwrap() == big);
         assert_eq!(fs::read(to.join("locales/en-GB.pak")).unwrap(), b"bonjour");
         assert_eq!(fs::read(to.join("empty.bin")).unwrap(), b"");
-        assert!(!to.join("AERO.pdb").exists() && !to.join("locales/fr.pak").exists());
+        assert!(!to.join("AERO.pdb").exists() && !to.join("locales/de.pak").exists());
 
         let mut bytes = fs::read(&out).unwrap();
         bytes[100] ^= 1;

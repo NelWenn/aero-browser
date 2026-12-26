@@ -6,8 +6,9 @@ use super::layout::Rect;
 use super::theme::{ThemeMode, WorkspaceColor};
 use crate::app::state::{Command, Named, PageAct, State, Tab, TabId, Target as PageTarget, Trust};
 use crate::app::suggest::Suggestion;
-use crate::vault::Act;
+use crate::lang::{fill, tr};
 use crate::navigation::{Page, display_parts, engine, is_web, keep_end, search_url};
+use crate::vault::{Act, DRAFT};
 
 pub const PAD: f32 = 6.0;
 pub const RADIUS: f32 = 14.0;
@@ -115,7 +116,7 @@ impl Menu {
                 Row::Section(_) => 28.0,
                 Row::Entry(_) if self.compact => 32.0,
                 Row::Entry(_) => 34.0,
-                Row::Separator => 13.0,
+                Row::Separator => 8.0,
                 Row::Appearance => 79.0,
                 Row::Suggestion(_) => 40.0,
                 Row::Keys => 43.0,
@@ -125,7 +126,7 @@ impl Menu {
             match row {
                 Row::Entry(entry) => out.targets.push(Target {
                     name: if entry.mark == Mark::Check {
-                        format!("{}, selected", entry.label)
+                        format!("{}{}", entry.label, tr(", selected"))
                     } else {
                         entry.label.clone()
                     },
@@ -148,7 +149,7 @@ impl Menu {
                     out.targets
                         .extend(ThemeMode::ALL.into_iter().zip(segments(rect)).map(
                             |(mode, rect)| Target {
-                                name: format!("Appearance: {}", mode.label()),
+                                name: fill("Appearance: {}", &[tr(mode.label())]),
                                 help: "",
                                 rect,
                                 command: Command::SetTheme(mode),
@@ -160,9 +161,9 @@ impl Menu {
                     let step = (rect.w - 8.0) / WorkspaceColor::ALL.len() as f32;
                     for (index, color) in WorkspaceColor::ALL.into_iter().enumerate() {
                         let cell = Rect::new(rect.x + 4.0 + index as f32 * step, y, step, height);
-                        let chosen = if color == *current { ", selected" } else { "" };
+                        let chosen = if color == *current { tr(", selected") } else { "" };
                         out.targets.push(Target {
-                            name: format!("Colour: {}{chosen}", color.label()),
+                            name: fill("Colour: {}", &[tr(color.label())]) + chosen,
                             help: "",
                             rect: cell.centered(30.0),
                             command: Command::Recolor(*named, color),
@@ -171,7 +172,7 @@ impl Menu {
                     }
                 }
                 Row::Question { leave, .. } => {
-                    let choices = [("Cancel", false), (*leave, true)];
+                    let choices = [(tr("Cancel"), false), (*leave, true)];
                     out.targets
                         .extend(choices.into_iter().zip(buttons(rect)).map(
                             |((name, leave), rect)| Target {
@@ -239,8 +240,11 @@ impl MenuLayout {
     }
 }
 
-fn entry(icon: Icon, label: &str, hint: &'static str, command: Command) -> Row {
-    let row = plain(label, hint, true, command);
+fn entry(icon: Icon, label: &'static str, hint: &'static str, command: Command) -> Row {
+    with_icon(icon, plain(label, hint, true, command))
+}
+
+fn with_icon(icon: Icon, row: Row) -> Row {
     match row {
         Row::Entry(entry) => Row::Entry(Entry {
             icon: Some(icon),
@@ -251,11 +255,16 @@ fn entry(icon: Icon, label: &str, hint: &'static str, command: Command) -> Row {
 }
 
 /// Entrée sans icône.
-fn plain(label: &str, hint: &'static str, enabled: bool, command: Command) -> Row {
+fn plain(label: &'static str, hint: &'static str, enabled: bool, command: Command) -> Row {
+    said(tr(label).into(), tr(hint), enabled, command)
+}
+
+/// Entrée sans icône dont le texte est donné tel quel : le nom d'un compte, un mot corrigé.
+fn said(label: String, hint: &'static str, enabled: bool, command: Command) -> Row {
     Row::Entry(Entry {
         icon: None,
         dot: None,
-        label: label.to_string(),
+        label,
         hint,
         mark: Mark::None,
         enabled,
@@ -264,7 +273,7 @@ fn plain(label: &str, hint: &'static str, enabled: bool, command: Command) -> Ro
 }
 
 /// Entrée qui ouvre un sous-menu.
-fn submenu(icon: Icon, label: &str, enabled: bool, command: Command) -> Row {
+fn submenu(icon: Icon, label: &'static str, enabled: bool, command: Command) -> Row {
     match entry(icon, label, "", command) {
         Row::Entry(entry) => Row::Entry(Entry {
             mark: Mark::Arrow,
@@ -320,7 +329,7 @@ pub fn main_menu() -> Menu {
 pub fn tab_menu(state: &State, id: TabId) -> Menu {
     let tab = state.tab(id);
     let pinned = tab.is_some_and(|t| t.pinned);
-    let favorite = tab.is_some_and(|t| state.is_favorite(&t.url));
+    let favorite = state.space().kept(id).is_some();
     let (pin_icon, pin_label) = if pinned {
         (Icon::PinOff, "Unpin tab")
     } else {
@@ -409,7 +418,7 @@ fn space_rows(
 }
 
 pub fn space_menu(state: &State) -> Menu {
-    let mut rows = vec![Row::Section("Spaces")];
+    let mut rows = vec![Row::Section(tr("Spaces"))];
     rows.extend(space_rows(state, Command::SelectSpace).map(|(_, row)| row));
     rows.push(Row::Separator);
     let shown = Named::Space(state.current);
@@ -450,7 +459,7 @@ pub fn send_menu(state: &State, index: usize) -> Option<Menu> {
 
 /// Les autres espaces, au choix.
 fn spaces_menu(state: &State, command: impl Fn(usize) -> Command) -> Menu {
-    let mut rows = vec![Row::Section("Move to")];
+    let mut rows = vec![Row::Section(tr("Move to"))];
     let targets = space_rows(state, command);
     rows.extend(
         targets
@@ -467,67 +476,84 @@ fn spaces_menu(state: &State, command: impl Fn(usize) -> Command) -> Menu {
 /// Menu d'un favori. Rien s'il vient d'être retiré.
 pub fn favorite_menu(state: &State, index: usize) -> Option<Menu> {
     let favorites = &state.space().favorites;
-    let url = &favorites.get(index)?.url;
-    let shift = |icon, label, to: Option<usize>| match entry(
-        icon,
-        label,
-        "",
-        Command::MoveFavorite(url.clone(), to.unwrap_or(index)),
-    ) {
-        Row::Entry(entry) => Row::Entry(Entry {
-            enabled: to.is_some(),
-            ..entry
-        }),
+    let favorite = favorites.get(index)?;
+    let url = &favorite.url;
+    let only_if = |enabled: bool, row| match row {
+        Row::Entry(entry) => Row::Entry(Entry { enabled, ..entry }),
         row => row,
     };
+    let shift = |icon, label, to: Option<usize>| {
+        let command = Command::MoveFavorite(url.clone(), to.unwrap_or(index));
+        only_if(to.is_some(), entry(icon, label, "", command))
+    };
+    let mut rows = Vec::new();
+    if let Some(tab) = favorite.tab.and_then(|id| state.tab(id)) {
+        let home = entry(
+            Icon::House,
+            "Back to its first page",
+            "",
+            Command::ResetFavorite(index),
+        );
+        rows.extend([
+            only_if(tab.url != *url, home),
+            entry(
+                Icon::X,
+                "Close its page",
+                "Ctrl+W",
+                Command::CloseTab(tab.id),
+            ),
+            Row::Separator,
+        ]);
+    }
     let next = Some(index + 1).filter(|&to| to < favorites.len());
     let ask = |named| Command::AskName(named);
+    rows.extend([
+        entry(
+            Icon::Plus,
+            "Open in new tab",
+            "Ctrl+Click",
+            Command::OpenInNewTab(url.clone()),
+        ),
+        entry(
+            Icon::Copy,
+            "Copy address",
+            "",
+            Command::CopyText(url.clone()),
+        ),
+        Row::Separator,
+        entry(Icon::Pencil, "Rename", "", ask(Named::Favorite(index))),
+        entry(
+            Icon::Globe,
+            "Change address",
+            "",
+            ask(Named::Address(index)),
+        ),
+        shift(Icon::ArrowLeft, "Move back", index.checked_sub(1)),
+        shift(Icon::ArrowRight, "Move forward", next),
+        submenu(
+            Icon::Layers,
+            "Move to space",
+            state.spaces.len() > 1,
+            Command::OpenSendMenu(index),
+        ),
+        Row::Separator,
+        entry(
+            Icon::Star,
+            "Manage favourites",
+            "Ctrl+Shift+O",
+            Command::OpenPage(Page::Favorites),
+        ),
+        entry(
+            Icon::X,
+            "Remove from favourites",
+            "Del",
+            Command::RemoveFavorite(url.clone()),
+        ),
+    ]);
     Some(Menu {
         width: 254.0,
         compact: true,
-        rows: vec![
-            entry(
-                Icon::Plus,
-                "Open in new tab",
-                "Ctrl+Click",
-                Command::OpenInNewTab(url.clone()),
-            ),
-            entry(
-                Icon::Copy,
-                "Copy address",
-                "",
-                Command::CopyText(url.clone()),
-            ),
-            Row::Separator,
-            entry(Icon::Pencil, "Rename", "", ask(Named::Favorite(index))),
-            entry(
-                Icon::Globe,
-                "Change address",
-                "",
-                ask(Named::Address(index)),
-            ),
-            shift(Icon::ArrowLeft, "Move back", index.checked_sub(1)),
-            shift(Icon::ArrowRight, "Move forward", next),
-            submenu(
-                Icon::Layers,
-                "Move to space",
-                state.spaces.len() > 1,
-                Command::OpenSendMenu(index),
-            ),
-            Row::Separator,
-            entry(
-                Icon::Star,
-                "Manage favourites",
-                "Ctrl+Shift+O",
-                Command::OpenPage(Page::Favorites),
-            ),
-            entry(
-                Icon::X,
-                "Remove from favourites",
-                "Del",
-                Command::RemoveFavorite(url.clone()),
-            ),
-        ],
+        rows,
     })
 }
 
@@ -576,7 +602,7 @@ pub fn grouping_menu(state: &State, id: TabId) -> Menu {
         .filter(|t| !t.pinned)
         .and_then(|t| t.group)
         .filter(|own| state.space().groups.iter().any(|g| g.id == *own));
-    let mut rows = vec![Row::Section("Add to")];
+    let mut rows = vec![Row::Section(tr("Add to"))];
     rows.extend(state.space().shown_groups().map(|group| {
         Row::Entry(Entry {
             icon: None,
@@ -649,10 +675,10 @@ pub fn site_menu(tab: &Tab, certificate: Option<(String, String)>, paste: bool) 
             "The site hasn’t answered yet.",
         ),
     };
-    let mut lines = vec![state.to_string(), detail.to_string()];
+    let mut lines = vec![tr(state).to_string(), tr(detail).to_string()];
     if let Some((issuer, end)) = certificate.filter(|_| tab.trust() == Trust::Secure) {
-        lines.push(format!("Certificate: {issuer}"));
-        lines.push(format!("Valid until {end}"));
+        lines.push(fill("Certificate: {}", &[&issuer]));
+        lines.push(fill("Valid until {}", &[&end]));
     }
     Menu {
         width: 300.0,
@@ -684,8 +710,11 @@ pub fn site_menu(tab: &Tab, certificate: Option<(String, String)>, paste: bool) 
 
 /// Nom affiché d'un compte : certains sites n'en demandent pas.
 fn user_label(user: &str) -> String {
-    let named = !user.is_empty();
-    keep_end(if named { user } else { "No user name" }, 34)
+    match user {
+        "" => tr("No user name").into(),
+        DRAFT => tr(DRAFT).into(),
+        user => keep_end(user, 34),
+    }
 }
 
 /// Texte d'un compte en tête d'un menu. `site` vient de l'adresse connue du moteur.
@@ -702,10 +731,20 @@ fn login_note(title: String, lines: Vec<String>) -> Row {
 pub fn login_menu(site: &str, logins: &[(u32, String)], fresh: bool) -> Menu {
     let mut rows = vec![login_note(keep_end(site, 34), Vec::new())];
     if fresh {
-        rows.push(plain("Use a strong password", "", true, Command::Vault(Act::Strong)));
+        rows.push(plain(
+            "Use a strong password",
+            "",
+            true,
+            Command::Vault(Act::Strong),
+        ));
     }
     for (id, user) in logins.iter().take(6) {
-        rows.push(plain(&user_label(user), "", true, Command::Vault(Act::Fill(*id))));
+        rows.push(said(
+            user_label(user),
+            "",
+            true,
+            Command::Vault(Act::Fill(*id)),
+        ));
     }
     rows.push(Row::Separator);
     let page = Command::OpenPage(Page::Passwords);
@@ -727,7 +766,7 @@ pub fn save_menu(site: &str, user: &str, change: bool) -> Menu {
     let act = |label, act| plain(label, "", true, Command::Vault(act));
     let lines = vec![keep_end(site, 38), user_label(user)];
     let mut rows = vec![
-        login_note(title.into(), lines),
+        login_note(tr(title).into(), lines),
         Row::Separator,
         act(verb, Act::Save),
         act("Not now", Act::NotNow),
@@ -753,7 +792,12 @@ pub fn password_menu(id: u32, site: &str, user: &str, password: &str) -> Menu {
         rows: vec![
             login_note(keep_end(site, 34), lines),
             Row::Separator,
-            entry(Icon::Copy, "Copy password", "", Command::Vault(Act::Copy(id))),
+            entry(
+                Icon::Copy,
+                "Copy password",
+                "",
+                Command::Vault(Act::Copy(id)),
+            ),
         ],
     }
 }
@@ -763,13 +807,13 @@ pub fn remove_menu(id: u32, site: &str, user: &str) -> Menu {
     let lines = vec![
         keep_end(site, 38),
         user_label(user),
-        "This can’t be undone.".into(),
+        tr("This can’t be undone.").into(),
     ];
     Menu {
         width: 300.0,
         compact: true,
         rows: vec![
-            login_note("Remove this password?".into(), lines),
+            login_note(tr("Remove this password?").into(), lines),
             Row::Separator,
             entry(Icon::X, "Remove", "", Command::Vault(Act::Remove(id))),
         ],
@@ -778,12 +822,15 @@ pub fn remove_menu(id: u32, site: &str, user: &str) -> Menu {
 
 /// Menu du clic droit dans une page.
 pub fn page_menu(state: &State, target: &PageTarget) -> Menu {
-    let act = |label: &str, hint: &'static str, on: bool, act: PageAct| {
+    let act = |label: &'static str, hint: &'static str, on: bool, act: PageAct| {
         plain(label, hint, on, Command::Page(act))
     };
     let mut blocks: Vec<Vec<Row>> = Vec::new();
     if target.editable && !target.misspelled.is_empty() {
-        let fix = |word: &String| act(word, "", true, PageAct::Correct(word.clone()));
+        let fix = |word: &String| {
+            let act = Command::Page(PageAct::Correct(word.clone()));
+            said(word.clone(), "", true, act)
+        };
         let mut rows: Vec<Row> = target.corrections.iter().take(4).map(fix).collect();
         let learn = PageAct::Learn(target.misspelled.clone());
         rows.push(act("Add to dictionary", "", true, learn));
@@ -843,12 +890,9 @@ pub fn page_menu(state: &State, target: &PageTarget) -> Menu {
         if short.len() < selected.len() {
             short.push('…');
         }
-        entry(
-            Icon::Search,
-            &format!("Search {} for “{short}”", engine().label()),
-            "",
-            Command::OpenInNewTab(search_url(&selected)),
-        )
+        let label = fill("Search {} for “{}”", &[engine().label(), &short]);
+        let open = Command::OpenInNewTab(search_url(&selected));
+        with_icon(Icon::Search, said(label, "", true, open))
     });
     if target.editable {
         let [undo, redo, cut, copy, paste, all] = target.can;
@@ -926,14 +970,18 @@ pub fn page_menu(state: &State, target: &PageTarget) -> Menu {
 
 /// Question d'une page qui retient des modifications. `site` est vide s'il est inconnu.
 pub fn question(site: &str, reload: bool) -> Menu {
-    let leave = if reload { "Reload" } else { "Leave" };
-    let site = if site.is_empty() { "this page" } else { site };
+    let (leave, title) = if reload {
+        ("Reload", "Reload {}?")
+    } else {
+        ("Leave", "Leave {}?")
+    };
+    let site = if site.is_empty() { tr("this page") } else { site };
     Menu {
         width: 384.0,
         compact: false,
         rows: vec![Row::Question {
-            title: format!("{leave} {site}?"),
-            leave,
+            title: fill(title, &[site]),
+            leave: tr(leave),
         }],
     }
 }
@@ -965,7 +1013,7 @@ pub fn naming_bar(named: Named, width: f32) -> Menu {
     Menu {
         width,
         compact: false,
-        rows: vec![Row::Field(Icon::Pencil), Row::Section(label)],
+        rows: vec![Row::Field(Icon::Pencil), Row::Section(tr(label))],
     }
 }
 
@@ -1000,8 +1048,8 @@ mod tests {
     fn main_menu_matches_the_mockup_and_loops_with_the_keyboard() {
         let layout = main_menu().layout();
         assert!(
-            (layout.height - 431.0).abs() <= 2.0,
-            "431 px sur la maquette, {}",
+            (layout.height - (431.0 - 3.0 * 5.0)).abs() <= 2.0,
+            "431 px sur la maquette, dont trois filets devenus des espaces, {}",
             layout.height
         );
         assert_eq!(layout.targets.len(), 6 + 3 + 2);

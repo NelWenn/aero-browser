@@ -1,7 +1,8 @@
 //! Générateur déterministe des icônes de la coque native.
 //!
 //! Sources : les SVG officiels Lucide 1.94.0 de `assets/icons/lucide/` et les deux formes du logo
-//! AERO de `assets/icons/aero/`, dans la même grille de 24.
+//! AERO de `assets/icons/aero/`, dans la même grille de 24, puis les logos en couleurs de
+//! `assets/icons/sites/`.
 //! Le build convertit un sous-ensemble strict (`path`, `rect`, `circle`, `line`) en
 //! commandes vectorielles et produit un type `Icon` : une icône absente du dossier est
 //! une erreur de compilation. Aucun analyseur SVG n'est embarqué dans l'application.
@@ -83,6 +84,33 @@ fn main() {
         let _ = writeln!(markup, "    r#\"{}\"#,", inner.concat());
     }
 
+    // Logos des sites : une couche par tracé, avec sa couleur, dans l'ordre du dessin.
+    let mut sites: Vec<_> = fs::read_dir(icons.join("sites"))
+        .expect("dossier des logos introuvable")
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "svg"))
+        .collect();
+    sites.sort();
+    let mut logos = String::new();
+    for path in &sites {
+        let name = path.file_stem().and_then(|s| s.to_str()).expect("nom de logo invalide");
+        let svg = fs::read_to_string(path).expect("lecture SVG impossible");
+        let (mut layers, mut markup) = (String::new(), String::new());
+        for rest in svg.split("<path").skip(1) {
+            let tag = format!("<path{}>", rest.split('>').next().unwrap_or_default());
+            let fill = attr(&tag, "fill").unwrap_or_else(|| panic!("{name}: tracé sans couleur"));
+            let cmds = parse_svg(&tag).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let _ = write!(layers, "(0x{}, &[", fill.trim_start_matches('#'));
+            for cmd in &cmds {
+                let _ = write!(layers, "IconCmd::{cmd:?}, ");
+            }
+            layers.push_str("]), ");
+            markup += &tag;
+        }
+        let id = name.to_uppercase().replace('-', "_");
+        let _ = writeln!(logos, "pub static {id}: Logo = Logo {{ layers: &[{layers}], markup: {markup:?} }};");
+    }
+
     let count = files.len();
     let out = format!(
         "// @generated par build.rs depuis assets/icons (logo AERO et Lucide 1.94.0, ISC).\n\
@@ -90,7 +118,7 @@ fn main() {
          #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]\n\
          pub enum Icon {{\n{variants}}}\n\n\
          static ICON_SHAPES: [&[IconCmd]; {count}] = [\n{shapes}];\n\n\
-         static ICON_MARKUP: [&str; {count}] = [\n{markup}];\n"
+         static ICON_MARKUP: [&str; {count}] = [\n{markup}];\n\n{logos}"
     );
     let out_dir = env::var("OUT_DIR").expect("OUT_DIR absent");
     fs::write(Path::new(&out_dir).join("lucide_icons.rs"), out)

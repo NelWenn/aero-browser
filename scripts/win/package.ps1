@@ -137,7 +137,8 @@ $requiredFiles = @(
     "icudtl.dat",
     "resources.pak",
     "v8_context_snapshot.bin",
-    "locales\en-GB.pak"
+    "locales\en-GB.pak",
+    "locales\fr.pak"
 )
 if (-not $NoSandbox) {
     $requiredFiles += "$script:AeroExeName.dll"

@@ -16,6 +16,7 @@ pub mod app;
 pub mod engine;
 pub mod import;
 pub mod json;
+pub mod lang;
 pub mod logging;
 pub mod navigation;
 pub mod pages;

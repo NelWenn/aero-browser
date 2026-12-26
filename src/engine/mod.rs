@@ -10,14 +10,16 @@ use std::time::Instant;
 use cef::*;
 
 use crate::app::controller;
+use crate::app::prefs::Prefs;
+use crate::lang;
 use crate::logging;
-use crate::settings::{AeroSettings, LOCALE};
+use crate::settings::{AeroSettings, LOCALES};
 use crate::{log_debug, log_error, log_info};
 
 pub mod app;
 pub mod downloads;
 pub mod forms;
-mod handler;
+pub mod handler;
 pub mod scheme;
 pub mod tabs;
 
@@ -67,15 +69,19 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
             None => "newtab".to_string(),
         }
     );
-    // L'interface est en anglais, mais les sites restent dans les langues de l'utilisateur.
+    // Avant le premier texte. Les Paramètres la changent ensuite sans redémarrer.
+    let wanted = Prefs::load(&aero_settings.shell_file).options.language;
+    lang::choose(wanted, crate::window::util::french());
+    let locale = LOCALES[usize::from(lang::french())];
+    // Les sites, eux, restent dans les langues de l'utilisateur.
     let mut languages = crate::window::util::languages();
     if languages.is_empty() {
-        languages.push_str(LOCALE);
+        languages.push_str(locale);
     }
     log_debug!(
         "settings_loaded",
         profile_dir_present = aero_settings.root_cache_path.is_dir(),
-        locale = LOCALE,
+        locale = locale,
         accept_language = languages.as_str()
     );
 
@@ -112,7 +118,7 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
         // Un raccourci modifié (`--no-sandbox`, `--disable-web-security`…) affaiblirait AERO sans
         // que rien ne le montre : aucun commutateur Chromium n'est accepté.
         command_line_args_disabled: 1,
-        locale: CefString::from(LOCALE),
+        locale: CefString::from(locale),
         accept_language_list: CefString::from(languages.as_str()),
         ..Default::default()
     };

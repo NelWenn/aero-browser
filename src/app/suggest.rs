@@ -3,7 +3,8 @@
 
 use std::rc::Rc;
 
-use super::state::{Command, Favicon, State};
+use super::state::{Command, Favicon, Favorite, State, Tab};
+use crate::lang::{fill, tr};
 use crate::navigation::{
     display_parts, engine, host_of, is_address, normalize_user_input, search_url,
 };
@@ -37,22 +38,22 @@ pub fn suggest(state: &State, input: &str) -> Vec<Suggestion> {
         return Vec::new();
     }
     let search = Suggestion {
-        section: "Search",
+        section: tr("Search"),
         glyph: Glyph::Icon(Icon::Search),
-        title: format!("Search for “{query}”"),
+        title: fill("Search for “{}”", &[query]),
         sub: engine().label().into(),
-        tag: "Search",
+        tag: tr("Search"),
         command: Command::Navigate(search_url(query)),
     };
     let mut out = Vec::new();
     if let Some(url) = normalize_user_input(query).filter(|_| is_address(query)) {
         let (domain, rest) = display_parts(&url);
         out.push(Suggestion {
-            section: "Address",
+            section: tr("Address"),
             glyph: Glyph::Icon(Icon::Globe),
-            title: format!("Open {domain}{rest}"),
+            title: fill("Open {}", &[&(domain + &rest)]),
             sub: host_of(&url).to_string(),
-            tag: "Open",
+            tag: tr("Open"),
             command: Command::Navigate(url),
         });
     }
@@ -77,41 +78,45 @@ pub fn suggest(state: &State, input: &str) -> Vec<Suggestion> {
     };
 
     let space = state.space();
-    let favorites = space
-        .favorites
-        .iter()
-        .filter(|f| matches(&f.title, &f.url))
-        .take(PER_SECTION);
-    out.extend(favorites.map(|f| Suggestion {
-        section: "Favourites",
+    let favorites: Vec<_> = (space.favorites.iter().enumerate())
+        .filter(|(_, f)| matches(&f.title, &f.url))
+        .take(PER_SECTION)
+        .collect();
+    out.extend(favorites.iter().map(|&(index, f)| Suggestion {
+        section: tr("Favourites"),
         glyph: site(&f.url, &f.favicon),
         title: f.title.clone(),
         sub: short(&f.url),
-        tag: "Favourite",
-        command: Command::Navigate(f.url.clone()),
+        tag: tr("Favourite"),
+        command: Command::OpenFavorite(index),
     }));
     let filed = (state.bookmarks.iter())
         .filter(|b| matches(&b.link.title, &b.link.url))
         .take(PER_SECTION);
     out.extend(filed.map(|b| Suggestion {
-        section: "Bookmarks",
+        section: tr("Bookmarks"),
         glyph: site(&b.link.url, &None),
         title: b.link.title.clone(),
         sub: short(&b.link.url),
-        tag: "Bookmark",
+        tag: tr("Bookmark"),
         command: Command::Navigate(b.link.url.clone()),
     }));
+    // L'onglet d'un favori resté chez lui est déjà proposé juste au-dessus.
+    let home = |t: &Tab| {
+        let own = |(_, f): &(usize, &Favorite)| f.tab == Some(t.id) && f.url == t.url;
+        favorites.iter().any(own)
+    };
     let tabs = space
         .tabs
         .iter()
-        .filter(|t| Some(t.id) != space.active && matches(&t.title, &t.url))
+        .filter(|t| Some(t.id) != space.active && !home(t) && matches(t.name(), &t.url))
         .take(PER_SECTION);
     out.extend(tabs.map(|t| Suggestion {
-        section: "Open tabs",
+        section: tr("Open tabs"),
         glyph: site(&t.url, &t.favicon),
-        title: t.title.clone(),
+        title: t.name().into(),
         sub: short(&t.url),
-        tag: "Tab",
+        tag: tr("Tab"),
         command: Command::Activate(t.id),
     }));
     let listed = |url: &str| {
@@ -123,7 +128,7 @@ pub fn suggest(state: &State, input: &str) -> Vec<Suggestion> {
         .filter(|v| !listed(&v.url) && matches(&v.title, &v.url))
         .take(PER_SECTION);
     out.extend(visits.map(|v| Suggestion {
-        section: "History",
+        section: tr("History"),
         glyph: site(&v.url, &None),
         title: v.title.clone(),
         sub: short(&v.url),
@@ -146,9 +151,17 @@ mod tests {
         state.update(Event::Command(Command::Activate(first)));
         assert!(suggest(&state, "  ").is_empty());
 
-        let found = suggest(&state, "rust");
-        let sections: Vec<&str> = found.iter().map(|s| s.section).collect();
-        assert_eq!(sections, ["Search", "Favourites", "Open tabs"]);
+        let sections = |found: &[Suggestion]| found.iter().map(|s| s.section).collect::<Vec<_>>();
+        assert_eq!(sections(&suggest(&state, "rust")), ["Search", "Open tabs"]);
+        // Un favori ouvre son onglet, et n'est pas proposé deux fois une fois ouvert.
+        let youtube = suggest(&state, "youtube");
+        assert_eq!(youtube[1].command, Command::OpenFavorite(0));
+        state.update(Event::Command(Command::OpenFavorite(0)));
+        state.update(Event::Command(Command::Activate(first)));
+        assert_eq!(
+            sections(&suggest(&state, "youtube")),
+            ["Search", "Favourites"]
+        );
         assert!(
             suggest(&state, "aero")
                 .iter()
@@ -161,5 +174,20 @@ mod tests {
             Command::Navigate("https://rust-lang.org".into())
         );
         assert_eq!(found[1].tag, "Search");
+    }
+
+    #[test]
+    fn an_open_favourite_is_found_by_the_title_of_its_page() {
+        let mut state = State::new(WARM_TABS);
+        state.update(Event::Command(Command::OpenFavorite(3)));
+        let tab = state.active_id().unwrap();
+        let title = "Blinding Lights • The Weeknd".into();
+        state.update(Event::Title { tab, title });
+        state.update(Event::Command(Command::NewTab));
+        let found = suggest(&state, "weeknd");
+        assert!(found.iter().any(|s| s.command == Command::Activate(tab)));
+        // Déjà proposé en favori, il ne l'est pas une seconde fois.
+        let found = suggest(&state, "spotify");
+        assert!(found.iter().all(|s| s.command != Command::Activate(tab)));
     }
 }

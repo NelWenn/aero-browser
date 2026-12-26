@@ -1,9 +1,10 @@
 //! Interface native de la coque AERO.
 //!
-//! `theme`, `icons`, `tiles`, `layout`, `menu`, `tips`, `view`, `anim` et `shadow` sont purs et
-//! testables sur toute plateforme ; `render`, `shell` et `popup` dessinent avec Direct2D.
+//! `theme`, `glass`, `icons`, `tiles`, `layout`, `menu`, `tips`, `view`, `anim` et `shadow` sont purs
+//! et testables sur toute plateforme ; `render`, `shell` et `popup` dessinent avec Direct2D.
 
 pub mod anim;
+pub mod glass;
 pub mod icons;
 pub mod layout;
 pub mod menu;

@@ -31,7 +31,9 @@ pub(super) fn grip(app: &App, hit: Hit, at: (i32, i32)) {
         Hit::Tab(tab) => app.state.borrow().space().place(tab),
         _ => None,
     };
-    let zone = w.layout.borrow().rect(hit);
+    // Repliée, la sidebar n'a pas de grille où déplacer un favori.
+    let fixed = matches!(hit, Hit::Favorite(_)) && w.layout.borrow().favorites.w <= 0.0;
+    let zone = w.layout.borrow().rect(hit).filter(|_| !fixed);
     w.grip.set(zone.map(|r| Grip {
         hit,
         from,
@@ -92,7 +94,7 @@ fn drag_tab(app: &App, tab: TabId, grip: Grip, (x, y): (f32, f32)) {
         let was = view.adding.take().is_some();
         if adding {
             // Sa ligne retourne à sa place, une tuile prend le relais sous la souris.
-            view.drop_tab(Some(row.y), now());
+            view.drop_tab(Some(row.y), w.time());
             view.adding = Some((tab, (x, y)));
         } else {
             view.drag = Some((tab, top));
@@ -104,7 +106,12 @@ fn drag_tab(app: &App, tab: TabId, grip: Grip, (x, y): (f32, f32)) {
         w.animate();
     }
     // Au-dessus d'une pastille ou des favoris, l'onglet vise cet endroit et garde sa place ici.
-    let aim = over.filter(|hit| matches!(hit, Hit::SpaceDot(_) | Hit::Favorite(_)));
+    // Repliée, la sidebar n'a pas de grille où le lâcher : il se range en tête de liste.
+    let grid = favorites.w > 0.0;
+    let aim = over.filter(|hit| match hit {
+        Hit::Favorite(_) => grid,
+        hit => matches!(hit, Hit::SpaceDot(_)),
+    });
     hover(app, aim);
     let (place, now) = {
         let state = app.state.borrow();
@@ -170,7 +177,7 @@ pub(super) fn drag_scroll(app: &App) {
         (next != layout.scroll).then_some(next)
     };
     if let Some(scroll) = next {
-        w.view.borrow_mut().wheel(scroll, now());
+        w.view.borrow_mut().wheel(scroll, true, w.time());
         relayout(app);
         drag(app, at);
         w.animate();
@@ -190,7 +197,7 @@ pub(super) fn release(app: &App) -> bool {
         (layout.list, layout.favorites)
     };
     if w.view.borrow().held.is_some() {
-        w.view.borrow_mut().drop_tile(&w.layout.borrow(), now());
+        w.view.borrow_mut().drop_tile(&w.layout.borrow(), w.time());
         w.animate();
         w.invalidate(favorites);
         return true;
@@ -211,7 +218,7 @@ pub(super) fn release(app: &App) -> bool {
         return false;
     };
     let row = w.layout.borrow().rect(Hit::Tab(tab));
-    w.view.borrow_mut().drop_tab(row.map(|r| r.y), now());
+    w.view.borrow_mut().drop_tab(row.map(|r| r.y), w.time());
     w.animate();
     w.invalidate(list);
     if let Some(Hit::SpaceDot(index)) = over {
@@ -241,7 +248,7 @@ fn at_edge(app: &App, at: (i32, i32)) -> bool {
 /// Fait flotter la sidebar, ou la renvoie quand la souris l'a quittée.
 pub(super) fn peek(app: &App) {
     let w = &app.window;
-    let (at, time) = (w.pointer(), now());
+    let (at, time) = (w.pointer(), w.time());
     let open = w.view.borrow().peek;
     let next = if open {
         let (x, y) = w.dip(at);

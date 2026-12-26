@@ -145,7 +145,7 @@ pub(super) fn pose(app: &App) {
     show_loading(app, &float.screen, true);
     let ((out, opacity), open) = {
         let view = w.view.borrow();
-        (view.floating(now()), view.peek)
+        (view.floating(w.time()), view.peek)
     };
     let (width, _) = client_size(float.hwnd);
     let posed = match &*float.screen.borrow() {

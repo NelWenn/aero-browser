@@ -1,6 +1,8 @@
 /* Accueil. L'image est sur la toile, dessinée par tide.js. Ici, seulement le texte et les commandes,
    posés sur le papier : ni carte ni filet, la distance suffit. Les tailles viennent de welcome.rs. */
 .welcome { overflow: hidden; background: var(--content); }
+.welcome::before, .welcome::after { display: none; }
+.welcome .options { padding: 0; background: none; box-shadow: none; }
 .welcome main { width: 100%; padding: 0; }
 .tide { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; }
 .told { position: fixed; opacity: 0; pointer-events: none; }
@@ -14,7 +16,7 @@
 .welcome h1 { width: fit-content; font: 600 clamp(30px, 4.1vw, 45px)/1.12 var(--font-display); letter-spacing: -0.028em; text-wrap: balance; }
 .welcome h1:focus { outline: none; }
 .say p { max-width: 54ch; margin-top: 8px; font-size: 15px; line-height: 23px; color: var(--secondary); text-wrap: balance; }
-.welcome .hello h1 { font-size: var(--title); line-height: var(--line); letter-spacing: -0.022em; white-space: nowrap; }
+.welcome .hello h1 { font-size: var(--headline); line-height: var(--line); letter-spacing: -0.022em; white-space: nowrap; }
 .hello .say p { max-width: none; margin-top: var(--gap); font-size: var(--text-size); line-height: var(--leading); text-wrap: balance; }
 
 .body { flex: 0 1 auto; min-height: 0; margin: clamp(14px, 3.4vh, 30px) -14px 0; padding: 4px 14px 22px; overflow-y: auto; scrollbar-width: thin; mask-image: linear-gradient(#000 calc(100% - 26px), transparent); }
@@ -23,7 +25,7 @@
 .step:is(.hello, .ready) nav { margin-top: 0; padding: 24px 0 0; }
 .step nav span { margin-left: 8px; font-size: 13px; }
 .step:not(.hello) .go { min-width: 142px; justify-content: center; }
-.go { height: 42px; padding: 0 22px; border-radius: 21px; background: var(--text); color: var(--content); font-size: 14px; }
+.go { height: 42px; padding: 0 22px; border-radius: 21px; background: var(--text); box-shadow: none; color: var(--content); font-size: 14px; }
 .go:hover { background: color-mix(in srgb, var(--text) 86%, var(--content)); color: var(--content); }
 .quiet { padding: 10px 12px; border-radius: 20px; }
 

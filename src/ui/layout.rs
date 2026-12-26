@@ -22,6 +22,8 @@ pub const PAGE_RADIUS: f32 = 12.0;
 pub const DIVIDER: f32 = 13.0;
 /// Retrait d'un onglet dans son groupe.
 pub const INDENT: f32 = 12.0;
+/// Débord des ombres autour des surfaces, à redessiner avec elles.
+pub const SPILL: f32 = 20.0;
 /// Côté vertical d'un favori, et écart entre deux.
 const TILE: f32 = 46.0;
 const TILE_GAP: f32 = 6.0;
@@ -69,6 +71,16 @@ impl Rect {
             self.w - 2.0 * dx,
             self.h - 2.0 * dy,
         )
+    }
+
+    /// Plus petit rectangle qui contient les deux.
+    pub fn union(&self, other: &Self) -> Self {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        let (right, bottom) = (
+            self.right().max(other.right()),
+            self.bottom().max(other.bottom()),
+        );
+        Self::new(x, y, right - x, bottom - y)
     }
 
     /// Carré de côté `size` centré.
@@ -150,6 +162,37 @@ pub enum Hit {
 }
 
 impl Hit {
+    /// Tuile d'un onglet permanent, ou ligne de la liste.
+    pub fn of(state: &State, tab: TabId) -> Self {
+        state.space().kept(tab).map_or(Hit::Tab(tab), Hit::Favorite)
+    }
+
+    /// Zone de l'onglet affiché.
+    pub fn active(state: &State) -> Option<Self> {
+        state.active_id().map(|tab| Self::of(state, tab))
+    }
+
+    /// Onglet de cette zone. Un favori fermé n'en a pas.
+    pub fn tab(self, state: &State) -> Option<TabId> {
+        match self {
+            Hit::Tab(id) | Hit::CloseTab(id) => Some(id),
+            Hit::Favorite(index) => state.space().favorites.get(index)?.tab,
+            _ => None,
+        }
+    }
+
+    /// Rayon des surfaces de survol, de sélection et de focus.
+    pub fn radius(self) -> f32 {
+        match self {
+            Hit::Tab(_) | Hit::NewTab | Hit::Group(_) => 11.0,
+            Hit::Favorite(_) => 13.0,
+            Hit::Minimize | Hit::Maximize | Hit::Close => 4.0,
+            Hit::Space | Hit::AddTab => 10.0,
+            Hit::History | Hit::Downloads | Hit::Settings | Hit::Flight => 10.0,
+            _ => 9.0,
+        }
+    }
+
     /// Atteignable avec Tab ou les flèches.
     pub fn focusable(self) -> bool {
         !matches!(self, Hit::CloseTab(_) | Hit::ResizeSidebar)
@@ -340,13 +383,11 @@ fn blend(out: &mut Layout, full: Layout, rail: &Layout, fold: f32) {
     out.list = mix(full.list, rail.list);
     out.scroll = full.scroll.max(rail.scroll);
     out.scroll_max = full.scroll_max.max(rail.scroll_max);
-    out.items.extend(full.items.into_iter().map(|item| {
-        Item {
-            rect: rail
-                .rect(item.hit)
-                .map_or(item.rect, |to| mix(item.rect, to)),
-            ..item
-        }
+    out.items.extend(full.items.into_iter().map(|item| Item {
+        rect: rail
+            .rect(item.hit)
+            .map_or(item.rect, |to| mix(item.rect, to)),
+        ..item
     }));
 }
 
@@ -421,7 +462,8 @@ fn rail(input: &Input, out: &mut Layout, x: f32) {
     }
 }
 
-/// Onglets défilants : épinglés, « Nouvel onglet », puis les autres.
+/// Onglets défilants : épinglés, « Nouvel onglet », puis les autres. Repliée, la sidebar les fait
+/// précéder de ses favoris.
 fn list(input: &Input, out: &mut Layout, area: Rect, rail: bool) {
     let state = input.state;
     let compact = state.options.look.compact;
@@ -439,6 +481,14 @@ fn list(input: &Input, out: &mut Layout, area: Rect, rail: bool) {
         rows.push((Hit::NewTab, Rect::new(area.x, *at, area.w, tab_h)));
         *at += tab_h + gap;
     };
+    if rail {
+        for index in 0..state.space().favorites.len().min(VISIBLE_FAVORITES) {
+            let cell = Rect::new(area.x, at, area.w, tab_h);
+            rows.push((Hit::Favorite(index), cell));
+            at += tab_h + gap;
+        }
+        at += if rows.is_empty() { 0.0 } else { GAP };
+    }
     let mut placed = false;
     for row in state.space().rows() {
         let tab = match row {
@@ -571,11 +621,21 @@ impl Layout {
             .map(|item| item.hit)
     }
 
+    /// Zone où la liste se dessine : les ombres débordent sur les côtés, et au bout de la liste
+    /// quand rien n'y est caché.
+    pub fn room(&self) -> Rect {
+        let above = if self.scroll <= 0.0 { SPILL } else { 0.0 };
+        let below = if self.scroll >= self.scroll_max { SPILL } else { 0.0 };
+        let (x, w) = (self.sidebar.x, self.sidebar.w);
+        Rect::new(x, self.list.y - above, w, self.list.h + above + below)
+    }
+
+    pub fn item(&self, hit: Hit) -> Option<&Item> {
+        self.items.iter().find(|item| item.hit == hit)
+    }
+
     pub fn rect(&self, hit: Hit) -> Option<Rect> {
-        self.items
-            .iter()
-            .find(|item| item.hit == hit)
-            .map(|item| item.rect)
+        self.item(hit).map(|item| item.rect)
     }
 
     /// Place de la grille la plus proche d'une tuile glissée, donnée par son coin.
@@ -594,7 +654,7 @@ impl Layout {
     pub fn drop_at(&self, state: &State, tab: TabId, y: f32) -> Place {
         let space = state.space();
         let rows: Vec<&Item> = (self.items.iter())
-            .filter(|i| i.scrolls && !matches!(i.hit, Hit::CloseTab(_)))
+            .filter(|i| i.scrolls && !matches!(i.hit, Hit::CloseTab(_) | Hit::Favorite(_)))
             .collect();
         let Some(from) = rows.iter().position(|i| i.hit == Hit::Tab(tab)) else {
             return space.place(tab).unwrap_or_default();
@@ -709,12 +769,7 @@ impl Layout {
 
     /// Défilement qui rend une ligne entièrement visible.
     pub fn scroll_to(&self, hit: Hit) -> f32 {
-        let Some(rect) = self
-            .items
-            .iter()
-            .find(|i| i.hit == hit && i.scrolls)
-            .map(|i| i.rect)
-        else {
+        let Some(rect) = self.item(hit).filter(|i| i.scrolls).map(|i| i.rect) else {
             return self.scroll;
         };
         let above = (self.list.y + 3.0 - rect.y).max(0.0);
@@ -792,7 +847,8 @@ mod tests {
     fn demo() -> State {
         let mut state = State::new(WARM_TABS);
         state.seed_demo();
-        state.update(Event::Command(Command::ActivateIndex(1)));
+        let first = state.space().order()[0];
+        state.update(Event::Command(Command::Activate(first)));
         state
     }
 
@@ -876,6 +932,14 @@ mod tests {
             }
             assert_eq!(l.rect(Hit::History).unwrap().center().0, 30.0);
         }
+        // Repliée, elle garde ses favoris : une case chacun, avant les onglets.
+        let l = compute(&input(&state, DEFAULT_WINDOW));
+        let tiles: Vec<Rect> = (0..state.space().favorites.len())
+            .map(|index| l.rect(Hit::Favorite(index)).unwrap())
+            .collect();
+        assert!(!tiles.is_empty() && tiles.iter().all(|r| r.center().0 == 30.0));
+        assert!(tiles.windows(2).all(|pair| pair[0].bottom() < pair[1].y));
+        assert!(tiles.last().unwrap().bottom() < l.rect(first).unwrap().y);
     }
 
     #[test]
@@ -927,7 +991,7 @@ mod tests {
     fn hit_testing_prefers_the_innermost_zone() {
         let state = demo();
         let l = compute(&input(&state, DEFAULT_WINDOW));
-        let id = state.active_id().unwrap();
+        let id = *state.space().order().last().unwrap();
         let close = l.rect(Hit::CloseTab(id)).unwrap().center();
         assert_eq!(l.hit(close.0, close.1), Some(Hit::CloseTab(id)));
         let star = l.rect(Hit::Star).unwrap().center();

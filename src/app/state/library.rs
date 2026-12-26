@@ -16,6 +16,9 @@ pub struct Bookmark {
 /// Dossier des favoris de la barre qui ne tiennent pas dans la sidebar.
 const BAR: &str = "Bookmarks bar";
 
+/// Dossiers nommés par AERO : enregistrés en anglais, traduits par la page qui les montre.
+pub const GIVEN: [&str; 4] = [BAR, "Bookmarks menu", "Other bookmarks", "Mobile bookmarks"];
+
 /// Ce qu'une reprise a ajouté.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
@@ -86,6 +89,7 @@ impl State {
                     },
                     url,
                     favicon: None,
+                    tab: None,
                 });
                 continue;
             }

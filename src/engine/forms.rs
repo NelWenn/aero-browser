@@ -74,6 +74,13 @@ wrap_v8_handler! {
     }
 }
 
+/// Vrai si la page quitte l'écran avec un texte commencé.
+pub fn is_draft(message: &ProcessMessage) -> bool {
+    let what = message.argument_list().map(|list| list.string(0));
+    CefString::from(&message.name()).to_string() == MESSAGE
+        && what.is_some_and(|what| CefString::from(&what).to_string() == "draft")
+}
+
 /// Ce qu'une page signale, ou rien si le message n'a pas la forme attendue.
 pub fn read(frame: &Frame, message: &ProcessMessage) -> Option<Form> {
     if CefString::from(&message.name()).to_string() != MESSAGE {

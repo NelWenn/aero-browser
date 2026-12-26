@@ -38,15 +38,25 @@ wrap_app! {
             // Barres de défilement fines posées sur la page, comme sur macOS, et de la couleur de
             // cette page plutôt que de celle de Windows.
             set("enable-features", "OverlayScrollbar");
-            set("disable-features", "RootScrollbarFollowsBrowserTheme");
+            // La page du moteur de recherche ne garde pas un processus après sa fermeture.
+            set(
+                "disable-features",
+                "RootScrollbarFollowsBrowserTheme,KeepDefaultSearchEngineRendererAlive",
+            );
             if let Some(url) = url {
                 set("url", url);
             }
             // Lue ici aussi : Chromium ne prend ces réglages qu'à son démarrage.
             let file = self.settings.as_ref().map(|s| &s.shell_file);
-            if file.is_some_and(|file| Prefs::load(file).options.flight == Flight::Glide) {
+            let glide = file.is_some_and(|f| Prefs::load(f).options.flight == Flight::Glide);
+            // Ce qu'une vidéo garde d'avance et de passé, au lieu de 150 Mo.
+            let video = if glide { "30" } else { "50" };
+            set("mse-video-buffer-size-limit-mb", video);
+            if glide {
                 // Le mode des petites machines : moins de caches, aucun processus d'avance.
                 set("enable-low-end-device-mode", "");
+                // La page précédente se recharge au lieu d'attendre en mémoire.
+                set("disable-back-forward-cache", "");
                 set("force-prefers-reduced-motion", "");
                 // V8 compile moins et plus compact ; ses compilateurs restent.
                 set("js-flags", "--optimize-for-size");

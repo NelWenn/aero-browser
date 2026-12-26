@@ -9,6 +9,7 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 
 use crate::app::state::{Bookmark, Download, Options, SidebarMode, Source, VISIBLE_FAVORITES};
 use crate::json::quote;
+use crate::lang::{fill_in, word};
 use crate::navigation::{
     CRASHED, Page, display_parts, escape_html, host_of, is_web, parse_internal, query_param,
 };
@@ -43,7 +44,7 @@ pub struct Link {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub dark: bool,
-    /// Windows est en français : l'accueil aussi.
+    /// Les pages sont en français.
     pub french: bool,
     pub favorites: Vec<Link>,
     /// La plus récente d'abord.
@@ -68,6 +69,14 @@ pub struct Snapshot {
     pub offset: i64,
 }
 
+impl Snapshot {
+    /// Phrase dans la langue de la page, ses `{}` remplis par des valeurs déjà échappées. Pour ce qui
+    /// porte une donnée de la personne : sa balise prend `translate="no"` et n'est plus relue.
+    fn say(&self, en: &'static str, values: &[&str]) -> String {
+        fill_in(self.french, en, values)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Response {
     pub status: i32,
@@ -86,7 +95,6 @@ struct Rendered {
 fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
     let (page, query) = parse_internal(url)?;
     let mut title = page.title();
-    let mut lang = "en";
     let mut tiles = Vec::new();
     let main = match page {
         Page::NewTab => newtab(data, &mut tiles),
@@ -95,22 +103,23 @@ fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
         Page::Downloads => manage::downloads(data),
         Page::Settings => setup::settings(data),
         Page::Passwords => passwords::page(data, &mut tiles),
-        Page::Welcome if data.french => {
-            (lang, title) = ("fr", "Bienvenue");
-            french::page(&welcome::page(data))
-        }
         Page::Welcome => welcome::page(data),
         Page::About => sheet(
             Icon::Info,
             title,
             "A native web browser for Windows.",
-            &about(),
+            &about(data.french),
         ),
         Page::Error => {
             let (failure, main) = error(query.unwrap_or_default());
             title = failure;
             main
         }
+    };
+    let (lang, main) = if data.french {
+        ("fr", french::page(&main))
+    } else {
+        ("en", main)
     };
 
     let mut css = format!(
@@ -119,6 +128,9 @@ fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
         palette(false).css_vars(),
         palette(true).css_vars()
     );
+    if data.options.flight == crate::app::state::Flight::Glide {
+        css += "body::before,body::after{display:none}";
+    }
     if page == Page::Welcome {
         css += &welcome::css(data);
     }
@@ -128,7 +140,7 @@ fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
     Some(Rendered {
         page,
         lang,
-        title,
+        title: word(data.french, title),
         css,
         main,
     })
@@ -196,7 +208,13 @@ pub fn respond(url: &str, data: &Snapshot) -> Response {
 /// le focus reste sur le même lien. Un clic, une glissière ou une palette ouverte ne sont pas
 /// interrompus : seul le style suit. Les blocs dépliés et la recherche restent tels quels.
 pub fn patch(url: &str, data: &Snapshot) -> Option<String> {
-    let Rendered { css, main, .. } = render(url, data)?;
+    let Rendered {
+        lang,
+        title,
+        css,
+        main,
+        ..
+    } = render(url, data)?;
     Some(format!(
         "(()=>{{if(location.protocol!=='aero:')return;\
          const s=document.querySelector('style'),m=document.querySelector('main');\
@@ -204,6 +222,7 @@ pub fn patch(url: &str, data: &Snapshot) -> Option<String> {
          const css={},html={};document.documentElement.dataset.patched='';\
          if(s.textContent!==css)s.textContent=css;\
          if(document.activeElement?.matches('[data-do]:not([data-done])'))return;\
+         document.documentElement.lang='{lang}';document.title={};\
          const links=()=>[...m.querySelectorAll('h1,a,summary,input')],at=links().indexOf(document.activeElement);\
          const lists=()=>[...m.querySelectorAll('.body')],far=lists().map(e=>e.scrollTop);\
          const open=()=>[...m.querySelectorAll('details')],was=open().filter(d=>d.open).map(d=>d.dataset.k);\
@@ -214,7 +233,8 @@ pub fn patch(url: &str, data: &Snapshot) -> Option<String> {
          if(f&&q){{f.value=q;f.dispatchEvent(new Event('input',{{bubbles:true}}))}}\
          if(at>=0){{const l=links();l[Math.min(at,l.length-1)]?.focus({{preventScroll:true}})}}}})()",
         quote(&css),
-        quote(&main)
+        quote(&main),
+        quote(title)
     ))
 }
 
@@ -240,7 +260,13 @@ pub fn nonce() -> String {
 /// Pastille d'un site. Son habillage devient une classe : la CSP bloque l'attribut `style`.
 fn tile(url: &str, tiles: &mut Vec<String>) -> String {
     let tile = tile_for(url);
-    let css = tile.css();
+    let (class, content, mut css) = match tile.logo {
+        Some(logo) => ("tile logo", logo.svg(), String::new()),
+        None => ("tile", escape_html(&tile.letter.to_string()), tile.css()),
+    };
+    if let Some(tint) = tile.tint {
+        let _ = write!(css, "--tint:{};", tint.css());
+    }
     let index = tiles
         .iter()
         .position(|known| *known == css)
@@ -248,8 +274,7 @@ fn tile(url: &str, tiles: &mut Vec<String>) -> String {
             tiles.push(css);
             tiles.len() - 1
         });
-    let letter = escape_html(&tile.letter.to_string());
-    format!("<span class=\"tile t{index}\" aria-hidden=\"true\">{letter}</span>")
+    format!("<span class=\"{class} t{index}\" aria-hidden=\"true\" translate=\"no\">{content}</span>")
 }
 
 /// Liste de pages. `class` choisit la présentation : `grid`, `rows`, et `edit` pour des lignes à boutons.
@@ -281,7 +306,7 @@ fn links(
         let (open, close) = if is_web(url) || parse_internal(url).is_some() {
             (
                 format!(
-                    "<a class=\"item\" title=\"{title}\" href=\"{}\">",
+                    "<a class=\"item\" translate=\"no\" title=\"{title}\" href=\"{}\">",
                     escape_html(url)
                 ),
                 "</a>",
@@ -293,7 +318,7 @@ fn links(
         let tools = tools(index, url, &title);
         let _ = write!(
             out,
-            "<li>{open}{tile}<span class=\"title\">{title}</span><span class=\"host\">{host}</span>{close}{tools}</li>"
+            "<li>{open}{tile}<span class=\"title\" translate=\"no\">{title}</span><span class=\"host\" translate=\"no\">{host}</span>{close}{tools}</li>"
         );
     }
     out + "</ul>"
@@ -349,18 +374,19 @@ fn sheet(icon: Icon, title: &str, intro: &str, content: &str) -> String {
     )
 }
 
-fn about() -> String {
+fn about(french: bool) -> String {
     let facts = [
         ("Version", env!("CARGO_PKG_VERSION")),
         ("Architecture", target_arch_label()),
         ("Engine", ENGINE),
     ]
-    .map(|(name, value)| format!("<dt>{name}</dt><dd>{}</dd>", escape_html(value)))
+    .map(|(name, value)| format!("<dt>{name}</dt><dd translate=\"no\">{}</dd>", escape_html(value)))
     .concat();
+    // En français, « Off » dit déjà « Jamais » pour les mises à jour : ici, d'autres mots.
     let (class, icon, state) = if is_sandbox_enabled() {
-        ("ok", Icon::Shield, "On")
+        ("ok", Icon::Shield, if french { "Enabled" } else { "On" })
     } else {
-        ("warn", Icon::ShieldAlert, "Off")
+        ("warn", Icon::ShieldAlert, if french { "Disabled" } else { "Off" })
     };
     format!(
         "<dl>{facts}<dt>Sandbox</dt><dd class=\"{class}\">{}{state}</dd></dl>",
@@ -426,7 +452,7 @@ fn error(query: &str) -> (&'static str, String) {
     );
     let shown = escape_html(&url);
     if !url.is_empty() {
-        let _ = write!(main, "<p class=\"address\">{shown}</p>");
+        let _ = write!(main, "<p class=\"address\" translate=\"no\">{shown}</p>");
     }
     main.push_str("<div class=\"actions\">");
     if is_web(&url) || parse_internal(&url).is_some() {
@@ -443,7 +469,7 @@ fn error(query: &str) -> (&'static str, String) {
         Icon::House.svg(16)
     );
     if let Some(code) = code.filter(|code| *code != CRASHED) {
-        let _ = write!(main, "<p class=\"code\">{} {code}</p>", error_name(code));
+        let _ = write!(main, "<p class=\"code\" translate=\"no\">{} {code}</p>", error_name(code));
     }
     (title, main)
 }
@@ -769,23 +795,45 @@ mod tests {
         };
         let done = Summary { bookmarks: 214, visits: 1830 };
         let login = |id: u32, site: &str| (id, format!("https://{site}"), "someone".into());
-        for (theme, dark) in [("light", false), ("dark", true)] {
+        for (theme, dark, french) in [
+            ("light", false, false),
+            ("dark", true, false),
+            ("fr", false, true),
+        ] {
             for (name, page) in [
+                ("newtab", Page::NewTab),
+                ("favorites", Page::Favorites),
+                ("history", Page::History),
+                ("downloads", Page::Downloads),
                 ("welcome", Page::Welcome),
                 ("settings", Page::Settings),
                 ("passwords", Page::Passwords),
+                ("newtab", Page::NewTab),
+                ("favorites", Page::Favorites),
+                ("history", Page::History),
             ] {
                 let data = Snapshot {
                     dark,
+                    french,
                     sources: vec![
                         source(Browser::Chrome, "Person 1", Progress::Done(done)),
                         source(Browser::Edge, "Profile 1", Progress::Idle),
                         source(Browser::Zen, "Default", Progress::Running),
                     ],
                     passwords: vault::Overview {
-                        logins: if dark { vec![login(1, "example.org"), login(2, "github.com")] } else { vec![] },
+                        logins: if dark || french { vec![login(1, "example.org"), login(2, "github.com")] } else { vec![] },
                         ..Default::default()
                     },
+                    favorites: [
+                        ("YouTube", "https://www.youtube.com/"),
+                        ("Gmail", "https://mail.google.com/"),
+                        ("Figma", "https://www.figma.com/"),
+                        ("Spotify", "https://open.spotify.com/"),
+                        ("Amazon", "https://www.amazon.fr/"),
+                        ("Google Docs", "https://docs.google.com/document/"),
+                    ]
+                    .map(|(title, url)| Link { title: title.into(), url: url.into(), at: 0 })
+                    .into(),
                     ..snapshot("Example", "https://example.org/")
                 };
                 let page = body(&page.url(), &data).replace("aero://welcome/", "");

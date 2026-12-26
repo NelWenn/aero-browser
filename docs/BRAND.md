@@ -56,13 +56,13 @@ The six spaces:
 | Plum | `#724596` | `#C39BE0` |
 | Slate | `#566273` | `#A9B4C4` |
 
-Colour is a tint, not a coat of paint. The window blends 10 to 22 % of the space colour into its surface in the light theme, and 5 to 13 % in the dark one. One accent at a time.
+Colour is a tint, not a coat of paint. The window blends 9 to 30 % of the space colour into its surface in the light theme, and 7 to 24 % in the dark one, from top to bottom, with a soft halo of it at the bottom. One accent at a time.
 
 These values live in [`src/ui/theme.rs`](../src/ui/theme.rs), which is the source of truth.
 
 ## Type
 
-AERO uses **Segoe UI Variable**, the typeface of Windows 11, and falls back to Segoe UI. Text is set at 12 to 13 px in the shell, in weights from 500 to 650, slightly tightened. Titles in pages go up to 31 px. No second typeface.
+AERO uses **Segoe UI Variable**, the typeface of Windows 11, and falls back to Segoe UI. Text is set at 12 to 13 px in the shell, in weights from 500 to 650, slightly tightened. Titles in pages go up to 31 px; the welcome goes larger. No second typeface.
 
 The letters of the name are drawn for AERO and are not a font.
 
@@ -78,7 +78,7 @@ One material introduces AERO: blue ink moving over luminous white paper. It wrap
 - **No thin lines, no cards, no second illustration.** Folds are wide and soft. Text sits directly on the paper.
 - If Windows animations are turned off, or the graphics card is too slow, the same picture stands still.
 
-The installer and the welcome speak French when Windows is in French, and British English everywhere else.
+AERO speaks French when Windows is in French, and British English everywhere else. Settings can choose either.
 
 ## Shape and layout
 

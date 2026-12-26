@@ -25,7 +25,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::handler::AeroClient;
 use crate::app::controller::{self, App};
 use crate::app::dates;
-use crate::app::state::{Event, PageAct, TabId};
+use crate::app::state::{Event, Hold, PageAct, Report, Spot, TabId};
+use crate::lang::french;
 use crate::logging::sanitize_url;
 use crate::navigation::{Page, history_steps, is_internal_scheme, parse_internal};
 use crate::pages::Snapshot;
@@ -63,20 +64,49 @@ const SPARE: TabId = 0;
 /// Temps laissé à une page pour réagir avant qu'un second essai la ferme de force (ms).
 const PATIENCE: f64 = 3000.0;
 
-/// Vrai si la page joue un son ou retient une saisie. Quand elle est sur le point de partir, elle
-/// peut aussi s'y opposer comme à toute fermeture (`beforeunload`).
+/// Ce que retient la page, puis où elle en est : `Report::read` lit la réponse. Quand elle est sur
+/// le point de partir, elle peut aussi s'y opposer comme à toute fermeture (`beforeunload`).
 const PROBE: &str = "(() => {
-  const some = (what, test) => [...document.querySelectorAll(what)].some(test);
-  if (navigator.mediaSession?.playbackState === 'playing') return true;
-  if (some('video,audio', m => !m.paused && !m.ended && !m.muted && m.volume > 0)) return true;
-  const fields = 'textarea:not([role]),form[method=post i] :is(input:not([type]),[type=text],[type=email],[type=tel])';
-  if (some(fields, f => f.value.trim() && f.value !== f.defaultValue)) return true;
-  if (!LEAVING) return false;
-  const leave = document.createEvent('BeforeUnloadEvent');
-  leave.initEvent('beforeunload', false, true);
-  dispatchEvent(leave);
-  return leave.defaultPrevented || !!leave.returnValue;
+  const all = what => [...document.querySelectorAll(what)];
+  const media = all('video,audio');
+  const loud = m => !m.muted && m.volume > 0;
+  const part = media.filter(m => !m.ended && !m.loop && m.currentTime > 5 && (m.paused || loud(m)))
+    .sort((a, b) => b.duration - a.duration)[0];
+  const plays = navigator.mediaSession?.playbackState === 'playing';
+  const seen = plays || media.some(m => loud(m) && m.currentTime > 0);
+  const say = hold => [hold, +seen, Math.round(scrollY), Math.floor(part?.currentTime || 0), +LEAVING, Math.max(0, media.indexOf(part))].join(' ');
+  if (plays || media.some(m => loud(m) && !m.ended && !m.paused)) return say('playing');
+  // Une vidéo sans son dans sa fenêtre flottante, ou le texte d'un éditeur qui vit dans un cadre.
+  if (document.pictureInPictureElement || window.documentPictureInPicture?.window) return say('typed');
+  const editor = f => f.contentDocument?.designMode === 'on' || f.contentDocument?.body?.isContentEditable;
+  if (all('iframe').some(f => editor(f) && f.contentDocument.body.textContent.trim())) return say('typed');
+  const fields = 'textarea:not([role],[name$=captcha-response]),form[method=post i] :is(input:not([type]),[type=text],[type=email],[type=tel])';
+  if (all(fields).some(f => f.value.trim() && f.value !== f.defaultValue)) return say('typed');
+  if (LEAVING) {
+    const leave = document.createEvent('BeforeUnloadEvent');
+    leave.initEvent('beforeunload', false, true);
+    dispatchEvent(leave);
+    if (leave.defaultPrevented || leave.returnValue) return say('typed');
+  }
+  return say(part ? 'paused' : 'free');
 })()";
+
+/// Ramène une page rechargée où elle en était. Son texte et son lecteur arrivent après elle : elle
+/// a cinq secondes pour être assez haute, dix pour avoir un lecteur assez long, qui n'est pas un
+/// direct et que son site n'a pas déjà avancé.
+const RETURN: &str = "(function go(n, y, time) {
+  if (y && (scrollY > 0 || n < 25 || document.documentElement.scrollHeight - innerHeight >= y)) {
+    if (!scrollY) scrollTo(0, y);
+    y = 0;
+  }
+  const media = document.querySelectorAll('video,audio');
+  const player = media[media.length > 1 ? PLAYER : 0];
+  if (time && player?.duration > time && player.duration < 86400) {
+    if (player.currentTime < 5) player.currentTime = time;
+    time = 0;
+  }
+  if (n && (y || time)) setTimeout(go, 200, n - 1, y, time);
+})(50, SCROLL, SECONDS)";
 
 wrap_dev_tools_message_observer! {
     struct ProbeObserver {
@@ -93,10 +123,8 @@ wrap_dev_tools_message_observer! {
         ) {
             let Some(app) = controller::app() else { return };
             let Some(tab) = app.tabs.tab_of(self.key) else { return };
-            // Une réponse illisible garde la page.
-            let result = String::from_utf8_lossy(result.unwrap_or_default());
-            let held = !result.replace(' ', "").contains("\"value\":false");
-            app.post(Event::Probed { tab, held });
+            let report = Report::read(&String::from_utf8_lossy(result.unwrap_or_default()));
+            app.post(Event::Probed { tab, report });
         }
     }
 }
@@ -268,6 +296,11 @@ wrap_run_file_dialog_callback! {
             }
         }
     }
+}
+
+fn internal_url(browser: &Browser) -> Option<String> {
+    let url = CefString::from(&browser.main_frame()?.url()).to_string();
+    is_internal_scheme(&url).then_some(url)
 }
 
 fn run_script(browser: &Browser, script: &str) {
@@ -694,8 +727,15 @@ impl Tabs {
     /// L'accueil retient son courant tant que la marée le couvre : la carte est à elle.
     pub fn hush(&self, on: bool) {
         // Celui qui attendait, même si un autre onglet s'est ouvert depuis.
-        if let Some(tab) = if on { self.shown.get() } else { self.hushed.take() } {
-            self.patch(tab, &format!("document.documentElement.toggleAttribute('data-wait',{on})"));
+        if let Some(tab) = if on {
+            self.shown.get()
+        } else {
+            self.hushed.take()
+        } {
+            self.patch(
+                tab,
+                &format!("document.documentElement.toggleAttribute('data-wait',{on})"),
+            );
             self.hushed.set(on.then_some(tab));
         }
     }
@@ -760,10 +800,11 @@ impl Tabs {
         }
     }
 
-    /// La fenêtre est réduite ou restaurée : la page suit, Chromium ne le voit pas seul.
-    pub fn minimized(&self, on: bool) {
+    /// La fenêtre est réduite ou restaurée : la page suit, Chromium ne le voit pas seul. Vrai si
+    /// cela vient de changer.
+    pub fn minimized(&self, on: bool) -> bool {
         if self.minimized.replace(on) == on {
-            return;
+            return false;
         }
         if !on {
             // Une page qui s'est chargée entre-temps n'a encore rien dessiné.
@@ -777,6 +818,7 @@ impl Tabs {
         } else if let Some(tab) = self.shown.get() {
             self.sleep(tab);
         }
+        true
     }
 
     /// Place la surface de l'onglet affiché, ou la garde sous le bord de la fenêtre tant que la
@@ -987,14 +1029,23 @@ impl Tabs {
 
     /// Exécute un script d'AERO dans une page interne, si c'est bien elle qui est affichée.
     pub fn patch(&self, tab: TabId, script: &str) {
-        let internal = |b: &Browser| {
-            let url = b
-                .main_frame()
-                .map(|f| CefString::from(&f.url()).to_string());
-            url.is_some_and(|url| is_internal_scheme(&url))
-        };
-        if let Some(browser) = self.browser(tab).filter(internal) {
+        let browser = self.browser(tab).filter(|b| internal_url(b).is_some());
+        if let Some(browser) = browser {
             run_script(&browser, script);
+        }
+    }
+
+    /// Adresse de la page interne affichée. Celle d'une page d'erreur n'est pas celle de l'onglet.
+    pub fn internal_url(&self, tab: TabId) -> Option<String> {
+        internal_url(&self.browser(tab)?)
+    }
+
+    /// Ramène une page rechargée là où elle avait été laissée.
+    pub fn bring_back(&self, tab: TabId, spot: Spot) {
+        if let Some(browser) = self.browser(tab) {
+            let script = RETURN.replace("SCROLL", &spot.scroll.to_string());
+            let script = script.replace("SECONDS", &spot.seconds.to_string());
+            run_script(&browser, &script.replace("PLAYER", &spot.player.to_string()));
         }
     }
 
@@ -1014,7 +1065,11 @@ impl Tabs {
         let Some(host) = self.shown_browser().and_then(|b| b.host()) else {
             return;
         };
-        let mode = if save { FileDialogMode::SAVE } else { FileDialogMode::OPEN };
+        let mode = if save {
+            FileDialogMode::SAVE
+        } else {
+            FileDialogMode::OPEN
+        };
         let mut filters = CefStringList::new();
         filters.append(extension);
         let done: Picked = Box::new(done);
@@ -1059,7 +1114,7 @@ impl Tabs {
         let issuer = CefString::from(&certificate.issuer()?.display_name()).to_string();
         // Microsecondes depuis 1601.
         let end = certificate.valid_expiry().val / 1_000_000 - 11_644_473_600;
-        Some((issuer, dates::date(end.div_euclid(dates::DAY))))
+        Some((issuer, dates::date(end.div_euclid(dates::DAY), french())))
     }
 
     /// Thème suivi par les pages web (`prefers-color-scheme`) et par les pages internes.
@@ -1157,7 +1212,11 @@ impl Tabs {
         };
         if capture {
             if let Some(app) = controller::app() {
-                app.post(Event::Probed { tab, held: true });
+                let report = Report {
+                    hold: Hold::Playing,
+                    ..Report::default()
+                };
+                app.post(Event::Probed { tab, report });
             }
             return;
         }

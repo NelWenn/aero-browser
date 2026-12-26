@@ -12,6 +12,7 @@ mod app;
 mod engine;
 mod import;
 mod json;
+mod lang;
 mod logging;
 mod navigation;
 mod pages;

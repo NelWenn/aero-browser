@@ -2,8 +2,9 @@
 //! couleurs : la coque Direct2D les lit directement, les pages internes les reçoivent
 //! en variables CSS.
 
+use std::f32::consts::TAU;
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Couleur `RRGGBB`, avec ou sans dièse.
 pub fn parse_hex(text: &str) -> Option<u32> {
@@ -104,6 +105,17 @@ impl Rgba {
         let k = chroma / a.hypot(b).max(1e-4);
         let (sin, cos) = turn.sin_cos();
         let (a, b) = ((a * cos - b * sin) * k, (a * sin + b * cos) * k);
+        Rgba::from_oklab(light, a, b)
+    }
+
+    /// Elle-même si c'est une vraie couleur, pas un gris.
+    pub fn vivid(self) -> Option<Rgba> {
+        let [_, a, b] = self.oklab();
+        (a.hypot(b) >= GREY).then_some(self)
+    }
+
+    /// Couleur la plus proche que l'écran sait montrer.
+    fn from_oklab(light: f32, a: f32, b: f32) -> Rgba {
         let l = (light + 0.396_337_8 * a + 0.215_803_8 * b).powi(3);
         let m = (light - 0.105_561_3 * a - 0.063_854_2 * b).powi(3);
         let s = (light - 0.089_484_2 * a - 1.291_485_5 * b).powi(3);
@@ -121,6 +133,18 @@ impl Rgba {
             b: encode(-0.004_196_1 * l - 0.703_418_6 * m + 1.707_614_7 * s),
             a: 1.0,
         }
+    }
+
+    /// Couleur d'un site ramenée à ce que le verre supporte : ni noire, ni blanche, ni criarde.
+    pub fn tamed(self, dark: bool) -> Rgba {
+        let [light, a, b] = self.oklab();
+        // En sombre, plus clair, le titre blanc d'un onglet teinté ne se lirait plus.
+        let (least, most, vivid) = if dark {
+            (0.45, 0.59, 0.21)
+        } else {
+            (0.62, 0.74, 0.20)
+        };
+        self.toned(light.clamp(least, most), a.hypot(b).min(vivid), 0.0)
     }
 
     /// Contraste WCAG entre deux couleurs opaques.
@@ -156,7 +180,53 @@ impl Rgba {
     }
 }
 
-const WHITE: Rgba = rgb(0xFFFFFF);
+/// Vivacité (OKLab) en deçà de laquelle une couleur se lit comme un gris.
+const GREY: f32 = 0.05;
+
+/// Couleur dominante d'une image BGRA prémultipliée ; aucune si elle est grise, noire ou blanche.
+/// Chaque pixel vif vote pour sa teinte, le blanc et le noir du dessin ne comptent pas.
+pub fn dominant(bgra: &[u8]) -> Option<Rgba> {
+    /// Secteurs de 15°.
+    const BINS: usize = 24;
+    /// Un pixel sur trois suffit pour voter : les icônes gardées sont relues avant la fenêtre.
+    const STEP: usize = 3;
+    let mut bins = [[0.0f32; 4]; BINS];
+    let (mut seen, mut vivid) = (0, 0);
+    let pixels = bgra.chunks_exact(4).step_by(STEP);
+    for pixel in pixels.filter(|p| p[3] >= 128) {
+        seen += 1;
+        let part = |at: usize| f32::from(pixel[at]) / f32::from(pixel[3]);
+        let (r, g, b) = (part(2), part(1), part(0));
+        let [l, a, b] = Rgba { r, g, b, a: 1.0 }.oklab();
+        let chroma = a.hypot(b);
+        if chroma < GREY {
+            continue;
+        }
+        vivid += 1;
+        let weight = chroma.min(0.20);
+        let turn = b.atan2(a).rem_euclid(TAU) / TAU;
+        let bin = &mut bins[(turn * BINS as f32) as usize % BINS];
+        for (sum, v) in bin.iter_mut().zip([1.0, l, a, b]) {
+            *sum += weight * v;
+        }
+    }
+    // Moins de 3 % de pixels vifs : un détail, comme une pastille de messages non lus.
+    if vivid == 0 || vivid * 100 < seen * 3 {
+        return None;
+    }
+    // Un dégradé déborde sur les secteurs voisins.
+    let near = |i: usize| [(i + BINS - 1) % BINS, i, (i + 1) % BINS].map(|i| bins[i]);
+    let score = |i: usize| {
+        let [before, here, after] = near(i).map(|bin| bin[0]);
+        here + (before + after) / 2.0
+    };
+    let best = (0..BINS).max_by(|&i, &j| score(i).total_cmp(&score(j)))?;
+    let sum = |v: usize| near(best).iter().map(|bin| bin[v]).sum::<f32>();
+    let weight = sum(0);
+    Some(Rgba::from_oklab(sum(1) / weight, sum(2) / weight, sum(3) / weight))
+}
+
+pub const WHITE: Rgba = rgb(0xFFFFFF);
 const BLACK: Rgba = rgb(0x000000);
 /// Contraste d'un texte courant.
 const AA: f32 = 4.5;
@@ -178,31 +248,38 @@ macro_rules! palette {
                 $(let _ = write!(out, "--{}:{};", stringify!($name).replace('_', "-"), self.$name.css());)+
                 out
             }
+
+            /// Part du thème sombre, de 0 à 1 : entre les deux pendant le fondu.
+            pub fn night(&self) -> f32 {
+                let [day, night] = [LIGHT.content.r, DARK.content.r];
+                ((day - self.content.r) / (day - night)).clamp(0.0, 1.0)
+            }
         }
     };
 }
 
 palette! {
-    sidebar, chrome, content, raised, sunken, hover, hover_strong, selected,
-    text, secondary, tertiary,
+    sidebar, chrome, content, raised, sunken, hover, hover_strong,
+    title, text, secondary, tertiary,
     accent, accent_hover, accent_pressed, accent_subtle, accent_text, on_accent,
     indicator, focus, border_subtle, border_strong, popover_border,
-    success, warning, danger, tab_shadow, page_shadow, tile, tile_hover,
+    success, warning, danger, page_shadow,
 }
 
-/// Thème clair. `sidebar` laisse voir le fond flouté de Windows ; `selected`, `tile` et les
-/// survols se posent par-dessus.
+/// Thème clair. `sidebar` laisse voir le fond flouté de Windows ; ce qui se pose dessus est dans
+/// `ui::glass`, et `title` est le texte d'un onglet affiché. `popover_border` ne trace rien : seul
+/// le contraste élevé lui donne une couleur (`palette`).
 pub static LIGHT: Palette = Palette {
-    sidebar: rgba(0xF4F5FA, 0.74),
+    sidebar: rgba(0xF7F9FE, 0.495),
     chrome: rgb(0xF5F6FA),
     content: rgb(0xFFFFFF),
     raised: rgb(0xFFFFFF),
     sunken: rgb(0xE9EBF1),
     hover: rgba(0x1A1E24, 0.06),
     hover_strong: rgba(0x1A1E24, 0.10),
-    selected: rgba(0xFFFFFF, 0.92),
-    text: rgb(0x1A1E24),
-    secondary: rgb(0x4B535F),
+    title: rgb(0x14181F),
+    text: rgb(0x14181F),
+    secondary: rgb(0x313944),
     tertiary: rgb(0x5B6370),
     accent: rgb(0x2E63E7),
     accent_hover: rgb(0x2553C7),
@@ -214,28 +291,25 @@ pub static LIGHT: Palette = Palette {
     focus: rgb(0x2E63E7),
     border_subtle: rgb(0xE3E5EC),
     border_strong: rgb(0xC3C8D4),
-    popover_border: rgba(0x1A1E24, 0.08),
+    popover_border: Rgba::CLEAR,
     success: rgb(0x0F7046),
     warning: rgb(0x8F5305),
     danger: rgb(0xB5302B),
-    tab_shadow: rgba(0x141820, 0.10),
     page_shadow: rgba(0x0E1424, 0.11),
-    tile: rgba(0xFFFFFF, 0.50),
-    tile_hover: rgba(0xFFFFFF, 0.78),
 };
 
 /// Thème sombre.
 pub static DARK: Palette = Palette {
-    sidebar: rgba(0x14161C, 0.60),
+    sidebar: rgba(0x10131A, 0.557),
     chrome: rgb(0x15191F),
     content: rgb(0x0C0E12),
     raised: rgb(0x1C212A),
     sunken: rgb(0x0F1319),
     hover: rgba(0xFFFFFF, 0.07),
     hover_strong: rgba(0xFFFFFF, 0.11),
-    selected: rgba(0xFFFFFF, 0.15),
-    text: rgb(0xECEEF3),
-    secondary: rgb(0xB9BFCB),
+    title: rgb(0xFFFFFF),
+    text: rgb(0xF4F6FA),
+    secondary: rgb(0xD6DBE5),
     tertiary: rgb(0x929BAA),
     accent: rgb(0x3566DA),
     accent_hover: rgb(0x3F6EE4),
@@ -247,14 +321,11 @@ pub static DARK: Palette = Palette {
     focus: rgb(0x8FB4FF),
     border_subtle: rgb(0x232934),
     border_strong: rgb(0x333C4C),
-    popover_border: rgba(0xFFFFFF, 0.06),
+    popover_border: Rgba::CLEAR,
     success: rgb(0x4CC38A),
     warning: rgb(0xE2A857),
     danger: rgb(0xFF7B72),
-    tab_shadow: Rgba::CLEAR,
     page_shadow: rgba(0x000000, 0.34),
-    tile: rgba(0xFFFFFF, 0.08),
-    tile_hover: rgba(0xFFFFFF, 0.14),
 };
 
 /// Apparence choisie dans les Paramètres.
@@ -362,18 +433,40 @@ pub fn set_tint(tint: [Rgba; 2]) -> bool {
     TINT.iter().zip(tint).map(changed).fold(false, |a, b| a | b)
 }
 
-/// Fond de la fenêtre, de haut en bas : la palette teintée par `hue`. `clarity` : sa transparence,
-/// quand Windows floute ce qui est derrière.
-pub fn backdrop(p: &Palette, hue: Rgba, dark: bool, clarity: Option<u8>) -> [Rgba; 2] {
-    // Le milieu de la glissière donne l'opacité de la palette.
+/// Contraste élevé de Windows : des aplats opaques, et les traits qui séparent les surfaces.
+/// ponytail: les couleurs restent celles d'AERO, pas celles du thème de contraste choisi ; à lire
+/// avec `GetSysColor` si quelqu'un en a besoin.
+static CONTRAST: AtomicBool = AtomicBool::new(false);
+
+pub fn high_contrast() -> bool {
+    CONTRAST.load(Ordering::Relaxed)
+}
+
+/// Suit le réglage de Windows. Vrai s'il vient de changer.
+pub fn set_high_contrast(on: bool) -> bool {
+    CONTRAST.swap(on, Ordering::Relaxed) != on
+}
+
+/// Aplat au fond de la fenêtre. `clarity` : sa transparence, quand Windows floute ce qui est
+/// derrière.
+pub fn backdrop(p: &Palette, clarity: Option<u8>) -> Rgba {
+    // Le milieu de la glissière donne l'opacité de la palette. Au-delà, le verre ne s'allège plus
+    // qu'un peu : le texte doit rester lisible devant n'importe quel bureau.
     let clear = f32::from(clarity.unwrap_or(0)) / 50.0;
-    let a = 1.0 - (1.0 - p.sidebar.a) * clear;
-    // Les teintes du thème sombre sont claires : une petite part suffit.
-    let tint = if dark { [0.05, 0.13] } else { [0.10, 0.22] };
-    tint.map(|k| Rgba {
-        a,
-        ..p.sidebar.lerp(hue, k)
-    })
+    let more = 0.10 - 0.02 * p.night();
+    let a = 1.0 - (1.0 - p.sidebar.a) * clear.min(1.0) - more * (clear - 1.0).max(0.0);
+    Rgba { a, ..p.sidebar }
+}
+
+/// Part de la teinte en haut de la fenêtre ; elle est entière en bas.
+pub const RISE: f32 = 0.3;
+
+/// Ce qui éclaire cet aplat, d'opacité `base` : la teinte de l'espace, une lumière blanche en haut,
+/// un halo de la teinte en bas. Des opacités seulement : tout fondu se fait sans changer de pinceau.
+pub fn light(dark: bool, base: f32) -> [f32; 3] {
+    let (hue, lamp) = if dark { (0.24, 0.05) } else { (0.30, 0.34) };
+    // Posée sur l'aplat, la teinte en garde la même part quelle que soit sa transparence.
+    [hue * base / (1.0 - hue * (1.0 - base)), lamp, 0.14]
 }
 
 /// Bouton « Fermer » de Windows 11, survolé puis enfoncé.
@@ -386,7 +479,10 @@ pub const TOOLTIP_SUB: Rgba = rgba(0xFFFFFF, 0.64);
 
 /// Palette du thème, à la teinte choisie.
 pub fn palette(dark: bool) -> Palette {
-    let base = if dark { DARK } else { LIGHT };
+    let mut base = if dark { DARK } else { LIGHT };
+    if high_contrast() {
+        base.popover_border = base.text;
+    }
     let tint = [0, 1].map(|i| rgb(TINT[i].load(Ordering::Relaxed)));
     if tint == [LIGHT.accent, DARK.indicator] {
         return base;
@@ -526,6 +622,7 @@ pub const TOOLTIP_SHADOW: &[Shadow] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::glass::{Pane, ROW_TINT};
 
     fn contrast(a: Rgba, b: Rgba) -> f32 {
         a.contrast(b)
@@ -562,26 +659,113 @@ mod tests {
     }
 
     #[test]
-    fn text_tokens_meet_wcag_aa_on_every_shell_surface() {
+    fn a_favicon_gives_its_own_colour_and_a_grey_one_gives_none() {
+        // `(couleur, opacité, pixels)`, prémultipliés comme ceux de CEF.
+        let tint = |parts: &[(u32, u8, usize)]| {
+            let mut bgra = Vec::new();
+            for &(hex, a, count) in parts {
+                let [b, g, r, _] = hex.to_le_bytes();
+                let pixel = [b, g, r, 255].map(|v| (u16::from(v) * u16::from(a) / 255) as u8);
+                bgra.extend(pixel.repeat(count * 9));
+            }
+            dominant(&bgra).map(Rgba::hex)
+        };
+        let near = |found: Option<u32>, hex: u32| {
+            let found = found.unwrap_or_default().to_le_bytes();
+            let apart = |(a, b): (u8, u8)| a.abs_diff(b) <= 3;
+            found.into_iter().zip(hex.to_le_bytes()).all(apart)
+        };
+        assert!(near(tint(&[(0xFF0033, 255, 60), (0xFFFFFF, 255, 40)]), 0xFF0033));
+        // Un sourire orange sous une lettre noire, puis à demi transparent, puis trop petit.
+        assert!(near(tint(&[(0x111111, 255, 95), (0xFF9900, 255, 5)]), 0xFF9900));
+        assert!(near(tint(&[(0xFF9900, 160, 50), (0x0000FF, 90, 50)]), 0xFF9900));
+        assert_eq!(tint(&[(0x111111, 255, 98), (0xFF9900, 255, 2)]), None);
+        for grey in [0x000000, 0x24292F, 0x808080, 0xFFFFFF] {
+            assert_eq!(tint(&[(grey, 255, 9)]), None, "{grey:06X}");
+        }
+        assert_eq!((tint(&[(0xFF0000, 90, 9)]), dominant(&[]), dominant(&[1, 2])), (None, None, None));
+        // Le rouge et l'orange de Figma sont voisins : ils l'emportent ensemble.
+        let figma = [0xFF3737, 0xFF7237, 0x874FFF, 0x00B6FF, 0x24CB71].map(|hex| (hex, 255, 20));
+        assert!(near(tint(&figma), 0xFF5838));
+        assert!(rgb(0x566273).vivid().is_none() && rgb(0x2E5FD0).vivid().is_some());
+    }
+
+    #[test]
+    fn text_tokens_meet_wcag_aa_on_every_opaque_surface() {
+        for p in [&LIGHT, &DARK] {
+            for bg in [p.chrome, p.raised, p.sunken] {
+                for fg in [p.text, p.secondary, p.tertiary] {
+                    assert!(contrast(fg, bg) >= AA, "{} of {}", fg.css(), bg.css());
+                }
+            }
+            assert!(contrast(p.on_accent, p.accent) >= AA);
+        }
+    }
+
+    /// Le verre ne se mesure pas : le texte se vérifie devant le pire de ce que Windows renvoie,
+    /// un fond blanc derrière le thème sombre, noir derrière le thème clair.
+    #[test]
+    fn text_stays_readable_on_glass_in_front_of_any_desktop() {
         let over = |bg: Rgba, c: Rgba| Rgba {
             a: 1.0,
             ..bg.lerp(Rgba { a: 1.0, ..c }, c.a)
         };
-        for (p, dark) in [(&LIGHT, false), (&DARK, true)] {
-            let hues = WorkspaceColor::ALL.map(|c| backdrop(p, c.color(dark), dark, None));
-            let tinted = hues.as_flattened().iter().flat_map(|&bg| {
-                let on = |c| over(bg, c);
-                [bg, on(p.selected), on(p.tile), on(p.tile_hover)]
-            });
-            for bg in tinted.chain([p.chrome, p.raised, p.sunken]) {
-                for fg in [p.text, p.secondary] {
-                    assert!(contrast(fg, bg) >= 4.5, "{} of {}", fg.css(), bg.css());
+        let accents = [
+            0xFFE600, 0x000000, 0xFFFFFF, 0x00FF88, 0xFF2D78, 0x0000FF, 0x7A00FF,
+        ];
+        let looks = accents.map(|accent| Look {
+            accent: Some(accent),
+            ..Look::default()
+        });
+        let spaces = WorkspaceColor::ALL.map(|c| Look::default().tint(c));
+        let hues = spaces.into_iter();
+        let hues: Vec<_> = hues
+            .chain(looks.map(|l| l.tint(WorkspaceColor::Blue)))
+            .collect();
+        // Toutes les teintes d'un site, vives et sombres, puis les gris.
+        let turn =
+            |i: u8| rgb(0xFF0000).toned(0.35 + 0.15 * f32::from(i % 5), 0.3, f32::from(i) * 0.1);
+        let sites = (0..63)
+            .map(turn)
+            .chain([BLACK, WHITE, rgb(0x808080), rgb(0xFFE600)]);
+        let sites: Vec<_> = sites.collect();
+        for (p, dark, behind) in [(&DARK, true, 0x919191), (&LIGHT, false, 0x7F7F7F)] {
+            let mut least = [99.0f32; 5];
+            for (clarity, hue) in [None, Some(50), Some(100)].into_iter().flat_map(|c| {
+                let hues = hues.iter().map(|h| h[usize::from(!dark)]);
+                hues.map(move |h| (c, h))
+            }) {
+                let base = backdrop(p, clarity);
+                let [tint, lamp, halo] = light(dark, base.a);
+                let glass = over(rgb(behind), base);
+                let places = [
+                    (RISE, lamp, 0.0),
+                    (0.65, 0.0, 0.0),
+                    (1.0, 0.0, 0.0),
+                    (1.0, 0.0, halo),
+                ];
+                for (rise, lamp, halo) in places {
+                    let lit = over(over(glass, hue.fade(tint * rise)), WHITE.fade(lamp));
+                    let lit = over(lit, hue.fade(halo));
+                    let mut check =
+                        |at: usize, ink, on| least[at] = least[at].min(contrast(ink, on));
+                    check(0, p.secondary, lit);
+                    for end in [0, 1] {
+                        let body = |pane: Pane| pane.matter(dark).body[end];
+                        let hover = over(lit, body(Pane::Hover));
+                        check(1, p.text, over(hover, body(Pane::Hover)));
+                        check(2, p.text, over(lit, body(Pane::Rest)));
+                        let selected = over(lit, body(Pane::Selected));
+                        check(3, p.title, selected);
+                        for &site in &sites {
+                            let wash = body(Pane::Site(site)).fade(ROW_TINT);
+                            check(4, p.title, over(selected, wash));
+                        }
+                    }
                 }
             }
-            for bg in [p.chrome, p.raised, p.sunken] {
-                assert!(contrast(p.tertiary, bg) >= 4.5, "{}", bg.css());
-            }
-            assert!(contrast(p.on_accent, p.accent) >= 4.5);
+            println!("sombre {dark} : nu, survol, tuile, onglet, onglet teinté : {least:.2?}");
+            assert!(least.iter().all(|&c| c >= AA), "sombre {dark} : {least:?}");
         }
     }
 
@@ -606,11 +790,12 @@ mod tests {
             }
         }
         // Le milieu de la glissière garde le fond d'origine ; tout à gauche, il est opaque.
-        let alpha = |clarity| backdrop(&LIGHT, LIGHT.accent, false, clarity)[0].a;
+        let alpha = |clarity| backdrop(&LIGHT, clarity).a;
         assert_eq!(
             (alpha(Some(50)), alpha(Some(0)), alpha(None)),
-            (0.74, 1.0, 1.0)
+            (LIGHT.sidebar.a, 1.0, 1.0)
         );
+        assert_eq!((LIGHT.night(), DARK.night()), (0.0, 1.0));
     }
 
     #[test]

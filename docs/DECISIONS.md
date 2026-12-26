@@ -124,7 +124,7 @@
 - **Choix** : une adresse demandée par l'utilisateur s'affiche aussitôt. Une adresse ouverte par une page (nouvel onglet, `window.open`) ne s'affiche que lorsque le site a répondu. Les identifiants d'une URL (`https://banque.fr@pirate.fr`) ne sont jamais affichés, et une adresse trop longue garde visible la fin du nom de domaine. `blob:` affiche le site qui l'a créée ; pour les autres adresses sans site (`about:`, `file:`), la partie que la page peut écrire est toujours coupée par la fin. Le cadenas fermé attend la réponse du site.
 - **Fenêtres indépendantes** : leur titre est la seule trace du site. Il commence par les 24 derniers caractères du domaine, et leur largeur minimale (360 DIP) laisse la place de les lire.
 - **Schéma déduit** : comme Chrome, `http` pour une adresse IPv4, `localhost`, `.local`, `.test` ou un port explicite autre que 443 ; `https` pour les autres sites. HTTP affiche un cadenas ouvert orange, un certificat refusé un bouclier.
-- **Ligne de commande** : AERO n'accepte que `--url=` et `--demo`. Tout commutateur Chromium est ignoré : un raccourci modifié avec `--no-sandbox` ou `--disable-web-security` affaiblirait le navigateur sans que rien ne le montre.
+- **Ligne de commande** : AERO n'accepte que `--url=`, `--demo`, ou une adresse ou un fichier à ouvrir. Tout commutateur Chromium est ignoré : un raccourci modifié avec `--no-sandbox` ou `--disable-web-security` affaiblirait le navigateur sans que rien ne le montre.
 - **Limite** : un lien ouvert par `Ctrl`+clic ou clic du milieu l'est comme une adresse tapée. Le site ne reçoit pas l'origine du clic (`Sec-Fetch-Site: none`) et ses cookies `SameSite=Strict` sont envoyés. À revoir avec un gestionnaire de création d'onglet CEF.
 
 ## ADR-019 : La fenêtre reprend la mise en page d'Arc sur macOS
@@ -168,7 +168,7 @@
 - **Écriture** : deux secondes après un changement et à la fermeture, seulement si le contenu a changé, par un fichier provisoire renommé : une coupure laisse l'ancienne version entière.
 - **Ce qui n'est pas gardé** : les identifiants contenus dans une adresse, les pages « Nouvel onglet », d'erreur et `blob:`. Les fichiers ne sont pas chiffrés : ils ont la protection du compte Windows, comme le profil de Chromium.
 - **Au démarrage** : seul le dernier onglet utilisé se recharge ; les autres attendent un clic. Une ligne abîmée est ignorée, pas le reste. `--demo` ne lit ni n'écrit la session.
-- **Limite** : un onglet repris n'a sa vraie icône qu'une fois ouvert.
+- **Icônes** : `icons.bin`, à côté, garde celles des sites que `session.txt` nomme (128 au plus, 1 Mo) ; c'est un cache, relu comme un fichier non fiable. Quelques sites connus ont leur logo dans AERO.
 
 ## ADR-022 : Pages internes qui agissent, téléchargements et menu du clic droit
 - **Actions sans JavaScript** : complète l'ADR-013. Un bouton d'une page `aero://` est un lien `?do=…&v=…&key=…`. `on_before_browse` l'intercepte, vérifie la clé (128 bits tirés au démarrage), traduit l'action par une liste fermée (`src/pages/actions.rs`) et annule la navigation. Une page web ne peut ni ouvrir `aero://` ni connaître la clé.
@@ -187,9 +187,9 @@
 
 ## ADR-024 : Interface en anglais
 - **Demande** : traduire l'interface (24 décembre 2026). Anglais britannique, comme la présentation et `docs/BRAND.md`.
-- **Une seule langue** : les textes restent écrits dans le code. Un système de traduction n'aurait qu'une entrée ; à ajouter le jour où une deuxième langue est demandée.
+- **Une seule langue** (remplacé par l'ADR-039) : les textes restent écrits dans le code. Un système de traduction n'aurait qu'une entrée ; à ajouter le jour où une deuxième langue est demandée.
 - **Langue des sites** : elle ne suit plus l'interface. AERO annonce aux sites les langues choisies dans Windows (`util::languages`), au lieu d'une liste française fixe. Sans réponse de Windows, il annonce `en-GB`.
-- **Textes de Chromium** (boîtes de dialogue, champs de formulaire) : `en-GB`, fixé par `settings::LOCALE`.
+- **Textes de Chromium** (boîtes de dialogue, champs de formulaire) : `en-GB` ou `fr`, fixé par `settings::LOCALES` (ADR-039).
 - **Noms déjà enregistrés** : un espace nommé « Personnel » garde son nom. AERO ne renomme rien dans une session existante.
 
 ## ADR-025 : Barre dans la carte de la page et sidebar flottante
@@ -207,7 +207,7 @@
 ## ADR-026 : Favoris gérables depuis la sidebar
 - **Demande** : « pouvoir gérer totalement les favoris en haut » (25 décembre 2026). Jusque-là, l'étoile et `Ctrl+D` ajoutaient ou retiraient, rien de plus.
 - **Sur place** : clic droit, `Maj+F10` ou glisser. La page `aero://favorites` offre les mêmes actions avec des boutons toujours visibles : rien n'est réservé à la souris.
-- **Un onglet lâché sur les favoris y entre et reste dans la liste** : l'ajouter ne le ferme pas. Au-dessus de la grille, il devient une tuile sous la souris et sa ligne reprend sa place.
+- **Un onglet lâché sur les favoris y entre et reste dans la liste** : l'ajouter ne le ferme pas (remplacé par l'ADR-034 : il quitte la liste). Au-dessus de la grille, il devient une tuile sous la souris et sa ligne reprend sa place.
 - **Adresses** : pages web seulement, identifiants retirés (`user:pass@`), doublons refusés avec un message. L'icône est oubliée si le site change.
 - **Pages à jour** : `controller.rs` compare les favoris avant et après chaque commande, puis rafraîchit la page Favoris et le nouvel onglet s'ils ont changé. Une seule règle au lieu d'un appel par action.
 - **Limite** : 12 tuiles affichées par espace, 8 auparavant. Au-delà, les favoris restent sur leur page.
@@ -289,3 +289,51 @@
 - **La vague se compte depuis la feuille**, pas depuis l'écran : elle va du même pas sur un petit écran, un écran vertical ou un 4K.
 - **Écarté** : des bords de fenêtre souples, poussés par l'air (essayé sous Windows puis refusé : « reste fixe, ça rend pas bien ») ; des dizaines de fragments de l'interface qui s'assemblent, moins lisibles.
 - **Piège** : une constante globale (`const float X = …;`) vaut zéro une fois traduite en HLSL, où elle devient une variable de la passe. Écrire `#define`.
+
+## ADR-034 : Les favoris sont des onglets qui restent
+- **Demande** : « le même système que Dia, des onglets qui ne se ferment pas et qui se stackent proprement » (26 décembre 2026). Une tuile n'est plus un raccourci : elle possède un onglet (`Favorite::tab`), affiché à sa place et absent de la liste.
+- **Gestes** : cliquer revient à l'onglet où on l'avait laissé, ou l'ouvre. `Ctrl+W` ferme la page et garde la tuile. « Back to its first page », dans son menu, ramène à l'adresse du favori. Une adresse d'un autre site, tapée depuis un favori, s'ouvre à côté.
+- **Étoile et glisser** : l'onglet monte dans la grille. Retirer un favori ouvert le rend à la liste, sans rien recharger.
+- **Clavier** : `Ctrl+Tab` et `Ctrl+9` suivent les favoris ouverts, puis la liste (`Space::ring`). `Ctrl+1` à `8` comptent toutes les tuiles, puis la liste, et ouvrent un favori fermé.
+- **Fermer un onglet** revient à la page d'où l'on vient si c'est un favori : un lien ouvert depuis Gmail ramène à Gmail. Sinon, la ligne voisine.
+- **Limite** : 12 tuiles par espace. Au-delà, un favori reste sur sa page et ne possède pas d'onglet (`Space::settle`).
+- **Départ** : YouTube, Gmail, Figma, Spotify, Amazon et Google Docs, avec leur logo dessiné dans AERO. Un profil qui avait encore les huit favoris d'avant les reçoit ; un profil modifié garde les siens. Amazon suit le pays choisi dans Windows.
+
+## ADR-035 : Ce qui reste en mémoire
+- **Demande** : « le moins possible d'impact sur la mémoire », mais un lecteur continue en fond et la vidéo d'un onglet masqué ne coûte rien.
+- **Vidéo en fond** : Chromium cesse de décoder et de dessiner l'image d'une page masquée et garde le son. AERO n'y ajoute rien : ni gel, ni vidage forcé de la mémoire, qui feraient hoqueter le son.
+- **Délais** avant de décharger une page masquée : favori 5 minutes, onglet 30, lecteur en pause 30. En Glide ou quand Windows manque de mémoire : 1, 1 (2 en Cruise) et 10. Deux favoris masqués au plus restent chargés, sans compter ceux qu'on écoute.
+- **La page a le dernier mot** : décharger passe toujours par une question (`Effect::Probe`), même quand un onglet de trop doit partir. Elle répond « libre », « en pause », « en lecture » ou « retient un texte », et `beforeunload` est consulté. Si elle refuse, la suivante est interrogée. Sans réponse, elle reste.
+- **Son sans lecteur visible** (cadre d'un autre site, Web Audio) : Chromium dit quand un son commence, jamais quand il finit. Windows le sait : `window/audio.rs` lit son mélangeur toutes les 15 secondes, seulement si un onglet s'est fait entendre. Tant qu'AERO sonne et qu'aucun autre onglet ne l'explique, la page reste.
+- **Entre deux morceaux** : il faut deux silences à une minute d'intervalle pour qu'un son soit fini. Le délai repart de là.
+- **Texte commencé** : `forms.js`, présent dans chaque cadre qui a une adresse web, retient les champs où l'on a tapé et le dit quand la page quitte l'écran. Lire `value` et `defaultValue` ne suffit pas : React les garde égaux, et un éditeur n'en a pas. Une recherche seule n'est pas un brouillon.
+- **Au retour** : même défilement, même seconde. YouTube la reçoit dans son adresse (`t=`), retirée aussitôt de l'historique et des favoris ; ailleurs, AERO avance le lecteur s'il est encore au début. Une page de connexion à la place s'ouvre en haut.
+- **Tampon vidéo** : 50 Mo au lieu de 150, 30 en Glide.
+- **Mesuré** (Windows 11 ARM64, Cruise, Wikipédia à l'écran, mémoire privée de tous les processus) : 258 Mo sans favori ouvert, 880 Mo juste après avoir ouvert les six, 320 Mo cinq minutes et demie plus tard. Au repos, AERO prend 0 à 2 % d'un cœur ; une page animée coûte ce qu'elle anime.
+- **Écarté** : geler les pages (`Page.setWebLifecycleState`), qui coupe les notifications et garde la mémoire.
+
+## ADR-036 : Moteurs de recherche, et la place d'une IA
+- **Choix** : DuckDuckGo (par défaut), Google, Bing, Brave Search, Ecosia, Qwant, Startpage, Perplexity et Yahoo, dans Paramètres. Aucun compte, aucun code d'affiliation.
+- **Deux portes** : `navigation::Intent` dit si une saisie est une adresse (`Open`) ou une question (`Search`) ; toute recherche (barre, suggestion, page Nouvel onglet, clic droit) finit dans `navigation::search_url`. Une IA de recherche se branchera sur ces deux points.
+
+## ADR-037 : Le verre
+- **Demande** : « une vraie belle transparence, un grain smooth, matcher le glassmorphism / liquid glass de Windows ».
+- **Une seule feuille** : la fenêtre est en acrylique ; ce qu'on pose dessus est une surface éclairée, jamais un second verre. Le volume vient de l'ombre et de la lumière des bords (`ui/glass.rs`), jamais d'un trait.
+- **Grain** : bruit bleu gaussien de 256 pixels, calculé une fois. Ses points ne se touchent pas : l'œil voit une matière, pas du sable.
+- **Couleur d'un site** : prise dans son icône à son arrivée (`theme::dominant`), adoucie selon le thème pour que le titre reste lisible (4,5:1 vérifié par un test). Le sélecteur la porte : YouTube rouge, Google Docs bleu.
+- **Pages internes** : le même verre que la coque, sur un fond toujours opaque. En Glide, elles perdent leurs nappes de couleur et leur grain ; en contraste élevé, tout redevient uni.
+
+## ADR-038 : Animations des onglets
+- **Sélecteur** : une seule surface glisse d'une ligne ou d'une tuile à l'autre et s'étire à peine dans le mouvement. Partie d'une ligne hors de l'écran, elle apparaît en fondu à sa place.
+- **Ouvrir et fermer** : la ligne s'ouvre en hauteur, ou se replie pendant que les autres se rapprochent (300 ms). Un mouvement interrompu repart d'où il était.
+- **Coût** : seule la zone qui bouge est redessinée, et l'horloge s'arrête avec le mouvement. En Glide, ou si Windows demande moins d'animations, tout est immédiat.
+- **Trois images en réserve** : avec deux, AERO redessinait parfois celle que Windows montrait encore, et la sidebar se vidait le temps d'une image, presque à chaque ouverture ou fermeture d'onglet. Filmé image par image sur douze ouvertures et fermetures : aucun éclair de la sidebar depuis. Coût : une image de la fenêtre en mémoire graphique.
+- **Heure des animations** : elle avance de 25 ms au plus par image (`Window::time`). Afficher une page retient le fil 50 à 70 ms : avec l'heure réelle, le sélecteur apparaissait déjà à mi-chemin, et la ligne d'un onglet fermé sautait.
+
+## ADR-039 : Français et anglais
+- **Demande** : « la traduction globale en français en plus de l'anglais, langue automatique selon l'OS, paramétrable ». Remplace « une seule langue » de l'ADR-024.
+- **Réglage** : Paramètres, « Language » : automatique (celle de Windows), English ou Français. Appliqué aussitôt à la coque et aux pages ouvertes. Les boîtes dessinées par Chromium suivent au redémarrage.
+- **Un seul tableau** : l'anglais reste écrit dans le code et sert de clé ; `pages::french::WORDS` donne le français. `lang::tr` traduit les mots de la coque, `french::page` ceux des pages.
+- **Rien d'oublié** : un test lit le code source et refuse tout texte passé à `tr`, `Toast` ou `Notice` sans traduction ; d'autres comparent chaque page et chaque menu dans les deux langues.
+- **Ce qui vient de l'utilisateur ne se traduit pas** : ses titres et ses noms portent `translate="no"`. Un espace créé garde le nom de sa langue de naissance.
+- **Paquet** : `locales\fr.pak` accompagne `en-GB.pak` ; `package.ps1` refuse un paquet sans lui.

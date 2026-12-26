@@ -2,7 +2,7 @@
 
 Mis à jour : 26 décembre 2026
 
-AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et historique reviennent au redémarrage. Les onglets se déplacent à la souris, les téléchargements fonctionnent, la page Paramètres agit et le clic droit a les couleurs d'AERO. La fenêtre a les boutons de Windows 11, AERO a son logo et l'interface est en anglais. La navigation et l'adresse sont maintenant en haut de la page, et la barre latérale a trois modes : dépliée, compacte et immersive. Les favoris du haut se gèrent entièrement : clic droit, glisser, ou page Favoris. Le chargement d'une page ne fait plus saccader l'interface, et AERO a deux allures : Cruise, animée et instantanée, et Glide, qui libère la mémoire pour jouer. AERO a maintenant son installateur, un accueil en six étapes, l'import depuis les autres navigateurs, ses propres mots de passe chiffrés et des mises à jour automatiques. Prochain travail : publier la 0.2.0, puis les essais sur plusieurs écrans et sur un vrai PC x64.
+AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et historique reviennent au redémarrage. Les onglets se déplacent à la souris, les téléchargements fonctionnent, la page Paramètres agit et le clic droit a les couleurs d'AERO. La fenêtre a les boutons de Windows 11, AERO a son logo et parle français ou anglais, selon Windows. La navigation et l'adresse sont maintenant en haut de la page, et la barre latérale a trois modes : dépliée, compacte et immersive. Les favoris du haut se gèrent entièrement : clic droit, glisser, ou page Favoris. Le chargement d'une page ne fait plus saccader l'interface, et AERO a deux allures : Cruise, animée et instantanée, et Glide, qui libère la mémoire pour jouer. AERO a maintenant son installateur, un accueil en six étapes, l'import depuis les autres navigateurs, ses propres mots de passe chiffrés et des mises à jour automatiques. La 0.2.0 bêta est publiée sur GitHub avec ses installateurs. Depuis, les favoris du haut sont devenus de vrais onglets, à la couleur de leur logo, qui gardent la musique mais rendent leur mémoire ; la barre latérale a un nouveau verre et de vraies transitions ; le moteur de recherche se choisit parmi neuf. Cette version, la 0.3.0 bêta, est publiée à son tour. Prochain travail : les essais sur plusieurs écrans et sur un vrai PC x64.
 
 <!-- Lu par « AERO Suivi.exe ». [x] fait et vérifié, [~] en cours, [ ] à faire. -->
 
@@ -28,7 +28,11 @@ AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et hist
 - [x] Pages gardées actives selon la mémoire, les autres en veille
 - [x] Nouvel onglet préparé d'avance
 - [x] Mode Glide : onglets déchargés après une minute, ni animation ni transparence
-- [~] Onglets gardés s'ils jouent un son ou contiennent un texte tapé
+- [x] Son en arrière-plan : la vidéo masquée garde le son et enchaîne, sans décoder ses images
+- [x] Une page déchargée revient à la même hauteur et à la même seconde
+- [x] Onglets gardés s'ils contiennent un texte tapé
+- [x] Six favoris ouverts puis quittés : 320 Mo après cinq minutes, contre 258 sans favori et 880 au plus haut
+- [x] Transitions : le sélecteur glisse, la ligne s'ouvre et se referme, sans éclair
 - [x] Espaces de travail et groupes repliables
 - [x] Question avant de quitter une page avec un brouillon
 - [x] Déplacer les onglets à la souris
@@ -43,10 +47,14 @@ AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et hist
 - [x] Chargement sans saccade de l'interface
 - [x] Informations de sécurité du site
 - [x] Menu « Coller et aller » de la barre d'adresse
+- [x] Choix du moteur de recherche parmi neuf
+- [ ] Recherche avec une IA, à la manière de Dia
 
 ## Étape 4 : favoris, historique et téléchargements
 - [x] Page Nouvel onglet
 - [x] Favoris enregistrés
+- [x] Favoris du haut : de vrais onglets qui ne se ferment pas, à la couleur de leur logo
+- [x] YouTube, Gmail, Figma, Spotify, Amazon et Google Docs au départ
 - [x] Favoris du haut : ranger à la souris, renommer, changer d'adresse, envoyer dans un autre espace, retirer
 - [x] Historique, et onglets retrouvés au redémarrage
 - [x] Téléchargements
@@ -54,7 +62,8 @@ AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et hist
 - [x] Actions sécurisées dans les pages internes
 
 ## Étape 5 : finitions
-- [x] Interface en anglais
+- [x] Interface en français ou en anglais, selon Windows, réglable
+- [x] Nouveau verre : transparence, lumière et grain doux
 - [x] Menu du clic droit aux couleurs d'AERO
 - [ ] Narrateur et contraste élevé
 - [ ] Fluidité mesurée sur un vrai PC
@@ -72,7 +81,7 @@ AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et hist
 - [x] Mots de passe : import CSV (Apple, autres gestionnaires), remplissage, enregistrement, mot de passe solide
 - [ ] Windows Hello essayé sur un PC où il est configuré
 - [x] Apparence : couleur, transparence, grain, densité, thème
-- [~] Mises à jour depuis GitHub : automatiques, signalées ou désactivées. Essayées avec un serveur local, à revoir à la première publication
+- [~] Mises à jour depuis GitHub : automatiques, signalées ou désactivées. Essayées avec un serveur local ; reste à voir une vraie mise à jour, de la 0.2.0 à la 0.3.0
 - [x] Désinstallation, avec ou sans les données
 - [ ] Installateur signé, sans avertissement de Windows
 - [ ] Synchronisation directe avec Mots de passe d'Apple : impossible aujourd'hui, Apple n'ouvre rien

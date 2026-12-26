@@ -4,8 +4,9 @@ use std::ptr;
 use std::sync::OnceLock;
 use std::time::Instant;
 
+use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
-use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
+use windows_sys::Win32::Globalization::{GetUserDefaultGeoName, GetUserDefaultUILanguage};
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
@@ -17,7 +18,8 @@ use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMA
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetCursorPos, SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    GetClientRect, GetCursorPos, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
+    SystemParametersInfoW,
 };
 
 use crate::app::shortcuts::Mods;
@@ -117,6 +119,14 @@ pub fn french() -> bool {
     })
 }
 
+/// Pays choisi dans Windows, « FR ». Vide si Windows n'en annonce aucun.
+pub fn country() -> String {
+    let mut name = [0u16; 16];
+    // SAFETY: Windows écrit au plus la longueur annoncée, zéro final compris, et rend ce qu'il a écrit.
+    let len = unsafe { GetUserDefaultGeoName(name.as_mut_ptr(), name.len() as i32) };
+    String::from_utf16_lossy(&name[..len.max(1) as usize - 1])
+}
+
 /// Langues choisies dans Windows, dans l'ordre, telles que CEF les attend : « fr-FR,en-GB ».
 /// Vide si Windows n'en annonce aucune.
 pub fn languages() -> String {
@@ -156,6 +166,18 @@ pub fn animations_enabled() -> bool {
     // SAFETY: SPI_GETCLIENTAREAANIMATION écrit un BOOL.
     unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0) };
     enabled != 0
+}
+
+/// Paramètre d'accessibilité Windows « Thèmes de contraste ».
+pub fn contrast_theme() -> bool {
+    let size = size_of::<HIGHCONTRASTW>() as u32;
+    let mut state = HIGHCONTRASTW {
+        cbSize: size,
+        ..Default::default()
+    };
+    // SAFETY: `cbSize` renseigné ; un échec laisse zéro.
+    unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, size, (&raw mut state).cast(), 0) };
+    state.dwFlags.contains(HCF_HIGHCONTRASTON)
 }
 
 /// Avance de l'heure locale sur l'heure universelle, en secondes.

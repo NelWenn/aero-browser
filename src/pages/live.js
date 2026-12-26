@@ -23,7 +23,7 @@
     if ('filter' in target.dataset) filter(target);
     if (!target.dataset.do) return;
     const shown = target.parentElement.querySelector('output');
-    if (shown) shown.value = target.value + '%';
+    if (shown) shown.value = target.value + shown.dataset.unit;
     ask(target);
   });
   // La palette se ferme : la couleur est choisie, et `pages::patch` peut réécrire la page.

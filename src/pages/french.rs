@@ -1,17 +1,19 @@
-//! L'accueil en français, quand Windows est en français. L'installateur se sert de la même réponse
-//! (`window::util::french`) : tout le parcours parle une seule langue.
+//! AERO en français : toutes ses phrases, et la traduction des pages internes.
 //!
-//! La page est écrite en anglais, puis ses phrases sont remplacées ici, après coup : les blocs
-//! qu'elle partage avec les Paramètres n'ont pas à connaître deux langues. Un test échoue si une
-//! phrase de l'accueil manque à cette liste.
+//! Une page est écrite en anglais, puis ses phrases sont remplacées ici, après coup : elle n'a pas à
+//! connaître deux langues. Ce qui porte une donnée de la personne est traduit dès l'écriture
+//! (`Snapshot::say`), et sa balise dit `translate="no"` : rien n'y est touché. La coque passe par
+//! `lang`. Des tests échouent si une phrase manque à la liste.
+
+use crate::lang::{known, missed};
 
 /// Langue d'un Windows : les dix premiers bits. Le reste est le pays : France, Belgique, Canada…
 pub fn speaks(language: u16) -> bool {
     language & 0x3FF == 0x0C
 }
 
-/// Les phrases, telles qu'elles sont dans la page. `{}` : ce qui change, gardé dans le même ordre.
-const WORDS: &[(&str, &str)] = &[
+/// Les phrases, telles qu'elles sont dans le code. `{}` : ce qui change, gardé dans le même ordre.
+pub static WORDS: &[(&str, &str)] = &[
     // Titres et phrases des six étapes.
     ("This is AERO", "Voici AERO"),
     (
@@ -26,11 +28,11 @@ const WORDS: &[(&str, &str)] = &[
     ("Add your passwords", "Vos mots de passe"),
     (
         "AERO encrypts them for your Windows account. Windows Hello checks that it is you, and each one is filled in only on its own site.",
-        "AERO les chiffre pour votre compte Windows. Windows Hello vérifie que c’est bien vous, et chacun n’est rempli que sur son propre site.",
+        "AERO les chiffre pour votre compte Windows. Windows Hello vérifie que c’est bien vous, et chacun ne sert que sur son propre site.",
     ),
     (
         "AERO encrypts them for your Windows account, and fills in each one only on its own site. Set up Windows Hello, and it will also check that it is you.",
-        "AERO les chiffre pour votre compte Windows, et ne remplit chacun que sur son propre site. Configurez Windows Hello pour qu’il vérifie aussi que c’est bien vous.",
+        "AERO les chiffre pour votre compte Windows, et chacun ne sert que sur son propre site. Configurez Windows Hello pour qu’il vérifie aussi que c’est bien vous.",
     ),
     ("Choose a colour", "Choisir une couleur"),
     (
@@ -45,7 +47,7 @@ const WORDS: &[(&str, &str)] = &[
     ("AERO is ready", "AERO est prêt"),
     (
         "You can change all of this in Settings.",
-        "Tout se change ensuite dans les Paramètres (Settings).",
+        "Tout se change ensuite dans les Paramètres.",
     ),
     // Pied de page.
     ("Steps", "Étapes"),
@@ -238,8 +240,7 @@ const WORDS: &[(&str, &str)] = &[
         "Glide, before a game for instance",
         "Glide, avant un jeu par exemple",
     ),
-    ("Ctrl+Shift+{}", "Ctrl+Maj+{}"),
-    // Messages et fenêtres qui passent devant l'accueil.
+    // Messages de l'import, sur l'accueil et les Paramètres.
     ("Bookmarks added", "Favoris ajoutés"),
     (
         "No new bookmarks in this file",
@@ -271,20 +272,550 @@ const WORDS: &[(&str, &str)] = &[
         "Choose an exported passwords file",
         "Choisir un fichier de mots de passe exporté",
     ),
+    // Pareils dans les deux langues : la liste dit qu'ils ont été vus.
+    ("AERO", "AERO"),
+    ("Cruise", "Cruise"),
+    ("Glide", "Glide"),
+    ("Grain", "Grain"),
+    ("Mode", "Mode"),
+    ("Version", "Version"),
+    ("Architecture", "Architecture"),
+    ("Options", "Options"),
+    ("Menu", "Menu"),
+    ("Suggestions", "Suggestions"),
+    // Langue.
+    ("Language", "Langue"),
+    ("“Automatic” follows Windows.", "«\u{A0}Automatique\u{A0}» suit la langue de Windows."),
+    // Titres des pages.
+    ("New tab", "Nouvel onglet"),
+    ("Favourites", "Favoris"),
+    ("History", "Historique"),
+    ("Downloads", "Téléchargements"),
+    ("Settings", "Paramètres"),
+    ("Passwords", "Mots de passe"),
+    ("Welcome", "Bienvenue"),
+    ("About AERO", "À propos d’AERO"),
+    ("Page unavailable", "Page indisponible"),
+    // Nouvel onglet, favoris.
+    ("Where to?", "Où va-t-on\u{A0}?"),
+    ("Search or enter an address", "Rechercher ou saisir une adresse"),
+    ("Edit", "Modifier"),
+    ("Edit favourites", "Modifier les favoris"),
+    ("Recent pages", "Pages récentes"),
+    (
+        "Your favourite pages will appear here",
+        "Vos pages favorites apparaîtront ici",
+    ),
+    (
+        "To add a favourite, open the page and click the star (Ctrl+D), or drop its tab on the favourites in the sidebar.",
+        "Pour ajouter un favori, ouvrez la page et cliquez sur l’étoile (Ctrl+D), ou déposez son onglet sur les favoris de la barre latérale.",
+    ),
+    (
+        "The first {} are shown in the sidebar.",
+        "La barre latérale montre les {} premiers.",
+    ),
+    ("Folders", "Dossiers"),
+    ("Move up", "Monter"),
+    ("Move up {}", "Monter {}"),
+    ("Move down", "Descendre"),
+    ("Move down {}", "Descendre {}"),
+    ("Rename", "Renommer"),
+    ("Rename {}", "Renommer {}"),
+    ("Change the address", "Modifier l’adresse"),
+    ("Change the address of {}", "Modifier l’adresse de {}"),
+    ("Remove", "Supprimer"),
+    ("Remove {}", "Supprimer {}"),
+    // Historique et dates.
+    (
+        "Pages you visited, kept on this computer only.",
+        "Les pages que vous avez visitées. Elles restent sur cet ordinateur.",
+    ),
+    (
+        "Pages you visited since AERO opened. They are not saved: you can change this in Settings.",
+        "Les pages visitées depuis l’ouverture d’AERO. Elles ne sont pas enregistrées\u{A0}: vous pouvez changer ce choix dans les Paramètres.",
+    ),
+    ("No pages visited yet", "Aucune page visitée pour l’instant"),
+    ("Clear history", "Effacer l’historique"),
+    (
+        "Every page you visited will be forgotten. This can’t be undone.",
+        "Toutes les pages visitées seront oubliées. C’est définitif.",
+    ),
+    ("Clear everything", "Tout effacer"),
+    ("Remove {} from history", "Supprimer {} de l’historique"),
+    (
+        "Only the last {} pages are shown. The address bar finds the others too.",
+        "Seules les {} dernières pages sont affichées. La barre d’adresse retrouve aussi les autres.",
+    ),
+    ("Today", "Aujourd’hui"),
+    ("Yesterday", "Hier"),
+    ("Monday", "Lundi"),
+    ("Tuesday", "Mardi"),
+    ("Wednesday", "Mercredi"),
+    ("Thursday", "Jeudi"),
+    ("Friday", "Vendredi"),
+    ("Saturday", "Samedi"),
+    ("Sunday", "Dimanche"),
+    ("January", "janvier"),
+    ("February", "février"),
+    ("March", "mars"),
+    ("April", "avril"),
+    ("May", "mai"),
+    ("June", "juin"),
+    ("July", "juillet"),
+    ("August", "août"),
+    ("September", "septembre"),
+    ("October", "octobre"),
+    ("November", "novembre"),
+    ("December", "décembre"),
+    // Téléchargements.
+    (
+        "Files are saved in {}. Removing them from this list doesn’t delete them.",
+        "Les fichiers sont enregistrés dans {}. Les retirer de cette liste ne les supprime pas.",
+    ),
+    ("No downloads", "Aucun téléchargement"),
+    ("Clear list", "Vider la liste"),
+    ("Pause", "Pause"),
+    ("Resume", "Reprendre"),
+    ("Cancel", "Annuler"),
+    ("Open", "Ouvrir"),
+    ("Show in folder", "Afficher dans le dossier"),
+    ("Remove {} from the list", "Retirer {} de la liste"),
+    ("{} of {}", "{} sur {}"),
+    ("{} left", "encore {}"),
+    ("Paused · {}", "En pause · {}"),
+    ("Finished · {}", "Terminé · {}"),
+    ("Cancelled", "Annulé"),
+    ("Interrupted", "Interrompu"),
+    ("download", "téléchargement"),
+    // Paramètres.
+    ("Every choice applies straight away.", "Chaque choix s’applique aussitôt."),
+    ("Performance", "Performances"),
+    (
+        "Cruise is animated, and recent tabs come back at once. Glide is for playing: no animation or transparency, and a tab left for a minute is unloaded, unless it plays sound or holds something you typed. It saves the most once AERO has restarted.",
+        "Cruise est animé, et les onglets récents reviennent aussitôt. Glide est fait pour jouer\u{A0}: ni animation ni transparence, et un onglet quitté depuis une minute est déchargé, sauf s’il joue du son ou contient un texte que vous avez saisi. Le gain est complet après un redémarrage d’AERO.",
+    ),
+    ("Appearance", "Apparence"),
+    ("Colour of the space", "Couleur de l’espace"),
+    ("Any colour", "Une autre couleur"),
+    (
+        "By default, AERO takes the colour of the space you are in.",
+        "Par défaut, AERO prend la couleur de l’espace où vous êtes.",
+    ),
+    ("%", "\u{202F}%"),
+    ("Sidebar", "Barre latérale"),
+    (
+        "In immersive mode, it floats over the page when the pointer touches the left edge.",
+        "En mode immersif, elle flotte au-dessus de la page quand le pointeur touche le bord gauche.",
+    ),
+    ("Full", "Entière"),
+    ("Immersive", "Immersive"),
+    ("Your passwords", "Vos mots de passe"),
+    (
+        "Import them from Apple Passwords or another browser, look one up, or choose when AERO asks for Windows Hello.",
+        "Importez-les depuis Mots de passe d’Apple ou un autre navigateur, retrouvez-en un, ou choisissez quand AERO demande Windows Hello.",
+    ),
+    ("Start-up and privacy", "Démarrage et confidentialité"),
+    ("Reopen my tabs", "Rouvrir mes onglets"),
+    (
+        "AERO starts where you left off. Pinned tabs always come back.",
+        "AERO reprend là où vous en étiez. Les onglets épinglés reviennent toujours.",
+    ),
+    ("Keep history", "Garder l’historique"),
+    (
+        "Otherwise, it is forgotten when AERO closes.",
+        "Sinon, il est oublié à la fermeture d’AERO.",
+    ),
+    ("Search", "Recherche"),
+    ("Search engine", "Moteur de recherche"),
+    (
+        "Used by the address bar and the New tab page.",
+        "Celui de la barre d’adresse et de la page Nouvel onglet.",
+    ),
+    ("Ask where to save", "Demander où enregistrer"),
+    ("Otherwise, AERO saves to {}.", "Sinon, AERO enregistre dans {}."),
+    ("Bring your things", "Importer depuis un autre navigateur"),
+    ("Set up AERO again", "Reconfigurer AERO"),
+    (
+        "Import, colours and modes, one step at a time.",
+        "Import, couleurs et modes, une étape à la fois.",
+    ),
+    ("Start", "Commencer"),
+    ("This is version {}.", "Vous avez la version {}."),
+    ("Check now", "Vérifier"),
+    (
+        "This is version {}, built from source: it can’t update itself.",
+        "Version {}, compilée depuis les sources\u{A0}: elle ne peut pas se mettre à jour seule.",
+    ),
+    ("Asking GitHub…", "Vérification auprès de GitHub…"),
+    ("Version {} is the latest.", "La version {} est la plus récente."),
+    ("Check again", "Vérifier à nouveau"),
+    ("Version {} is available.", "La version {} est disponible."),
+    ("Update", "Mettre à jour"),
+    ("Downloading version {}…", "Téléchargement de la version {}…"),
+    ("Download", "Téléchargement"),
+    (
+        "Version {} is ready. It installs when you close AERO.",
+        "La version {} est prête. Elle s’installera à la fermeture d’AERO.",
+    ),
+    ("Restart now", "Redémarrer AERO"),
+    (
+        "GitHub couldn’t be reached. Check your connection, then try again.",
+        "GitHub est injoignable. Vérifiez votre connexion, puis réessayez.",
+    ),
+    // Mots de passe.
+    (
+        "Encrypted on this computer for your Windows account, and nowhere else. AERO fills one in only on the site it belongs to, and only when you pick it.",
+        "Chiffrés sur cet ordinateur pour votre compte Windows, et nulle part ailleurs. Chacun ne sert que sur son propre site, et seulement quand vous le choisissez.",
+    ),
+    (
+        "Your passwords can’t be opened.",
+        "Vos mots de passe ne peuvent pas être ouverts.",
+    ),
+    (
+        "They were encrypted by another Windows account, or the file is damaged. AERO leaves it as it is and saves nothing over it.",
+        "Ils ont été chiffrés par un autre compte Windows, ou le fichier est endommagé. AERO le laisse tel quel et n’enregistre rien par-dessus.",
+    ),
+    ("Windows Hello isn’t set up.", "Windows Hello n’est pas configuré."),
+    (
+        "Without it, anyone who uses your Windows session can see these passwords. Add a PIN, a fingerprint or your face in Windows Settings, under Accounts, Sign-in options.",
+        "Sans lui, quiconque utilise votre session Windows peut voir ces mots de passe. Ajoutez un code PIN, une empreinte ou votre visage dans les paramètres de Windows, sous Comptes, Options de connexion.",
+    ),
+    ("Find in {} passwords", "Chercher dans {} mots de passe"),
+    ("Find in {} password", "Chercher dans {} mot de passe"),
+    ("Find a password", "Chercher un mot de passe"),
+    ("No user name", "Sans nom d’utilisateur"),
+    ("New password", "Nouveau mot de passe"),
+    ("Copy name", "Copier le nom"),
+    ("Copy name: {}, {}", "Copier le nom\u{A0}: {}, {}"),
+    ("Copy password", "Copier le mot de passe"),
+    ("Copy password: {}, {}", "Copier le mot de passe\u{A0}: {}, {}"),
+    ("Show", "Afficher"),
+    ("Show: {}, {}", "Afficher\u{A0}: {}, {}"),
+    ("Remove: {}, {}", "Supprimer\u{A0}: {}, {}"),
+    (
+        "No passwords yet. Import them below, or sign in to a site and AERO will offer to save the password.",
+        "Aucun mot de passe pour l’instant. Importez-les ci-dessous, ou connectez-vous à un site\u{A0}: AERO proposera d’enregistrer le mot de passe.",
+    ),
+    ("Offer to save passwords", "Proposer d’enregistrer les mots de passe"),
+    ("After you sign in to a site.", "Quand vous vous connectez à un site."),
+    ("Ask before filling in", "Demander avant d’utiliser un mot de passe"),
+    (
+        "Windows Hello checks that it is you, at most once every two minutes. It is always asked to show, copy or export a password.",
+        "Windows Hello vérifie que c’est bien vous, au plus une fois toutes les deux minutes. Il est toujours demandé pour afficher, copier ou exporter un mot de passe.",
+    ),
+    ("Never saved", "Jamais enregistrés"),
+    ("Ask again", "Redemander"),
+    ("Export", "Exporter"),
+    (
+        "A CSV file that Apple Passwords and other managers can read. It isn’t encrypted: delete it once you have used it.",
+        "Un fichier CSV que Mots de passe d’Apple et d’autres gestionnaires savent lire. Il n’est pas chiffré\u{A0}: supprimez-le dès qu’il a servi.",
+    ),
+    ("Export every password", "Exporter tous les mots de passe"),
+    // À propos, pages d'erreur.
+    ("A native web browser for Windows.", "Un navigateur web natif pour Windows."),
+    ("Engine", "Moteur"),
+    ("Sandbox", "Bac à sable"),
+    ("Enabled", "Activé"),
+    ("Disabled", "Désactivé"),
+    ("Address not found", "Adresse introuvable"),
+    (
+        "No site was found at this address. Check the spelling and your connection, then try again.",
+        "Aucun site n’a été trouvé à cette adresse. Vérifiez l’orthographe et votre connexion, puis réessayez.",
+    ),
+    ("You’re offline", "Vous êtes hors ligne"),
+    (
+        "Check your Wi-Fi or Ethernet connection, then try again.",
+        "Vérifiez votre connexion Wi-Fi ou Ethernet, puis réessayez.",
+    ),
+    ("The site took too long", "Le site ne répond pas"),
+    (
+        "It didn’t answer in time. Check your connection, or try again in a moment.",
+        "Le site n’a pas répondu à temps. Vérifiez votre connexion, ou réessayez dans un instant.",
+    ),
+    ("Connection refused", "Connexion refusée"),
+    (
+        "The server refused the connection. Check the address, or try again later.",
+        "Le serveur a refusé la connexion. Vérifiez l’adresse, ou réessayez plus tard.",
+    ),
+    ("Invalid certificate", "Certificat non valide"),
+    (
+        "This site’s identity couldn’t be verified. To protect your data, AERO didn’t load the page.",
+        "L’identité de ce site n’a pas pu être vérifiée. Pour protéger vos données, AERO n’a pas chargé la page.",
+    ),
+    ("The page stopped", "La page s’est arrêtée"),
+    (
+        "It ran into a problem. Try again to reload it.",
+        "Elle a rencontré un problème. Réessayez pour la recharger.",
+    ),
+    (
+        "AERO couldn’t load this page. Check the address and your connection, then try again.",
+        "AERO n’a pas pu charger cette page. Vérifiez l’adresse et votre connexion, puis réessayez.",
+    ),
+    ("This page is unavailable", "Cette page est indisponible"),
+    ("Home", "Accueil"),
+    // Fenêtre : barre latérale, adresse, infobulles et noms lus à voix haute.
+    ("Personal", "Personnel"),
+    ("Space {}", "Espace {}"),
+    ("New group", "Nouveau groupe"),
+    ("Bookmarks bar", "Barre de favoris"),
+    ("Bookmarks menu", "Menu des favoris"),
+    ("Other bookmarks", "Autres favoris"),
+    ("Mobile bookmarks", "Favoris du mobile"),
+    ("Loading…", "Chargement…"),
+    ("Drop a tab here to keep it", "Déposez un onglet ici"),
+    ("Address", "Adresse"),
+    ("Name", "Nom"),
+    ("Space", "Espace"),
+    ("Current space: {}", "Espace actuel\u{A0}: {}"),
+    ("Space: {}", "Espace\u{A0}: {}"),
+    ("Group {}, {}", "Groupe {}, {}"),
+    ("collapsed", "replié"),
+    ("expanded", "déplié"),
+    ("Close tab", "Fermer l’onglet"),
+    ("Close tab {}", "Fermer l’onglet {}"),
+    ("Compact sidebar", "Barre latérale compacte"),
+    ("Immersive mode", "Mode immersif"),
+    ("Show the sidebar", "Afficher la barre latérale"),
+    (
+        "Glide: use as little memory as possible",
+        "Glide\u{A0}: le moins de mémoire possible",
+    ),
+    ("Cruise: animated and instant", "Cruise\u{A0}: animé et instantané"),
+    ("Forward", "Avancer"),
+    ("Site security and address", "Sécurité et adresse du site"),
+    ("Stop loading", "Arrêter le chargement"),
+    ("Reload", "Actualiser"),
+    ("This page can’t be a favourite", "Cette page ne peut pas être un favori"),
+    ("Add to favourites", "Ajouter aux favoris"),
+    ("Remove from favourites", "Retirer des favoris"),
+    ("AERO menu", "Menu d’AERO"),
+    ("Address and search", "Adresse et recherche"),
+    ("Address and search: {}", "Adresse et recherche\u{A0}: {}"),
+    (", secure connection", ", connexion sécurisée"),
+    (", connection not secure", ", connexion non sécurisée"),
+    (", certificate refused", ", certificat refusé"),
+    (", selected", ", sélectionné"),
+    ("Minimise", "Réduire"),
+    ("Maximise", "Agrandir"),
+    ("Restore", "Restaurer"),
+    ("AERO Document", "Document AERO"),
+    (
+        "A fast, calm browser for Windows.",
+        "Un navigateur rapide et calme pour Windows.",
+    ),
+    // Suggestions de la barre d'adresse.
+    ("Search for “{}”", "Rechercher «\u{A0}{}\u{A0}»"),
+    ("Open {}", "Ouvrir {}"),
+    ("Bookmarks", "Favoris importés"),
+    ("Open tabs", "Onglets ouverts"),
+    ("Favourite", "Favori"),
+    ("Bookmark", "Favori"),
+    ("Tab", "Onglet"),
+    ("navigate", "parcourir"),
+    ("open", "ouvrir"),
+    ("close", "fermer"),
+    // Menus.
+    ("New space", "Nouvel espace"),
+    ("Quit", "Quitter"),
+    ("Pin tab", "Épingler l’onglet"),
+    ("Unpin tab", "Désépingler l’onglet"),
+    ("Add to group", "Ajouter à un groupe"),
+    ("Move to space", "Déplacer vers un espace"),
+    ("Duplicate tab", "Dupliquer l’onglet"),
+    ("Close other tabs", "Fermer les autres onglets"),
+    ("Close tabs to the right", "Fermer les onglets à droite"),
+    ("Manage favourites", "Gérer les favoris"),
+    ("Spaces", "Espaces"),
+    ("Rename this space", "Renommer cet espace"),
+    ("Delete this space", "Supprimer cet espace"),
+    ("Move to", "Déplacer vers"),
+    ("Back to its first page", "Revenir à sa première page"),
+    ("Close its page", "Fermer sa page"),
+    ("Open in new tab", "Ouvrir dans un onglet"),
+    ("Copy address", "Copier l’adresse"),
+    ("Change address", "Modifier l’adresse"),
+    ("Move back", "Placer avant"),
+    ("Move forward", "Placer après"),
+    ("Rename group", "Renommer le groupe"),
+    ("New tab in group", "Nouvel onglet dans le groupe"),
+    ("Expand", "Déplier"),
+    ("Collapse", "Replier"),
+    ("Ungroup tabs", "Dégrouper les onglets"),
+    ("Close tabs in group", "Fermer les onglets du groupe"),
+    ("Add to", "Ajouter à"),
+    ("Remove from group", "Retirer du groupe"),
+    ("Appearance: {}", "Apparence\u{A0}: {}"),
+    ("Colour: {}", "Couleur\u{A0}: {}"),
+    ("AERO page", "Page d’AERO"),
+    ("It is part of the browser.", "Elle fait partie du navigateur."),
+    ("Secure connection", "Connexion sécurisée"),
+    (
+        "What you send and receive is encrypted.",
+        "Vos échanges avec le site sont chiffrés.",
+    ),
+    ("Connection not secure", "Connexion non sécurisée"),
+    (
+        "Don’t enter passwords or card numbers.",
+        "Ni mot de passe ni carte bancaire ici.",
+    ),
+    ("Certificate refused", "Certificat refusé"),
+    (
+        "The site’s identity is not verified.",
+        "L’identité du site n’est pas vérifiée.",
+    ),
+    ("File on this computer", "Fichier de cet ordinateur"),
+    ("It doesn’t come from the web.", "Il ne vient pas du web."),
+    ("Security unknown", "Sécurité inconnue"),
+    ("The site hasn’t answered yet.", "Le site n’a pas encore répondu."),
+    ("Certificate: {}", "Certificat\u{A0}: {}"),
+    ("Valid until {}", "Valable jusqu’au {}"),
+    ("Paste and go", "Coller et ouvrir"),
+    ("Edit address", "Modifier l’adresse"),
+    ("Use a strong password", "Créer un mot de passe fort"),
+    ("Manage passwords", "Gérer les mots de passe"),
+    ("Update this password?", "Mettre à jour ce mot de passe\u{A0}?"),
+    ("Save this password?", "Enregistrer ce mot de passe\u{A0}?"),
+    ("Save", "Enregistrer"),
+    ("Not now", "Pas maintenant"),
+    ("Never for this site", "Jamais pour ce site"),
+    ("Remove this password?", "Supprimer ce mot de passe\u{A0}?"),
+    ("This can’t be undone.", "C’est définitif."),
+    ("Add to dictionary", "Ajouter au dictionnaire"),
+    ("Copy link address", "Copier l’adresse du lien"),
+    ("Save link target", "Enregistrer la cible du lien"),
+    ("Open image in new tab", "Ouvrir l’image dans un onglet"),
+    ("Copy image address", "Copier l’adresse de l’image"),
+    ("Save image", "Enregistrer l’image"),
+    ("Search {} for “{}”", "Sur {}\u{A0}: «\u{A0}{}\u{A0}»"),
+    ("Undo", "Annuler"),
+    ("Redo", "Rétablir"),
+    ("Cut", "Couper"),
+    ("Copy", "Copier"),
+    ("Paste", "Coller"),
+    ("Paste as plain text", "Coller sans mise en forme"),
+    ("Select all", "Tout sélectionner"),
+    ("Print…", "Imprimer…"),
+    ("Group name", "Nom du groupe"),
+    ("Space name", "Nom de l’espace"),
+    ("Favourite name", "Nom du favori"),
+    ("Favourite address", "Adresse du favori"),
+    // Quitter une page modifiée.
+    ("Reload {}?", "Actualiser {}\u{A0}?"),
+    ("Leave {}?", "Quitter {}\u{A0}?"),
+    ("Leave", "Quitter"),
+    ("this page", "cette page"),
+    ("The changes you made on this page", "Vos modifications sur cette page"),
+    ("may not be saved.", "pourraient être perdues."),
+    // Touches. Les autres sont les mêmes.
+    ("Enter", "Entrée"),
+    ("Esc", "Échap"),
+    ("Del", "Suppr"),
+    ("Ctrl+Click", "Ctrl+clic"),
+    ("Ctrl+Shift+C", "Ctrl+Maj+C"),
+    ("Ctrl+Shift+G", "Ctrl+Maj+G"),
+    ("Ctrl+Shift+O", "Ctrl+Maj+O"),
+    ("Ctrl+Shift+S", "Ctrl+Maj+S"),
+    // Messages brefs, boîtes de Windows et de la page.
+    ("Added to favourites", "Ajouté aux favoris"),
+    ("Removed from favourites", "Retiré des favoris"),
+    (
+        "This page is already in your favourites",
+        "Cette page est déjà dans vos favoris",
+    ),
+    (
+        "Favourites are full: remove one first",
+        "Les favoris sont au complet\u{A0}: retirez-en un",
+    ),
+    ("That space already has this favourite", "Cet espace a déjà ce favori"),
+    (
+        "Favourites are full in that space",
+        "Les favoris de cet espace sont au complet",
+    ),
+    (
+        "Its tabs moved to the space next to it",
+        "Ses onglets sont passés dans l’espace voisin",
+    ),
+    (
+        "Cruise: everything stays one click away",
+        "Cruise\u{A0}: tout reste à portée de clic",
+    ),
+    (
+        "Glide: tabs unload after a minute away",
+        "Glide\u{A0}: un onglet quitté se décharge après une minute",
+    ),
+    (
+        "A download is running: close again to stop it",
+        "Téléchargement en cours\u{A0}: fermez à nouveau pour l’arrêter",
+    ),
+    (
+        "Enter a web address, such as example.com",
+        "Saisissez une adresse web, comme example.com",
+    ),
+    ("Download started", "Téléchargement commencé"),
+    ("Download finished", "Téléchargement terminé"),
+    ("Download interrupted", "Téléchargement interrompu"),
+    ("Address copied", "Adresse copiée"),
+    ("The clipboard is busy", "Le presse-papiers est occupé"),
+    ("Press Esc to leave full screen", "Échap pour quitter le plein écran"),
+    (
+        "Windows Settings couldn’t be opened",
+        "Impossible d’ouvrir les paramètres de Windows",
+    ),
+    ("The tab couldn’t be created", "L’onglet n’a pas pu être créé"),
+    ("This file was moved or deleted", "Ce fichier a été déplacé ou supprimé"),
+    ("Windows couldn’t open this file", "Windows n’a pas pu ouvrir ce fichier"),
+    (
+        "A new version of AERO is available. See Settings.",
+        "Une nouvelle version d’AERO vous attend dans les Paramètres.",
+    ),
+    (
+        "An update is ready. It installs when you close AERO.",
+        "Une mise à jour est prête. Elle s’installera à la fermeture d’AERO.",
+    ),
+    ("Pop-up window blocked", "Fenêtre surgissante bloquée"),
+    ("Too many downloads at once", "Trop de téléchargements à la fois"),
+    ("Unknown address", "Adresse inconnue"),
+    (" (not secure)", " (non sécurisé)"),
+    ("Password saved", "Mot de passe enregistré"),
+    ("Password updated", "Mot de passe mis à jour"),
+    ("Strong password saved in AERO", "Mot de passe fort enregistré dans AERO"),
+    (
+        "Windows couldn’t create a password",
+        "Windows n’a pas pu créer de mot de passe",
+    ),
+    ("User name copied", "Nom d’utilisateur copié"),
+    ("Password copied for 45 seconds", "Mot de passe copié pour 45 secondes"),
+    (
+        "Exported. Delete the file once you have used it: anyone can read it",
+        "Export terminé. Ce fichier est lisible par tous\u{A0}: supprimez-le après usage",
+    ),
+    (
+        "The passwords couldn’t be exported",
+        "Les mots de passe n’ont pas pu être exportés",
+    ),
+    ("Export passwords", "Exporter les mots de passe"),
+    ("AERO passwords.csv", "Mots de passe AERO.csv"),
+    ("Show this password", "Afficher ce mot de passe"),
+    ("Copy this password", "Copier ce mot de passe"),
+    ("Fill in your password", "Utiliser votre mot de passe enregistré"),
+    (
+        "Stop asking before filling in passwords",
+        "Ne plus demander avant d’utiliser un mot de passe",
+    ),
 ];
-
-/// Un message d'AERO montré devant l'accueil.
-pub fn message(text: &'static str) -> &'static str {
-    let known = WORDS.iter().find(|(en, _)| *en == text);
-    known.map_or(text, |(_, fr)| fr)
-}
 
 /// La page, ses phrases en français. Une phrase inconnue reste en anglais.
 pub fn page(html: &str) -> String {
-    each(html, |text| say(text).unwrap_or_else(|| text.into()))
+    each(html, |text| {
+        say(text).unwrap_or_else(|| {
+            missed(text);
+            text.into()
+        })
+    })
 }
 
-/// Remplace chaque texte de la page, et ce que lit un lecteur d'écran.
+/// Remplace chaque texte de la page, et ce que lit un lecteur d'écran. Une balise `translate="no"`
+/// et le texte qui la suit restent tels quels.
 fn each(html: &str, mut word: impl FnMut(&str) -> String) -> String {
     let mut told = |text: &str| {
         let core = text.trim();
@@ -295,12 +826,18 @@ fn each(html: &str, mut word: impl FnMut(&str) -> String) -> String {
         format!("{}{}{}", &text[..before], word(core), &text[after..])
     };
     let mut out = String::with_capacity(html.len() * 5 / 4);
+    let mut kept = false;
     // Chaque morceau est un texte, puis sa balise. `escape_html` garde « > » hors des attributs.
     for part in html.split_inclusive('>') {
         let (text, tag) = part.split_at(part.find('<').unwrap_or(part.len()));
-        out += &told(text);
+        out += &if kept { text.into() } else { told(text) };
+        kept = tag.contains(" translate=\"no\"");
+        if kept {
+            out += tag;
+            continue;
+        }
         let mut tag = tag.to_string();
-        for name in [" aria-label=\"", " title=\""] {
+        for name in [" aria-label=\"", " title=\"", " placeholder=\""] {
             let Some(at) = tag.find(name).map(|at| at + name.len()) else {
                 continue;
             };
@@ -314,11 +851,14 @@ fn each(html: &str, mut word: impl FnMut(&str) -> String) -> String {
 
 /// Une phrase entière, sinon plusieurs phrases connues qui se suivent.
 fn say(text: &str) -> Option<String> {
-    let known = |text: &str| WORDS.iter().find_map(|(en, fr)| fill(text, en, fr));
-    known(text).or_else(|| {
-        let all = text
-            .split_inclusive(". ")
-            .map(|part| known(part.trim_end()));
+    let one = |text: &str| {
+        // « This is version {}. » convient aussi à une phrase plus longue : la plus précise gagne.
+        let fits = WORDS.iter().filter_map(|(en, fr)| Some((en.len(), fill(text, en, fr)?)));
+        let filled = || fits.max_by_key(|(len, _)| *len).map(|(_, said)| said);
+        known(text).map(String::from).or_else(filled)
+    };
+    one(text).or_else(|| {
+        let all = text.split_inclusive(". ").map(|part| one(part.trim_end()));
         Some(all.collect::<Option<Vec<_>>>()?.join(" "))
     })
 }
@@ -354,10 +894,15 @@ fn fill(text: &str, en: &str, fr: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::state::{Progress, Source, Summary};
+    use crate::app::dates::{DAY, unix_now};
+    use crate::app::state::{Bookmark, Download, Fetch, Progress, Source, Summary};
     use crate::import::{Browser, Profile};
-    use crate::pages::{Snapshot, welcome};
-    use crate::vault::Report;
+    use crate::lang::{same, take_missed};
+    use crate::navigation::{CRASHED, Page, error_page_url, escape_html};
+    use crate::pages::{Link, Rendered, Snapshot, render, respond};
+    use crate::settings::{ENGINE, target_arch_label};
+    use crate::update::Status;
+    use crate::vault::{DRAFT, Overview, Report};
 
     #[test]
     fn every_french_windows_is_answered_in_french() {
@@ -386,10 +931,15 @@ mod tests {
             page("<a aria-label=\"Import: Edge\" href=\"aero://x/Yes\"> Import </a>"),
             "<a aria-label=\"Importer\u{A0}: Edge\" href=\"aero://x/Yes\"> Importer </a>"
         );
+        // Une balise réservée garde son texte et ses attributs, pas ce qu'il y a après elle.
+        let own = "<b translate=\"no\" title=\"Yes\">Yes</b>";
+        assert_eq!(page(&format!("{own}Yes")), format!("{own}Oui"));
     }
 
-    #[test]
-    fn no_phrase_of_the_welcome_is_left_in_english() {
+    /// Chaque page dans tous ses états. `own` est partout où va une donnée de la personne.
+    fn pages(own: &str) -> Vec<(String, Snapshot)> {
+        let url = "https://exemple.fr/";
+        let link = |at| Link { title: own.into(), url: url.into(), at };
         let found = |bookmarks, visits| Progress::Done(Summary { bookmarks, visits });
         let states = [
             Progress::Idle,
@@ -399,58 +949,151 @@ mod tests {
             found(1, 1),
             found(214, 1830),
         ];
-        let sources = Browser::ALL.into_iter().zip(states.into_iter().cycle());
+        // Deux profils par navigateur : leur nom est alors montré.
+        let browsers = Browser::ALL.into_iter().flat_map(|b| [b, b]);
+        let sources = browsers.zip(states.into_iter().cycle());
         let sources = sources.map(|(browser, progress)| Source {
-            profile: Profile {
-                browser,
-                name: "Travail".into(),
-                path: "".into(),
-                icon: String::new(),
-            },
+            profile: Profile { browser, name: own.into(), path: "".into(), icon: String::new() },
             progress,
         });
+        let file = |(id, state, total)| Download {
+            id,
+            url: url.into(),
+            path: format!("C:\\{own}\\{own}"),
+            received: 1_400_000,
+            total,
+            speed: 1000,
+            state,
+        };
+        let now = unix_now();
         let mut full = Snapshot {
+            french: true,
+            favorites: (0..12).map(link).collect(),
+            history: [0, 1, 2, 40].map(|days| link(now - days * DAY)).to_vec(),
+            bookmarks: vec![Bookmark { folder: own.into(), link: link(0) }],
             sources: sources.collect(),
+            downloads: [
+                (1, Fetch::Running, 2_100_000_000),
+                (2, Fetch::Running, 0),
+                (3, Fetch::Paused, 2_000_000),
+                (4, Fetch::Done, 1),
+                (5, Fetch::Stopped, 1),
+                (6, Fetch::Failed, 1),
+            ]
+            .map(file)
+            .to_vec(),
+            folder: own.into(),
             ..Default::default()
         };
-        full.passwords.found = Some("export.csv".into());
-        full.passwords.report = Some(Report {
-            added: 3,
-            same: 2,
-            skipped: 1,
-            kept: 4,
-            file: Some("export.csv".into()),
-        });
-        let mut other = Snapshot {
-            default: true,
+        full.passwords = Overview {
+            logins: [own, "", DRAFT].map(|user| (1, url.into(), user.into())).to_vec(),
+            never: vec![url.into()],
+            found: Some(own.into()),
+            report: Some(Report { added: 3, same: 2, skipped: 1, kept: 4, file: Some(own.into()) }),
             ..Default::default()
         };
+        let mut other = Snapshot { default: true, ..full.clone() };
+        other.options.history = false;
+        other.history = (0..501).map(link).collect();
         other.passwords.open = true;
-        other.passwords.report = Some(Report {
-            added: 1,
-            same: 1,
-            kept: 1,
-            ..Default::default()
-        });
+        other.passwords.logins.truncate(1);
+        other.passwords.report = Some(Report { added: 1, same: 1, kept: 1, ..Default::default() });
+        let mut empty = Snapshot { french: true, ..Default::default() };
+        empty.passwords.locked = true;
+        let version = || "1.2.3".to_string();
+        let updates = [
+            Status::Unmanaged,
+            Status::Checking,
+            Status::Latest,
+            Status::Found(version()),
+            Status::Fetching(version(), 40),
+            Status::Ready(version()),
+            Status::Failed,
+        ];
+        let updates = updates.map(|update| Snapshot { update, ..empty.clone() });
+        let mut all = Vec::new();
+        for data in [full, other, empty].into_iter().chain(updates) {
+            all.extend(Page::ALL.map(|page| (page.url(), data.clone())));
+        }
+        for code in [-105, -106, -7, -102, -200, -2, CRASHED] {
+            all.push((error_page_url(code, url), Snapshot { french: true, ..Default::default() }));
+        }
+        all
+    }
 
-        // Noms propres, touches et nombres : pareils dans les deux langues.
-        let kept = |text: &str| {
-            Browser::ALL
-                .iter()
-                .any(|b| b.name() == text || b.export_page() == text)
-                || ["Cruise", "Glide", "Grain", "Mode", "Travail"].contains(&text)
-                || text.starts_with("Ctrl+")
-                || text.trim_end_matches('%').parse::<u8>().is_ok()
-        };
-        for data in [full, other, Snapshot::default()] {
-            let mut missing = Vec::new();
-            each(&welcome::page(&data), |text| {
-                if say(text).is_none() && !kept(text) {
-                    missing.push(text.to_string());
-                }
+    fn shown(url: &str, data: &Snapshot) -> Rendered {
+        render(url, data).expect("page")
+    }
+
+    #[test]
+    fn no_page_leaves_a_word_in_english() {
+        // Tous les textes, y compris ceux que la page a traduits elle-même.
+        let texts = |url: &str, data: &Snapshot| {
+            let Rendered { title, main, .. } = shown(url, data);
+            let mut all = vec![title.to_string()];
+            each(&main.replace(" translate=\"no\"", ""), |text| {
+                all.push(text.into());
                 String::new()
             });
-            assert!(missing.is_empty(), "sans traduction : {missing:#?}");
+            all
+        };
+        for (url, data) in pages("§") {
+            let french = texts(&url, &data);
+            assert_eq!(shown(&url, &data).lang, "fr");
+            let english = texts(&url, &Snapshot { french: false, ..data });
+            assert_eq!(french.len(), english.len(), "{url}");
+            for (en, fr) in english.iter().zip(&french) {
+                // Adresse, donnée de la personne, nom de fabrique, pastille ou code d'erreur.
+                let own = !en.contains(' ') && (en.contains('§') || en.contains("exemple.fr"));
+                let code = en.starts_with("ERR_") || en.starts_with("Code -");
+                let about = [ENGINE, target_arch_label(), env!("CARGO_PKG_VERSION")];
+                let kept = own || code || same(en) || about.contains(&en.as_str());
+                assert!(en != fr || kept, "{url} sans traduction : {en}");
+            }
+        }
+        let missed = take_missed();
+        let missed: Vec<_> = missed.iter().filter(|text| !same(text)).collect();
+        assert!(missed.is_empty(), "sans traduction : {missed:#?}");
+    }
+
+    #[test]
+    fn what_belongs_to_the_person_is_never_translated() {
+        // Un favori, un fichier, un dossier ou un compte nommé comme une phrase d'AERO.
+        let hostile = "\"><b title=\"Yes\">Yes";
+        for own in ["Search", "Yes", "No downloads", "Version 2 is available.", hostile] {
+            for ((url, named), (_, marked)) in pages(own).iter().zip(&pages("§")) {
+                let marked = shown(url, marked).main;
+                assert!(shown(url, named).main == marked.replace('§', &escape_html(own)), "{url} {own}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_script_of_a_page_is_the_same_in_both_languages() {
+        let script = |french| {
+            let data = Snapshot { french, ..Default::default() };
+            let body = respond("aero://settings/", &data).body;
+            let script = body.split("<script").nth(1).unwrap_or_default().split_once('>');
+            script.map(|(_, script)| script.to_string())
+        };
+        assert!(script(true).is_some_and(|text| text.contains("dataset.unit")));
+        assert_eq!(script(true), script(false));
+    }
+
+    #[test]
+    fn the_table_says_each_thing_once_and_keeps_its_holes() {
+        let mut seen = std::collections::HashSet::new();
+        for (en, fr) in WORDS {
+            assert!(seen.insert(en), "en double : {en}");
+            assert_eq!(en.matches("{}").count(), fr.matches("{}").count(), "{en}");
+            // Remplie, chaque phrase retrouve sa traduction et non celle d'une phrase voisine.
+            let filled = |text: &str| text.replace("{}", "7");
+            assert_eq!(say(&filled(en)), Some(filled(fr)), "{en}");
+            // Apostrophe et espaces du français : jamais ceux du clavier.
+            assert!(!fr.contains(['\'', '"']) && !fr.contains("« "), "{fr}");
+            for (at, _) in fr.match_indices([':', ';', '?', '!', '»']) {
+                assert!(fr[..at].ends_with(['\u{A0}', '\u{202F}']), "{fr}");
+            }
         }
     }
 }

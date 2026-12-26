@@ -21,6 +21,7 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, SW_SHOWNORMAL};
 
 use super::util::wide;
+use crate::lang::tr;
 
 /// Côté des icônes de programmes, en pixels : net sur un écran à 150 %.
 const ICON: i32 = 48;
@@ -175,7 +176,7 @@ pub fn register(exe: &Path) -> bool {
     // ne peut donc pas ajouter d'option à la ligne de commande.
     let open = format!("\"{exe}\" --single-argument %1");
     let mut done = [
-        write(CLASS, "", "AERO Document"),
+        write(CLASS, "", tr("AERO Document")),
         write(&format!(r"{CLASS}\DefaultIcon"), "", &icon),
         write(&format!(r"{CLASS}\shell\open\command"), "", &open),
         write(CLIENT, "", "AERO"),
@@ -189,7 +190,7 @@ pub fn register(exe: &Path) -> bool {
         write(
             &abilities,
             "ApplicationDescription",
-            "A fast, calm browser for Windows.",
+            tr("A fast, calm browser for Windows."),
         ),
         write(&abilities, "ApplicationIcon", &icon),
         write(REGISTERED, "AERO", &abilities),

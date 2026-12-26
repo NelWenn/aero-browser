@@ -5,6 +5,7 @@
 
 mod accessibility;
 mod address;
+mod audio;
 pub mod clipboard;
 pub mod clock;
 mod loading;

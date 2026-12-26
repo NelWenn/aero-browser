@@ -10,6 +10,7 @@ use std::path::Path;
 use super::state::{
     Flight, Options, SIDEBAR_DEFAULT, SIDEBAR_RANGE, SidebarMode, Updates,
 };
+use crate::lang::Language;
 use crate::navigation::Engine;
 use crate::ui::theme::{ThemeMode, parse_hex};
 
@@ -52,7 +53,7 @@ impl Prefs {
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        write(path, &self.serialize())
+        write(path, self.serialize())
     }
 
     fn parse(text: &str) -> Self {
@@ -76,6 +77,12 @@ impl Prefs {
                     if let Some(width) = value.parse::<f32>().ok().filter(|w| w.is_finite()) {
                         prefs.sidebar_width = width.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1);
                     }
+                }
+                "language" => {
+                    prefs.options.language = Language::ALL
+                        .into_iter()
+                        .find(|l| l.key() == value)
+                        .unwrap_or(prefs.options.language);
                 }
                 "flight" => {
                     prefs.options.flight = Flight::ALL
@@ -115,10 +122,11 @@ impl Prefs {
 
     fn serialize(&self) -> String {
         let mut out = format!(
-            "theme={}\nsidebar={}\nsidebar_width={}\nflight={}\nrestore={}\nhistory={}\nask={}\nengine={}\n",
+            "theme={}\nsidebar={}\nsidebar_width={}\nlanguage={}\nflight={}\nrestore={}\nhistory={}\nask={}\nengine={}\n",
             self.theme.key(),
             self.sidebar.key(),
             self.sidebar_width,
+            self.options.language.key(),
             self.options.flight.key(),
             u8::from(self.options.restore),
             u8::from(self.options.history),
@@ -156,9 +164,9 @@ fn percent(value: &str, fallback: u8) -> u8 {
 }
 
 /// Écrit puis renomme : une coupure ne laisse pas un fichier tronqué.
-pub fn write(path: &Path, text: &str) -> io::Result<()> {
+pub fn write(path: &Path, content: impl AsRef<[u8]>) -> io::Result<()> {
     let temp = path.with_extension("tmp");
-    fs::write(&temp, text)?;
+    fs::write(&temp, content)?;
     fs::rename(&temp, path)
 }
 
@@ -195,6 +203,7 @@ mod tests {
             sidebar: SidebarMode::Rail,
             sidebar_width: 300.0,
             options: Options {
+                language: Language::French,
                 flight: Flight::Glide,
                 restore: false,
                 history: false,
@@ -221,7 +230,7 @@ mod tests {
         assert_eq!(Prefs::parse(&prefs.serialize()), prefs);
         assert_eq!(
             Prefs::parse(
-                "theme=rose\nsidebar\nsidebar_width=NaN\nwindow=1,2,3\naccent=+12345\ngrain=101\n\u{0}"
+                "theme=rose\nsidebar\nlanguage=de\nsidebar_width=NaN\nwindow=1,2,3\naccent=+12345\ngrain=101\n\u{0}"
             ),
             Prefs::default()
         );
