@@ -36,6 +36,7 @@ The window, sidebar, menus and command bar are drawn natively with Direct2D, wit
 | --- | --- |
 | **Spaces** | Separate sets of tabs, groups and favourites. The whole window takes the colour of the space you are in. |
 | **Sidebar** | Full, compact or immersive. In immersive mode the page takes the full width: touch the left edge and the sidebar floats in over it. |
+| **New tab** | A landscape, from the sea to the plateaus, where each folder of sites has its own place. Arrange it on the page itself. It never shows your history: no title, no picture, no search. |
 | **Favourites** | Not shortcuts but tabs that stay: one click takes you back to the page you were on, and they take no memory until you open them. The one you are on glows in the colour of its site. |
 | **Tabs** | Pin, group, fold, and drag them where you want. Everything returns after a restart. |
 | **Command bar** | <kbd>Ctrl</kbd>+<kbd>L</kbd> to search, open an address or jump to an open tab. It predicts as you type, and <kbd>Tab</kbd> picks who answers: AERO, your search engine, Google AI or ChatGPT. |
@@ -54,6 +55,13 @@ The window, sidebar, menus and command bar are drawn natively with Direct2D, wit
 <p align="center">
   <img src="docs/images/command-bar.jpg" alt="The command bar open above the page, in the dark theme" width="49%">
   <img src="docs/images/immersive.jpg" alt="Immersive mode, with the sidebar floating over the page" width="49%">
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/new-tab-dark.jpg">
+    <img src="docs/images/new-tab-light.jpg" alt="The new tab page: a painted landscape with the time, the search field and a folder of favourite sites" width="99%">
+  </picture>
 </p>
 
 ## Install it
