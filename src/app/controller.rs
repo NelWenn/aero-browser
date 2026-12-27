@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyWindow, IsWindow, PostMessageW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyWindow, IsWindow, PostMessageW, WM_CHAR};
 
 use super::assistant::{self, Assistant};
 use super::icons;
@@ -32,10 +32,10 @@ use crate::import;
 use crate::lang::{self, tr};
 use crate::logging::span;
 use crate::navigation::{Engine, Page, normalize_user_input, set_engine};
-use crate::pages::{self, Link, Snapshot, VISIBLE_RECENTS};
+use crate::pages::{self, Link, Snapshot, home::Landing};
 use crate::settings::AeroSettings;
 use crate::ui::layout::Hit;
-use crate::ui::theme::{Palette, Rgba, set_tint};
+use crate::ui::theme::{Palette, Rgba, Sky, set_tint};
 use crate::ui::tips::enabled;
 use crate::ui::view::Shown;
 use crate::update::fetch::Updater;
@@ -48,9 +48,10 @@ use crate::{log_debug, log_info, log_warn};
 const SESSION_FILE: &str = "session.txt";
 const HISTORY_FILE: &str = "history.txt";
 const LIBRARY_FILE: &str = "bookmarks.txt";
+const HOME_FILE: &str = "home.json";
 /// Au-delà, ce n'est pas un export de favoris.
 const MAX_LIBRARY: u64 = 50 * 1024 * 1024;
-const FILES: [&str; 3] = [SESSION_FILE, HISTORY_FILE, LIBRARY_FILE];
+const FILES: [&str; 4] = [SESSION_FILE, HISTORY_FILE, LIBRARY_FILE, HOME_FILE];
 const ICONS_FILE: &str = "icons.bin";
 
 /// Travail confié par un autre thread, exécuté sur celui de l'interface.
@@ -82,6 +83,8 @@ pub struct App {
     default: Cell<bool>,
     /// Onglet dont une page interne se charge, et s'il a manqué une mise à jour.
     arriving: Cell<Option<(TabId, bool)>>,
+    /// Onglet du dernier accueil affiché, et ce que sa page montre.
+    pub home: RefCell<(TabId, Snapshot)>,
     /// Prouve qu'une action vient d'une page d'AERO. Change à chaque démarrage.
     pub key: String,
     pages: Pages,
@@ -95,8 +98,8 @@ pub struct App {
     keep: bool,
     /// L'écriture de la session est déjà prévue.
     due: Cell<bool>,
-    /// Session, historique et favoris rangés déjà sur le disque.
-    saved: RefCell<[String; 3]>,
+    /// Session, historique, favoris rangés et accueil déjà sur le disque.
+    saved: RefCell<[String; 4]>,
     /// Sites et images de `icons.bin`.
     icons: RefCell<Vec<(String, u64)>>,
 }
@@ -145,7 +148,7 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
     set_engine(prefs.options.engine);
     set_tint(state.tint());
     state.settle(&country());
-    let mut saved: [String; 3] = Default::default();
+    let mut saved: [String; 4] = Default::default();
     let mut kept = Vec::new();
     if settings.demo {
         state.seed_demo();
@@ -158,6 +161,7 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
         state.give_icons(&kept);
         state.restore_visits(&saved[1]);
         state.restore_library(&saved[2]);
+        state.restore_home(&saved[3]);
         log_info!(
             "session_restored",
             found = restored,
@@ -176,6 +180,7 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
         updater: Updater::default(),
         default: Cell::new(false),
         arriving: Cell::new(None),
+        home: RefCell::default(),
         tabs: Tabs::new(window.hwnd),
         state: RefCell::new(state),
         window,
@@ -281,6 +286,7 @@ struct Before {
     chat: (bool, bool),
     /// Où va une recherche, son moteur, et ChatGPT connecté ou non.
     search: (Finder, Engine, bool),
+    sky: Option<Sky>,
 }
 
 impl App {
@@ -335,6 +341,7 @@ impl App {
             blank: state.active().is_some_and(Tab::is_blank),
             chat: (state.chatting(), state.chat),
             search: (state.options.finder, state.options.engine, state.chatgpt),
+            sky: state.sky(),
         }
     }
 
@@ -391,6 +398,10 @@ impl App {
                 let tab = if tab == PANEL { shown } else { Some(tab) };
                 return tab.map_or((), |tab| assistant::run(self, tab, &act));
             }
+            Event::PageAction {
+                command: Command::Type(typed),
+                ..
+            } => return self.type_ahead(&typed),
             event => event,
         };
         // Ce que montrent les Paramètres et l'accueil, changé sans passer par eux.
@@ -444,6 +455,8 @@ impl App {
                 damage.tabs.extend(due.map(|t| t.id));
             }
             Event::Probed { .. } | Event::Heard(_) | Event::Draft(_) => {}
+            // La coque ne montre rien de l'accueil : un voyage dans la page ne la redessine pas.
+            Event::PageAction { command: Command::SetHome(..), .. } => {}
             Event::Icon { tab, .. } => {
                 damage.tabs.push(*tab);
                 damage.favorites = true;
@@ -493,6 +506,7 @@ impl App {
         }
         if let Some(tab) = ready {
             assistant::arrived(self, tab);
+            win32::cover_arrived(self, tab);
         }
         if let Some(tab) = after.active.filter(|_| fresh) {
             self.show_talk(tab);
@@ -502,6 +516,7 @@ impl App {
         }
         if tinted {
             self.refresh_page(PANEL);
+            self.refresh_all(&[Page::NewTab]);
         }
         // Le champ d'un nouvel onglet resté derrière mène encore à l'ancienne destination.
         if before.search != after.search {
@@ -510,7 +525,6 @@ impl App {
         // Rangés, renommés ou retirés depuis la sidebar : la page qui les montre suit.
         if sorted.is_some_and(|before| before != favorites()) {
             self.refresh_shown(Some(Page::Favorites));
-            self.refresh_shown(Some(Page::NewTab));
         }
         // Un changement d'onglet donne déjà le clavier (`FocusPage`).
         if before.active == after.active && before.blank != after.blank {
@@ -530,6 +544,9 @@ impl App {
         }
         if before.space != after.space || tinted {
             view.start_space(before.hue, time);
+        }
+        if before.sky != after.sky {
+            view.start_sky(before.sky, time);
         }
         if before.active == after.active && before.starred != after.starred {
             view.start_star(time);
@@ -575,6 +592,7 @@ impl App {
                 let dark = self.state.borrow().dark();
                 win32::set_dark_frame(self.window.hwnd, dark);
                 self.tabs.set_theme(dark);
+                self.refresh_all(&[Page::NewTab]);
                 win32::restyle_popups(self);
             }
             Effect::SavePrefs => self.save_prefs(),
@@ -668,7 +686,9 @@ impl App {
             win32::scroll_to_active(self);
             keeper::leave_field(self);
             keeper::show(self);
-            // Elle a pu vieillir pendant qu'un autre onglet était affiché.
+        }
+        // Elle a pu vieillir pendant qu'un autre onglet était affiché.
+        if !self.follow_home() && active != previous {
             self.refresh_shown(None);
         }
         if self.keep && !self.due.replace(true) {
@@ -693,26 +713,43 @@ impl App {
         win32::prepare_later(self.window.hwnd);
     }
 
-    /// Données de la page Nouvel onglet : le reste ne doit pas la faire recharger d'avance.
+    /// L'accueil affiché suit tout ce qui le change ailleurs : un favori, une visite, une icône, une
+    /// couleur. Faux si l'onglet affiché n'en est pas un.
+    fn follow_home(&self) -> bool {
+        let tab = self.state.borrow().active().filter(|t| t.is_blank()).map(|t| t.id);
+        let Some(tab) = tab else { return false };
+        let same = *self.home.borrow() == (tab, self.newtab_data());
+        if !same {
+            self.refresh_page(tab);
+        }
+        true
+    }
+
+    /// Écrit dans la barre de recherche ce qui est tapé dans une page Nouvel onglet.
+    fn type_ahead(&self, typed: &str) {
+        // Déjà ouverte, elle garde ce qui y est écrit.
+        if !self.window.view.borrow().editing {
+            win32::begin_edit(self);
+        }
+        if self.window.view.borrow().editing {
+            for unit in typed.encode_utf16() {
+                // SAFETY: transmet le caractère au champ qui vient de prendre le focus.
+                unsafe { PostMessageW(self.window.address.hwnd, WM_CHAR, unit as usize, 0) };
+            }
+        }
+    }
+
+    /// Données de la page Nouvel onglet : des sites, rien de l'historique.
     pub fn newtab_data(&self) -> Snapshot {
         let state = self.state.borrow();
-        let link = |f: &Favorite| Link {
-            title: f.title.clone(),
-            url: f.url.clone(),
-            at: 0,
-        };
         Snapshot {
             dark: state.dark(),
             french: lang::french(),
             options: state.options,
             chatgpt: state.chatgpt,
-            favorites: state.space().favorites.iter().map(link).collect(),
-            history: state
-                .history
-                .iter()
-                .take(VISIBLE_RECENTS)
-                .cloned()
-                .collect(),
+            theme: state.theme,
+            key: self.key.clone(),
+            home: Landing::of(&state),
             ..Snapshot::default()
         }
     }
@@ -725,7 +762,13 @@ impl App {
         } else {
             state.tab(tab)
         };
+        let link = |f: &Favorite| Link {
+            title: f.title.clone(),
+            url: f.url.clone(),
+            at: 0,
+        };
         Snapshot {
+            favorites: state.space().favorites.iter().map(link).collect(),
             history: state.history.clone(),
             downloads: state.downloads.clone(),
             bookmarks: state.bookmarks.clone(),
@@ -734,10 +777,8 @@ impl App {
             update: self.updater.status(),
             default: self.default.get(),
             desk: self.assistant.desk(shown),
-            theme: state.theme,
             sidebar: state.sidebar,
             folder: downloads::folder().to_string_lossy().into_owned(),
-            key: self.key.clone(),
             offset: utc_offset(),
             ..self.newtab_data()
         }
@@ -852,7 +893,7 @@ impl App {
 
     /// Remplace le contenu d'une page interne. Un clic sur une action la dit « en chargement » le
     /// temps d'être intercepté : le script vérifie lui-même que la page est là.
-    fn refresh_page(&self, tab: TabId) {
+    pub fn refresh_page(&self, tab: TabId) {
         if tab == PANEL {
             // Remplacer son contenu effacerait la question en cours de frappe.
             let url = self.tabs.internal_url(PANEL);
@@ -878,10 +919,24 @@ impl App {
         {
             self.arriving.set(Some((tab, true)));
         }
-        let script = url.and_then(|url| pages::patch(&url, &self.snapshot(tab)));
-        if let Some(script) = script {
+        let Some(url) = url else { return };
+        let home = url == Page::NewTab.url();
+        let data = if home {
+            self.newtab_data()
+        } else {
+            self.snapshot(tab)
+        };
+        if let Some(script) = pages::patch(&url, &data) {
             self.tabs.patch(tab, &script);
         }
+        if home && self.state.borrow().active_id() == Some(tab) {
+            *self.home.borrow_mut() = (tab, data);
+        }
+    }
+
+    /// Une page d'AERO donnée à cet onglet se charge encore : elle recevra les données d'alors.
+    pub fn awaits(&self, tab: TabId) {
+        self.arriving.set(Some((tab, true)));
     }
 
     /// Prépare les données de la page interne qui s'ouvre, lues ensuite par le thread réseau.
@@ -925,7 +980,7 @@ impl App {
         }
     }
 
-    /// Écrit la session et l'historique s'ils ont changé.
+    /// Écrit la session, l'historique, les favoris rangés et l'accueil s'ils ont changé.
     pub fn save_session(&self) {
         self.due.set(false);
         if !self.keep {
@@ -935,7 +990,12 @@ impl App {
         let latest = {
             let state = self.state.borrow();
             let visits = (state.options.history).then(|| state.visits());
-            [state.session(), visits.unwrap_or_default(), state.library()]
+            [
+                state.session(),
+                visits.unwrap_or_default(),
+                state.library(),
+                state.home.json(),
+            ]
         };
         let mut saved = self.saved.borrow_mut();
         for ((old, new), name) in saved.iter_mut().zip(latest).zip(FILES) {

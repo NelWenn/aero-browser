@@ -3,7 +3,7 @@
 use super::anim::{self, Anim};
 use super::glass::ROW_TINT;
 use super::layout::{Hit, Item, Layout, Rect, folded};
-use super::theme::{Palette, Rgba, palette};
+use super::theme::{Palette, Rgba, Sky, high_contrast, on_sky, palette};
 use crate::app::state::{SidebarMode, State, Tab, TabId};
 
 /// Délai avant d'afficher la ligne de chargement : une page rapide ne clignote pas.
@@ -156,6 +156,28 @@ struct Ghost {
     fold: Fold,
 }
 
+/// Fond de la barre du haut à un instant donné.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Air {
+    tones: [Rgba; 9],
+    /// Part du ciel ; le reste est la barre ordinaire.
+    part: f32,
+    /// Part de l'encre blanche ; le reste est noir.
+    light: f32,
+}
+
+impl From<Option<Sky>> for Air {
+    fn from(sky: Option<Sky>) -> Self {
+        // En contraste élevé, la barre reste un aplat.
+        let sky = sky.filter(|_| !high_contrast());
+        sky.map_or(Self::default(), |sky| Self {
+            tones: sky.tones,
+            part: 1.0,
+            light: f32::from(sky.light),
+        })
+    }
+}
+
 pub struct View {
     pub hover: Option<Hit>,
     pub pressed: Option<Hit>,
@@ -195,6 +217,8 @@ pub struct View {
     /// Panneau de l'assistant : 0, fermé ; 1, à côté de la page.
     chat: Anim,
     theme: Option<(Palette, Anim)>,
+    /// Ce que la barre du haut montrait quand son ciel a changé, le temps du fondu.
+    sky: Option<(Air, Anim)>,
     stop: Anim,
     star: Anim,
     space: Anim,
@@ -249,6 +273,7 @@ impl View {
             panel: None,
             chat: Anim::fixed(0.0),
             theme: None,
+            sky: None,
             stop: Anim::fixed(0.0),
             star: Anim::fixed(1.0),
             space: Anim::fixed(1.0),
@@ -521,6 +546,50 @@ impl View {
     /// Vrai jusqu'à l'image qui suit la fin du mouvement.
     pub fn chat_moving(&self) -> bool {
         !self.chat.done(self.drawn)
+    }
+
+    /// Le ciel que prolonge la barre du haut change ; `from` : celui d'avant.
+    pub fn start_sky(&mut self, from: Option<Sky>, now: f64) {
+        // Interrompu, le fondu repart de ce qu'il montrait.
+        let from = self.air(from, now);
+        let fade = Anim::new(0.0, 1.0, now, self.ms(anim::SKY)).along(anim::DRIFT);
+        self.sky = Some((from, fade));
+    }
+
+    /// Fond de la barre du haut en route vers `to`.
+    fn air(&self, to: Option<Sky>, now: f64) -> Air {
+        let to = Air::from(to);
+        let Some((from, fade)) = &self.sky else {
+            return to;
+        };
+        let t = fade.value(now);
+        let part = from.part + (to.part - from.part) * t;
+        // La barre ordinaire n'a ni couleur ni encre à mêler à celles d'un ciel.
+        let share = if part > 0.0 { to.part * t / part } else { 0.0 };
+        Air {
+            tones: std::array::from_fn(|i| from.tones[i].lerp(to.tones[i], share)),
+            part,
+            light: from.light + (to.light - from.light) * share,
+        }
+    }
+
+    /// Ciels à poser l'un sur l'autre au fond de la barre du haut, chacun avec son opacité. Leurs
+    /// couleurs ne changent pas pendant le fondu : aucun pinceau n'est à refaire d'une image à l'autre.
+    pub fn skies(&self, to: Option<Sky>, now: f64) -> [([Rgba; 9], f32); 2] {
+        let to = Air::from(to);
+        let (from, t) = match &self.sky {
+            Some((from, fade)) => (*from, fade.value(now)),
+            None => (Air::default(), 1.0),
+        };
+        // Sous un ciel qui arrive, celui qui part reste entier : la barre ne transparaît pas.
+        let left = from.part * (1.0 - t * (1.0 - to.part));
+        [(from.tones, left), (to.tones, to.part * t)]
+    }
+
+    /// Palette de ce qui est posé sur la barre du haut ; `p` : celle du thème.
+    pub fn bar(&self, p: &Palette, to: Option<Sky>, now: f64) -> Palette {
+        let air = self.air(to, now);
+        p.lerp(&on_sky(false).lerp(&on_sky(true), air.light), air.part)
     }
 
     /// Change d'espace ; `hue` : couleur de celui qu'on quitte.
@@ -836,6 +905,9 @@ impl View {
         if self.panel.is_some() || self.theme.is_some() || moved(&self.space) {
             rects.push(layout.window);
         } else {
+            if self.sky.is_some() {
+                rects.push(layout.bar);
+            }
             if self.chat_moving() {
                 // Le panneau est déjà dessiné sous la page : seul ce qu'elle découvre est à refaire.
                 let (page, card) = (layout.content, layout.card());
@@ -900,6 +972,7 @@ impl View {
         if self.theme.as_ref().is_some_and(|(_, fade)| fade.done(now)) {
             self.theme = None;
         }
+        self.sky.take_if(|(_, fade)| fade.done(now));
         self.moves.retain(|(_, a)| !a.done(now));
         self.fresh.retain(|f| !f.open.done(now));
         self.ghosts.retain(|g| !g.fold.open.done(now));
@@ -907,6 +980,7 @@ impl View {
         self.glide.take_if(|g| g.tail.done(now));
         self.panel.is_some()
             || self.theme.is_some()
+            || self.sky.is_some()
             || waited == Some(false)
             || !self.moves.is_empty()
             || !self.fresh.is_empty()
@@ -935,6 +1009,7 @@ mod tests {
 
     use crate::app::state::{Command, Event, Favorite, WARM_TABS};
     use crate::ui::layout::{DEFAULT_WINDOW, Input, MIN_WINDOW, RAIL, compute};
+    use crate::ui::theme::{LIGHT, rgb};
 
     /// `favorites` favoris et `tabs` onglets ordinaires.
     fn world(favorites: usize, tabs: usize) -> State {
@@ -994,6 +1069,60 @@ mod tests {
             "image finale à 100 %"
         );
         assert_eq!(view.frame(&layout, 1146.0), (vec![], false));
+    }
+
+    #[test]
+    fn an_interrupted_sky_starts_again_from_what_the_bar_shows() {
+        let sky = |hex, light| {
+            Some(Sky {
+                tones: [rgb(hex); 9],
+                feet: [rgb(hex); 2],
+                light,
+            })
+        };
+        let (night, noon) = (sky(0x0A1230, true), sky(0xBFE0FF, false));
+        // Ce que donnent les ciels superposés sur une barre grise, et l'encre posée dessus.
+        let shown = |view: &View, to, at| {
+            let over = |below: Rgba, (tones, part): ([Rgba; 9], f32)| below.lerp(tones[4], part);
+            let back = view.skies(to, at).into_iter().fold(rgb(0x808080), over);
+            let ink = view.bar(&LIGHT, to, at).text;
+            [back.r, back.g, back.b, ink.r, ink.g, ink.b]
+        };
+        let near = |a: [f32; 6], b: [f32; 6]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
+        let layout = Layout {
+            bar: Rect::new(264.0, 8.0, 1088.0, 44.0),
+            ..Layout::default()
+        };
+
+        let mut view = View::new(true);
+        let (mut from, mut at) = (None, 1000.0);
+        for to in [night, noon, None, noon, night, None, None] {
+            let before = shown(&view, from, at);
+            view.start_sky(from, at);
+            assert!(near(before, shown(&view, to, at)), "{to:?}");
+            // Les couleurs des pinceaux restent les mêmes d'une image à l'autre.
+            let tones = |at| view.skies(to, at).map(|(tones, _)| tones);
+            assert_eq!(tones(at + 10.0), tones(at + 200.0));
+            (from, at) = (to, at + 40.0);
+        }
+
+        view.start_sky(None, at);
+        let end = at + f64::from(anim::SKY);
+        assert_eq!(view.frame(&layout, at + 100.0), (vec![layout.bar], true));
+        assert_eq!(view.frame(&layout, end), (vec![layout.bar], false));
+        assert_eq!(view.frame(&layout, end + 16.0), (vec![], false));
+        // Au repos, le ciel est seul et l'encre entière ; sans ciel, la barre est celle du thème.
+        let [(_, under), (_, over)] = view.skies(night, end + 16.0);
+        assert_eq!((under, over), (0.0, 1.0));
+        let ink = |to| view.bar(&LIGHT, to, end + 16.0).text.hex();
+        assert_eq!([night, noon, None].map(ink), [0xFFFFFF, 0x14181F, 0x14181F]);
+        assert_eq!(view.bar(&LIGHT, None, end + 16.0), LIGHT);
+
+        // Sans animation, il change d'un coup.
+        view.motion = false;
+        view.start_sky(noon, end + 100.0);
+        let [(_, under), (_, over)] = view.skies(None, end + 100.0);
+        assert_eq!((under, over), (0.0, 0.0));
     }
 
     #[test]

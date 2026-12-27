@@ -1,8 +1,9 @@
 //! Schéma interne `aero://` : enregistrement et réponses.
 //!
-//! Seul le document principal d'une page de la liste blanche est servi. Le contenu vient de
-//! `pages` ; ce module ne fait que le transport.
+//! Seuls le document principal d'une page de la liste blanche et les images du paysage de l'accueil
+//! sont servis. Le contenu vient de `pages` ; ce module ne fait que le transport.
 
+use std::borrow::Cow;
 use std::ptr;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -13,6 +14,7 @@ use crate::navigation::is_internal_scheme;
 use crate::pages::{self, Snapshot};
 
 pub const SCHEME: &str = "aero";
+const HTML: &str = "text/html";
 
 /// Données des pages : écrites par le thread UI, lues par le thread IO.
 #[derive(Clone, Default)]
@@ -62,14 +64,22 @@ wrap_scheme_handler_factory! {
             if !is_internal_scheme(&url) {
                 return None;
             }
-            // Les pages internes sont autonomes : toute sous-ressource est étrangère.
-            let response = if request.resource_type() == ResourceType::MAIN_FRAME {
-                self.pages.respond(&url)
+            let kind = request.resource_type();
+            let nothing = || "default-src 'none'".to_string();
+            // Lues par le script de la page (XHR), ou montrées par une balise.
+            let image = [ResourceType::XHR, ResourceType::IMAGE].contains(&kind);
+            let image = image.then(|| pages::home::image(&url)).flatten();
+            let (status, mime, csp, body) = if kind == ResourceType::MAIN_FRAME {
+                let pages::Response { status, csp, body } = self.pages.respond(&url);
+                (status, HTML, csp, Cow::Owned(body.into_bytes()))
+            } else if let Some(image) = image {
+                (200, "image/avif", nothing(), Cow::Borrowed(image))
             } else {
-                log_warn!("internal_resource_blocked", kind = request.resource_type().get_raw());
-                pages::Response { status: 403, csp: "default-src 'none'".into(), body: String::new() }
+                // Les pages internes sont autonomes : toute autre sous-ressource est étrangère.
+                log_warn!("internal_resource_blocked", kind = kind.get_raw());
+                (403, HTML, nothing(), Cow::default())
             };
-            Some(AeroResource::new(response.status, response.csp, response.body, Arc::new(Mutex::new(0))))
+            Some(AeroResource::new(status, mime, csp, body, Arc::new(Mutex::new(0))))
         }
     }
 }
@@ -77,8 +87,9 @@ wrap_scheme_handler_factory! {
 wrap_resource_handler! {
     struct AeroResource {
         status: i32,
+        mime: &'static str,
         csp: String,
-        body: String,
+        body: Cow<'static, [u8]>,
         offset: Arc<Mutex<usize>>,
     }
 
@@ -103,8 +114,10 @@ wrap_resource_handler! {
         ) {
             let Some(response) = response else { return };
             response.set_status(self.status);
-            response.set_mime_type(Some(&CefString::from("text/html")));
-            response.set_charset(Some(&CefString::from("utf-8")));
+            response.set_mime_type(Some(&CefString::from(self.mime)));
+            if self.mime == HTML {
+                response.set_charset(Some(&CefString::from("utf-8")));
+            }
             for (name, value) in [
                 ("Content-Security-Policy", self.csp.as_str()),
                 ("X-Content-Type-Options", "nosniff"),
@@ -127,7 +140,7 @@ wrap_resource_handler! {
             _callback: Option<&mut ResourceReadCallback>,
         ) -> i32 {
             let mut offset = self.offset.lock().unwrap_or_else(PoisonError::into_inner);
-            let rest = &self.body.as_bytes()[*offset..];
+            let rest = &self.body[*offset..];
             let count = if data_out.is_null() { 0 } else { rest.len().min(bytes_to_read.max(0) as usize) };
             // SAFETY: `data_out` offre `bytes_to_read` octets et `count` ne les dépasse pas.
             unsafe { ptr::copy_nonoverlapping(rest.as_ptr(), data_out, count) };

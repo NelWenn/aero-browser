@@ -39,7 +39,7 @@ Ce qui distingue AERO de ses inspirations :
 - Pas de coins arrondis sur la surface web : le contenu web reste net et rectangulaire.
 - Pas de transparence généralisée ni d'effet « verre ».
 - Un espace de travail (workspace) regroupe favoris et onglets, avec une couleur propre discrète.
-- Une page de nouvel onglet sobre, centrée sur la recherche et les raccourcis, sans flux d'actualités ni publicité.
+- Une page de nouvel onglet qui est un lieu : un paysage vivant où chaque dossier de sites a son endroit, sans flux d'actualités, sans publicité et sans historique.
 
 ### A.2 Palettes de couleurs
 
@@ -139,7 +139,7 @@ Ratios mesurés (WCAG 2.x) sur les surfaces de repos les plus défavorables — 
 
 | Rôle | Police | Taille / interligne | Graisse | Usage |
 |---|---|---|---|---|
-| Affichage | Segoe UI Variable Display | 30 / 38 px | 600 | Titre de la page de nouvel onglet |
+| Affichage | Segoe UI Variable Display | 30 / 38 px | 600 | Grands titres. L'heure et les lieux d'un nouvel onglet suivent la hauteur de la page (`home.css`) |
 | Titre | Segoe UI Variable Display | 20 / 28 px | 600 | Titres de pages internes |
 | Section | Segoe UI Variable Text | 15 / 22 px | 600 | En-têtes de sections |
 | Courant | Segoe UI Variable Text | 14 / 20 px | 400 | Texte d'interface |
@@ -476,11 +476,18 @@ Pour chaque composant : apparence, comportement, états. Les tokens renvoient à
 
 ### 14. Page de nouvel onglet
 
-- **Apparence** : page interne `aero://newtab`, centrée, largeur de contenu 700 px (max 760 px), fond `surface.content` avec un lavis très discret de l'accent (2–3 % d'opacité) en haut. Marque AERO discrète (mot-symbole 12 px, 700, interlettrage large), phrase « Où allons-nous ? » (30 px, 600).
-- **Champ de recherche** : 56 px de haut, rayon 18 px, fond `surface.raised`/`surface.sunken` selon le thème, ombre douce, icône Lucide `search` 20 px, texte d'invite 16 px à 50 px du bord. Ce n'est qu'un lien : la vraie barre s'ouvre par-dessus, à la même place (`pages::FIELD`). À droite, les destinations : AERO, le moteur choisi, Google IA et ChatGPT ; celle par défaut est soulevée. Les deux dernières sont aussi à droite de la ligne d'état d'une réponse (« Continuer sur »), en pastilles discrètes, dès la recherche. Quand c'est AERO, le champ porte la même lumière que la barre (`theme::GLOW`).
-- **Favoris** : tuiles 96 × 96 px (favicon 34 px dans un carré arrondi, libellé 11,5 px), 4 par ligne, maximum 8 ; bouton « Modifier » (`pencil` 16 px) discret au survol de la section.
-- **Reprendre** : 3 onglets récents maximum (titre + domaine), lignes de 44 px ; masqué si aucun onglet récent.
-- **États** : nouvel onglet vierge, premier lancement (favoris par défaut proposés), recherche en cours, aucun favori.
+Panorama (ADR-046), page interne `aero://newtab`.
+
+- **Principe** : un paysage bien plus large que la fenêtre, du bord de mer aux hauts plateaux. Les favoris, les sites souvent ouverts et chaque dossier y ont leur endroit ; la caméra voyage de l'un à l'autre. L'heure et le nom du lieu sont le seul titre de la page.
+- **Champ de recherche** : 56 px de haut, rayon 18 px, à droite de l'heure, ou dessous quand il lui resterait moins de 480 px. Ce n'est qu'un lien : la vraie barre s'ouvre par-dessus, à la même place (`pages::home::field`, même calcul dans `home.js`). À droite, les destinations : AERO, le moteur choisi, Google IA et ChatGPT ; celle par défaut est soulevée, et reste seule dans un champ étroit. Les deux dernières sont aussi à droite de la ligne d'état d'une réponse (« Continuer sur »), en pastilles discrètes, dès la recherche. Quand c'est AERO, le champ porte la même lumière que la barre (`theme::GLOW`).
+- **Lieux** : le nom de celui où l'on est, en grand, les voisins de part et d'autre, plus petits. Un clic, les flèches, la molette ou un glisser y mènent.
+- **Sites** : logo et nom du site, jamais le titre d'une page ; 24 au plus par lieu, sur deux rangées ; « +N » montre ceux qui ne tiennent pas.
+- **Encre** : blanche ou sombre selon l'image, lue sous chaque texte ; un voile, le plus léger possible, garantit un contraste d'au moins 4,5.
+- **Barre du haut** : elle prolonge le ciel de la page, avec la même encre, et change avec lui.
+- **Mouvement** : nuages, eau et lumière avancent lentement ; une bourrasque suit les frappes dans la barre ; la caméra plonge vers le site ouvert. Rien ne bouge en Glide, ni si Windows demande moins d'animations.
+- **Personnaliser** : la caméra recule et montre tout le paysage. On y déplace, renomme, crée et retire un dossier, on range les sites d'un lieu à l'autre ; vent, couleur, apparence, lieu d'ouverture et sites souvent ouverts se règlent au même endroit.
+- **États** : lieu vide (phrase d'aide), aucun site souvent ouvert (le lieu disparaît), sans carte graphique (dégradé du même ciel), dossier supprimé (« Rétablir … »), contraste élevé (page unie aux couleurs de Windows).
+- **Jamais** : titre de page visitée, image, recherche passée, heure de visite.
 
 ### 15. États de chargement, erreur et absence de connexion
 
@@ -582,29 +589,20 @@ DÉVELOPPÉE (264 px)                    RÉDUITE (64 px)            MASQUÉE (0
 ```
 ┌───────────────────────────────┬────────────────────────────────────────────────────────────────┐
 │  AERO   ● Personnel      [▤]  │  [<] [>] [R]   [ #  aero://newtab               * ]  [···]  ─ □ × │
-│  ...sidebar...                ├────────────────────────────────────────────────────────────────┤
+│  ...sidebar...                │        (la barre prolonge le ciel de la page)                  │
+│                               │  Dimanche 27 décembre                                          │
+│                               │  ██ ██ · ██ ██       ┌──────────────────────────────────────┐  │
+│                               │  ██ ██ · ██ ██       │ [⌕]  Rechercher…     AERO [Google] … │  │
+│                               │                      └──────────────────────────────────────┘  │
 │                               │                                                                │
-│                               │                            AERO                                │
-│                               │                   Où allons-nous ?                             │
+│                               │     ~ ~ ~          ciel, soleil, montagnes, mer          ~ ~   │
 │                               │                                                                │
-│                               │        ┌──────────────────────────────────────────────┐          │
-│                               │        │ [⌕]  Rechercher ou saisir une adresse        │          │
-│                               │        └──────────────────────────────────────────────┘          │
 │                               │                                                                │
-│                               │        FAVORIS                                    Modifier     │
-│                               │        ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐      │
-│                               │        │   [◉]    │ │   [◉]    │ │   [◉]    │ │   [◉]    │      │
-│                               │        │  GitHub  │ │   Rust   │ │   Docs   │ │   Mail   │      │
-│                               │        └──────────┘ └──────────┘ └──────────┘ └──────────┘      │
-│                               │                                                                │
-│                               │        REPRENDRE                                               │
-│                               │        ┌──────────────────────────────────────────────┐          │
-│                               │        │ [●] AERO — Fondations techniques    AERO     │          │
-│                               │        │ [o] Documentation Rust         doc.rust-lang │          │
-│                               │        └──────────────────────────────────────────────┘          │
-│                               │                                                                │
+│                               │                     Favoris              Souvent ouverts       │
+│                               │         [◉]   [◉]   [◉]   [◉]   [◉]   [◉]                      │
+│                               │        YouTube Gmail Figma Spotify …                           │
+│                               │                                              [✎ Personnaliser] │
 └───────────────────────────────┴────────────────────────────────────────────────────────────────┘
-  fond #FFFFFF (clair) / #0C0E12 (sombre), largeur max 760 px centrée, lavis d'accent 2–3 % en haut
 ```
 
 ### C.5 Menus principaux
@@ -703,6 +701,8 @@ Huit maquettes rendues en PNG (2× : 3200 × 2080 px pour les fenêtres, 1800 ×
 #### 5. Page de nouvel onglet
 
 ![Page de nouvel onglet aero://newtab](mockups/png/05-newtab.png)
+
+Première version, remplacée par Panorama (ADR-046).
 
 #### 6. Barre d'adresse avec suggestions ouvertes
 

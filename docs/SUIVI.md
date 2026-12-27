@@ -1,8 +1,8 @@
 # Suivi d'AERO
 
-Mis à jour : 26 décembre 2026
+Mis à jour : 27 décembre 2026
 
-AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et historique reviennent au redémarrage. Les onglets se déplacent à la souris, les téléchargements fonctionnent, la page Paramètres agit et le clic droit a les couleurs d'AERO. La fenêtre a les boutons de Windows 11, AERO a son logo et parle français ou anglais, selon Windows. La navigation et l'adresse sont maintenant en haut de la page, et la barre latérale a trois modes : dépliée, compacte et immersive. Les favoris du haut se gèrent entièrement : clic droit, glisser, ou page Favoris. Le chargement d'une page ne fait plus saccader l'interface, et AERO a deux allures : Cruise, animée et instantanée, et Glide, qui libère la mémoire pour jouer. AERO a maintenant son installateur, un accueil en sept étapes, l'import depuis les autres navigateurs, ses propres mots de passe chiffrés et des mises à jour automatiques. La 0.2.0 bêta est publiée sur GitHub avec ses installateurs. Depuis, les favoris du haut sont devenus de vrais onglets, à la couleur de leur logo, qui gardent la musique mais rendent leur mémoire ; la barre latérale a un nouveau verre et de vraies transitions ; le moteur de recherche se choisit parmi neuf. La 0.3.0 bêta les a apportés. Nouveau dans la 0.4.0 bêta : la barre prédit ce que tu cherches et te laisse choisir entre l'IA d'AERO, ton moteur et ChatGPT ; l'IA répond avec de vraies sources, et une bulle en haut à droite ouvre un assistant qui lit la page. Prochain travail : les essais sur plusieurs écrans et sur un vrai PC x64.
+AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et historique reviennent au redémarrage. Les onglets se déplacent à la souris, les téléchargements fonctionnent, la page Paramètres agit et le clic droit a les couleurs d'AERO. La fenêtre a les boutons de Windows 11, AERO a son logo et parle français ou anglais, selon Windows. La navigation et l'adresse sont maintenant en haut de la page, et la barre latérale a trois modes : dépliée, compacte et immersive. Les favoris du haut se gèrent entièrement : clic droit, glisser, ou page Favoris. Le chargement d'une page ne fait plus saccader l'interface, et AERO a deux allures : Cruise, animée et instantanée, et Glide, qui libère la mémoire pour jouer. AERO a maintenant son installateur, un accueil en sept étapes, l'import depuis les autres navigateurs, ses propres mots de passe chiffrés et des mises à jour automatiques. La 0.2.0 bêta est publiée sur GitHub avec ses installateurs. Depuis, les favoris du haut sont devenus de vrais onglets, à la couleur de leur logo, qui gardent la musique mais rendent leur mémoire ; la barre latérale a un nouveau verre et de vraies transitions ; le moteur de recherche se choisit parmi neuf. La 0.3.0 bêta les a apportés. Nouveau dans la 0.4.0 bêta : la barre prédit ce que tu cherches et te laisse choisir entre l'IA d'AERO, ton moteur et ChatGPT ; l'IA répond avec de vraies sources, et une bulle en haut à droite ouvre un assistant qui lit la page. Depuis, le nouvel onglet est devenu un paysage vivant, Panorama : chaque dossier de sites y a son endroit, et rien de l'historique ne s'y voit. Il est essayé sous Windows, pas encore publié. Prochain travail : les essais sur plusieurs écrans et sur un vrai PC x64.
 
 <!-- Lu par « AERO Suivi.exe ». [x] fait et vérifié, [~] en cours, [ ] à faire. -->
 
@@ -61,6 +61,10 @@ AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et hist
 
 ## Étape 4 : favoris, historique et téléchargements
 - [x] Page Nouvel onglet
+- [x] Nouvelle page d'accueil « Panorama » : un paysage où chaque dossier de sites a son endroit, avec l'heure, la recherche et les sites souvent ouverts
+- [x] Personnaliser sur place : ranger, renommer, créer, supprimer et rétablir un dossier ; couleur, apparence, vent
+- [x] Rien de l'historique à l'écran : ni titre, ni image, ni recherche. Un site proposé se masque d'un clic
+- [ ] Panorama : lecteur d'écran, contraste élevé dans Windows et vrai PC x64
 - [x] Favoris enregistrés
 - [x] Favoris du haut : de vrais onglets qui ne se ferment pas, à la couleur de leur logo
 - [x] YouTube, Gmail, Figma, Spotify, Amazon et Google Docs au départ

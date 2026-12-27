@@ -1041,16 +1041,21 @@ impl Canvas<'_> {
 
     /// Dégradé linéaire CSS (`angle` en degrés, 0 = vers le haut).
     pub fn gradient(&self, r: Rect, radius: f32, angle: f32, stops: &[(f32, Rgba)]) {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let half = ((r.w * sin).abs() + (r.h * cos).abs()) / 2.0;
+        let ((cx, cy), (dx, dy)) = (r.center(), (sin * half, -cos * half));
+        self.sweep(r, radius, [(cx - dx, cy - dy), (cx + dx, cy + dy)], stops);
+    }
+
+    /// Dégradé d'un point à l'autre, dans `r` ; au-delà, ses dernières couleurs se prolongent.
+    pub fn sweep(&self, r: Rect, radius: f32, [from, to]: [(f32, f32); 2], stops: &[(f32, Rgba)]) {
         let Ok(brush) = self.gradient_brush(stops) else {
             return;
         };
-        let (sin, cos) = angle.to_radians().sin_cos();
-        let half = ((r.w * sin).abs() + (r.h * cos).abs()) / 2.0;
-        let (cx, cy) = r.center();
         // SAFETY: pinceau de cette cible, rectangle valide pendant l'appel.
         unsafe {
-            brush.SetStartPoint(Vector2::new(cx - sin * half, cy + cos * half));
-            brush.SetEndPoint(Vector2::new(cx + sin * half, cy - cos * half));
+            brush.SetStartPoint(Vector2::new(from.0, from.1));
+            brush.SetEndPoint(Vector2::new(to.0, to.1));
             brush.SetOpacity(self.opacity.get());
             self.target
                 .FillRoundedRectangle(&rounded(r, radius), &brush);

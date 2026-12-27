@@ -186,6 +186,8 @@ pub struct MainWindow {
     near: Cell<f64>,
     /// Ce que le champ renomme, au lieu de chercher une adresse.
     naming: Cell<Option<Named>>,
+    /// Nouvel onglet dont la barre de commande couvre le champ.
+    covered: Cell<Option<TabId>>,
     search: Search,
     /// Présent en plein écran : état à rétablir.
     windowed: Cell<Option<Windowed>>,
@@ -242,6 +244,7 @@ impl MainWindow {
             float: RefCell::new(None),
             near: Cell::new(0.0),
             naming: Cell::new(None),
+            covered: Cell::new(None),
             search: Search::default(),
             // Dès maintenant : une fenêtre qui n'est pas encore montrée peut déjà prendre le clavier.
             veiled: Cell::new(
@@ -764,6 +767,8 @@ pub fn relayout(app: &App) {
     app.tabs.place_panel(app, chat);
     float::follow(app);
     if editing {
+        let blank = app.state.borrow().active().is_some_and(Tab::is_blank);
+        cover_field(app, active.filter(|_| blank));
         // Après la page, qui passe devant tout ce qui l'entoure.
         let bar = command_place(app);
         w.address.place(menu::field_in(bar), scale);
@@ -1256,11 +1261,25 @@ fn open_bar(app: &App, finder: Finder) {
         // Où mène Entrée se voit : cela s'entend aussi.
         accessibility::say(w.hwnd, &says(finder));
     }
-    // Sur un nouvel onglet, la barre se pose sur le champ de la page : elle revient en haut.
-    let blank = |tab: &&Tab| tab.is_blank();
-    let blank = app.state.borrow().active().filter(blank).map(|t| t.id);
-    if let Some(tab) = blank {
-        app.tabs.patch(tab, "scrollTo(0,0)");
+}
+
+/// Dit aux pages Nouvel onglet laquelle a son champ sous la barre de commande, quand cela change.
+fn cover_field(app: &App, tab: Option<TabId>) {
+    let before = app.window.covered.replace(tab);
+    if before == tab {
+        return;
+    }
+    for (tab, on) in [(before, false), (tab, true)] {
+        if let Some(tab) = tab {
+            app.tabs.patch(tab, &format!("window.home?.field({on})"));
+        }
+    }
+}
+
+/// Une page arrivée sous la barre déjà ouverte n'en a rien su.
+pub fn cover_arrived(app: &App, tab: TabId) {
+    if app.window.covered.get() == Some(tab) {
+        app.tabs.patch(tab, "window.home?.field(true)");
     }
 }
 
@@ -1336,6 +1355,7 @@ fn end_edit(app: &App) {
         return;
     }
     w.naming.set(None);
+    cover_field(app, None);
     forget_guesses(app);
     w.search.memory.take();
     close_suggestions(app);
@@ -2881,6 +2901,10 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
         WM_COMMAND if lparam == w.address.hwnd as LPARAM => {
             if (wparam >> 16) as u32 == EN_CHANGE && !w.address.is_quiet() {
                 update_suggestions(app);
+                // Un souffle par frappe ; la page ne reçoit rien de ce qui est tapé.
+                if let Some(tab) = w.covered.get() {
+                    app.tabs.patch(tab, "window.home?.gust()");
+                }
             }
         }
         WM_CTLCOLOREDIT => {

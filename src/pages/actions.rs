@@ -5,11 +5,12 @@
 //! pages servies par AERO.
 
 use crate::ai::{self, CHATGPT, Finder};
+use crate::app::home::{Home, address};
 use crate::app::state::{Command, Flight, Handling, Named, Options, SidebarMode, Updates};
 use crate::lang::Language;
 use crate::update::Act as Update;
 use crate::navigation::{Engine, percent_encode, query_param};
-use crate::ui::theme::{Look, ThemeMode, parse_hex};
+use crate::ui::theme::{Look, Sky, ThemeMode, parse_hex, rgb};
 use crate::vault::Act;
 
 /// Question la plus longue, en caractères.
@@ -76,6 +77,18 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
             let finder = Finder::ALL.into_iter().find(|f| f.key() == value);
             Some(Command::SearchWith(finder.unwrap_or(options.finder)))
         }
+        // Ce qu'on tape dans la page Nouvel onglet : la même barre s'ouvre et le reçoit.
+        "type" => {
+            let valid = (1..=64).contains(&value.len()) && !value.contains(char::is_control);
+            valid.then_some(Command::Type(value))
+        }
+        "home" => {
+            let (turn, home) = value.split_once(' ')?;
+            Some(Command::SetHome(Home::read(home)?, turn.parse().ok()?))
+        }
+        "hide" => Some(Command::HideSite(address(&value)?)),
+        "unhide" => Some(Command::UnhideSites),
+        "sky" => Some(Command::Sky(sky(&value)?)),
         "chatgpt" => Some(Command::OpenInNewTab(CHATGPT.into())),
         "say" => {
             // Un formulaire envoie chaque retour à la ligne en deux caractères ; le champ en compte un.
@@ -126,6 +139,7 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
         "ask" => Some(Command::SetOptions(Options { ask: on, ..options })),
         "forget" => Some(Command::ForgetVisit(value)),
         "clear" => Some(Command::ClearHistory),
+        "star" => Some(Command::AddFavorite(value)),
         "unstar" => Some(Command::RemoveFavorite(value)),
         "place" => {
             let (to, url) = value.split_once(' ')?;
@@ -174,6 +188,19 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
     }
 }
 
+/// Ciel décrit par la page Nouvel onglet : neuf couleurs `rrggbb` collées, celles des deux coins du
+/// bas, puis `-1` si le texte posé sur le ciel est blanc, `-0` sinon.
+fn sky(value: &str) -> Option<Sky> {
+    let (tones, light) = value.split_once('-')?;
+    let plain = tones.len() == 66 && tones.bytes().all(|b| b.is_ascii_hexdigit());
+    let tone = |i: usize| parse_hex(&tones[i * 6..][..6]).map_or(Default::default(), rgb);
+    (plain && matches!(light, "0" | "1")).then(|| Sky {
+        tones: std::array::from_fn(tone),
+        feet: [tone(9), tone(10)],
+        light: light == "1",
+    })
+}
+
 pub const SIDEBARS: [(SidebarMode, &str); 3] = [
     (SidebarMode::Expanded, "Full"),
     (SidebarMode::Rail, "Compact"),
@@ -183,15 +210,16 @@ pub const SIDEBARS: [(SidebarMode, &str); 3] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::Rgba;
 
     #[test]
     fn an_action_needs_the_key_of_this_session() {
-        let query = |action, value| {
+        let query = |action: &str, value: &str| {
             let href = href("abc", action, value);
             href.trim_start_matches('?').replace("&amp;", "&")
         };
         let options = Options::default();
-        let run = |action, value| command(&query(action, value), "abc", options);
+        let run = |action: &str, value: &str| command(&query(action, value), "abc", options);
         assert_eq!(run("clear", ""), Some(Command::ClearHistory));
         // Au plus long, avec des retours à la ligne tels qu'un formulaire les envoie.
         let long = "a\n".repeat(LONGEST / 2 - 1) + "ab";
@@ -228,6 +256,29 @@ mod tests {
         assert_eq!((run("accent", "red;}"), run("language", "de")), (None, None));
         assert_eq!((run("open", "x"), run("inconnu", "1")), (None, None));
         assert_eq!(run("close-chat", ""), Some(Command::ToggleAssistant));
+        assert_eq!(run("type", "é"), Some(Command::Type("é".into())));
+        let long = "a".repeat(65);
+        assert_eq!((run("type", &long), run("type", "a\u{1b}"), run("type", "")), (None, None, None));
+        assert_eq!(run("star", "figma.com"), Some(Command::AddFavorite("figma.com".into())));
+        assert_eq!(run("unhide", ""), Some(Command::UnhideSites));
+        assert_eq!(
+            run("hide", "https://a.fr/"),
+            Some(Command::HideSite("https://a.fr/".into()))
+        );
+        assert_eq!((run("hide", "javascript:1"), run("hide", "")), (None, None));
+        let home = Home::default();
+        assert_eq!((run("home", "3 {}"), run("home", ""), run("home", &home.json())), (None, None, None));
+        assert_eq!(run("home", &format!("3 {}", home.json())), Some(Command::SetHome(home, 3)));
+        let tones = "0a1b2c".repeat(8) + "FFFFFF" + "102030405060";
+        let Some(Command::Sky(sky)) = run("sky", &format!("{tones}-1")) else {
+            panic!("ciel refusé");
+        };
+        assert_eq!((sky.tones[0].hex(), sky.tones[8].hex(), sky.light), (0x0A1B2C, 0xFFFFFF, true));
+        assert_eq!(sky.feet.map(Rgba::hex), [0x102030, 0x405060]);
+        for bad in ["", "-1", &tones, &tones[6..], &format!("{tones}-2"), &format!("{tones}00-1")] {
+            assert_eq!(run("sky", bad), None, "{bad}");
+        }
+        assert_eq!(run("sky", &format!("{}é-1", "0".repeat(64))), None);
         for (query, key) in [
             ("do=clear&key=faux", "abc"),
             ("do=clear", "abc"),

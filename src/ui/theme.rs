@@ -44,6 +44,16 @@ pub const GLOW: [(f32, f32, f32, Rgba, [f32; 2]); 3] = [
     (450.0, -80.0, 180.0, rgb(0xB06AD8), [0.16, 0.22]),
 ];
 
+/// Ciel de la page Nouvel onglet, que la barre du haut prolonge : ses couleurs de gauche à droite.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sky {
+    pub tones: [Rgba; 9],
+    /// Couleurs de la page dans ses deux coins du bas, que la carte lisse sous elle.
+    pub feet: [Rgba; 2],
+    /// Le texte posé dessus est blanc.
+    pub light: bool,
+}
+
 fn byte(v: f32) -> u32 {
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32
 }
@@ -497,6 +507,21 @@ pub fn palette(dark: bool) -> Palette {
         return base;
     }
     tinted(base, tint, dark)
+}
+
+/// Palette de ce qui est posé sur un ciel, celle du thème sombre si l'encre y est blanche (`light`).
+/// Tout prend cette encre, même atténué ou accentué : un bleu se perdrait dans un ciel bleu.
+pub fn on_sky(light: bool) -> Palette {
+    let p = palette(light);
+    let ink = p.title;
+    Palette {
+        text: ink,
+        secondary: ink,
+        accent: ink,
+        indicator: ink,
+        focus: ink,
+        ..p
+    }
 }
 
 fn tinted(base: Palette, [wing, flap]: [Rgba; 2], dark: bool) -> Palette {

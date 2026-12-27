@@ -6,6 +6,7 @@
 use std::rc::Rc;
 
 use super::dates::unix_now;
+use super::home::Home;
 use crate::ai::{self, Finder};
 use crate::import::{Haul, Profile};
 use crate::lang::{Language, fill, tr};
@@ -16,11 +17,12 @@ use crate::navigation::{
 };
 use crate::pages::Link;
 use crate::pages::welcome::Step;
-use crate::ui::theme::{Look, Rgba, ThemeMode, WorkspaceColor};
+use crate::ui::theme::{Look, Rgba, Sky, ThemeMode, WorkspaceColor};
 use crate::ui::tiles::{Tile, tile_for, tint_of};
 use crate::update;
 use crate::vault;
 
+mod home;
 mod icons;
 mod library;
 mod session;
@@ -160,6 +162,8 @@ pub struct Tab {
     spot: Spot,
     /// Seconde ajoutée par AERO à l'adresse de sa vidéo, quand il l'a rechargée.
     resumed: u32,
+    /// Ciel que montre sa page Nouvel onglet.
+    sky: Option<Sky>,
 }
 
 /// Ce qui empêche de décharger une page sans que cela se remarque.
@@ -361,6 +365,8 @@ pub struct Group {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Favorite {
     pub title: String,
+    /// La personne a choisi ce nom. Sinon, c'est souvent le titre d'une page : l'accueil ne le montre pas.
+    pub renamed: bool,
     /// Adresse de départ : son onglet y revient, où qu'il soit allé.
     pub url: String,
     pub favicon: Option<Rc<Favicon>>,
@@ -372,6 +378,7 @@ impl Favorite {
     pub fn new(title: &str, url: &str) -> Self {
         Self {
             title: title.into(),
+            renamed: false,
             url: url.into(),
             favicon: None,
             tab: None,
@@ -850,6 +857,8 @@ pub enum Command {
     SetOptions(Options),
     /// Passe d'une allure à l'autre.
     ToggleFlight,
+    /// Ajoute aux favoris une adresse tapée, ou un site de l'accueil.
+    AddFavorite(String),
     RemoveFavorite(String),
     /// Range un favori, désigné par son adresse, à une autre place.
     MoveFavorite(String, usize),
@@ -857,6 +866,12 @@ pub enum Command {
     DropFavorite(TabId, usize),
     /// Envoie un favori dans un autre espace.
     SendFavorite(String, usize),
+    /// Range l'accueil d'un nouvel onglet.
+    /// Et le tour de l'accueil dont la page est partie.
+    SetHome(Home, u32),
+    /// Ne propose plus ce site parmi les plus ouverts.
+    HideSite(String),
+    UnhideSites,
     /// Reprend les favoris et l'historique d'un navigateur trouvé.
     Import(usize),
     /// Choisit un fichier de favoris à reprendre.
@@ -887,6 +902,10 @@ pub enum Command {
     FocusAddress,
     /// Ouvre la barre de recherche, réglée sur cette destination.
     SearchWith(Finder),
+    /// Ouvre la barre de recherche et y écrit ce qui est tapé dans un nouvel onglet.
+    Type(String),
+    /// Le ciel d'un nouvel onglet a changé.
+    Sky(Sky),
     CycleFocus {
         back: bool,
     },
@@ -1089,6 +1108,14 @@ pub struct State {
     pub history: Vec<Link>,
     /// Favoris rangés dans des dossiers, repris d'un autre navigateur.
     pub bookmarks: Vec<Bookmark>,
+    pub home: Home,
+    /// Tour de l'accueil : il avance quand un autre onglet que `home_by` le change.
+    pub home_turn: u32,
+    home_by: Option<TabId>,
+    /// Icônes des derniers sites ouverts et de ceux de l'accueil, par `icon_key`.
+    seen: Vec<(String, Rc<Favicon>)>,
+    /// Dernier ciel décrit par une page Nouvel onglet : la suivante s'ouvre au même endroit.
+    sky: Option<Sky>,
     /// Navigateurs trouvés sur cet ordinateur.
     pub sources: Vec<Source>,
     /// Le plus récent d'abord.
@@ -1123,6 +1150,12 @@ pub struct State {
 }
 
 impl State {
+    /// Ciel que la barre du haut prolonge : celui du nouvel onglet affiché, jusqu'à l'arrivée d'un site.
+    pub fn sky(&self) -> Option<Sky> {
+        let home = |t: &&Tab| t.page() == Some(Page::NewTab) && !t.failed;
+        self.active().filter(home)?.sky
+    }
+
     /// L'onglet affiché est lui-même sa conversation : le panneau n'aurait rien à y ajouter.
     pub fn answering(&self) -> bool {
         self.active().and_then(Tab::page) == Some(Page::Ask)
@@ -1141,6 +1174,11 @@ impl State {
             current: 0,
             history: Vec::new(),
             bookmarks: Vec::new(),
+            home: Home::default(),
+            home_turn: 0,
+            home_by: None,
+            seen: Vec::new(),
+            sky: None,
             sources: Vec::new(),
             downloads: Vec::new(),
             options: Options::default(),
@@ -1377,6 +1415,7 @@ impl State {
                     let icon = known.unwrap_or(icon);
                     t.favicon = Some(Rc::clone(&icon));
                     let url = t.url.clone();
+                    self.remember_icon(&url, &icon);
                     // Un favori garde son icône quand son onglet passe par un autre site.
                     let own = |f: &&mut Favorite| {
                         f.url == url || f.tab == Some(tab) && icon_key(&f.url) == icon_key(&url)
@@ -1483,8 +1522,20 @@ impl State {
                 }
             }
             Event::Download { tab, item } => self.on_download(tab, item, &mut fx),
+            Event::PageAction {
+                tab,
+                command: Command::Sky(sky),
+            } => {
+                self.sky = Some(sky);
+                if let Some(tab) = self.tab_mut(tab) {
+                    tab.sky = Some(sky);
+                }
+            }
             Event::PageAction { tab, command } => {
-                self.command(command, &mut fx);
+                match command {
+                    Command::SetHome(home, turn) => self.set_home(tab, home, turn),
+                    command => self.command(command, &mut fx),
+                }
                 fx.push(Effect::Refresh(tab));
             }
             Event::UnloadPrompt(tab) => {
@@ -1530,6 +1581,7 @@ impl State {
                 if self.system_dark != dark {
                     self.system_dark = dark;
                     if self.theme == ThemeMode::System {
+                        self.forget_skies();
                         fx.push(Effect::ThemeChanged);
                     }
                 }
@@ -1759,10 +1811,9 @@ impl State {
                         return;
                     }
                     None => space.favorites.push(Favorite {
-                        title: tab.title,
-                        url,
                         favicon: tab.favicon,
                         tab: Some(id),
+                        ..Favorite::new(&tab.title, &url)
                     }),
                 }
                 if let Some(tab) = self.tab_mut(id) {
@@ -1913,7 +1964,11 @@ impl State {
                 let slot = match named {
                     Named::Favorite(index) => {
                         let favorites = &mut self.spaces[self.current].favorites;
-                        favorites.get_mut(index).map(|f| &mut f.title)
+                        favorites.get_mut(index).map(|f| {
+                            // Validé sans y toucher, le titre de la page n'est pas devenu un nom.
+                            f.renamed |= !name.is_empty() && name != f.title.trim();
+                            &mut f.title
+                        })
                     }
                     named => self.named(named).map(|(slot, _)| slot),
                 };
@@ -2021,6 +2076,9 @@ impl State {
             }
             Command::ImportFile => fx.push(Effect::ImportFile),
             Command::ForgetBookmark(url) => self.bookmarks.retain(|b| b.link.url != url),
+            Command::AddFavorite(address) => self.star(&address, fx),
+            Command::HideSite(url) => self.home.hide(&url),
+            Command::UnhideSites => self.home.hidden.clear(),
             Command::RemoveFavorite(url) => {
                 if let Some(at) = self.space().favorites.iter().position(|f| f.url == url) {
                     self.release(at);
@@ -2065,7 +2123,10 @@ impl State {
                 self.spaces[self.current].favorites.remove(at);
             }
             Command::ForgetVisit(url) => self.history.retain(|v| v.url != url),
-            Command::ClearHistory => self.history.clear(),
+            Command::ClearHistory => {
+                self.history.clear();
+                self.home.hidden.clear();
+            }
             Command::ForgetDownload(id) => {
                 self.downloads.retain(|d| d.id != id || d.active());
             }
@@ -2086,6 +2147,7 @@ impl State {
             }
             Command::SetTheme(mode) => {
                 self.theme = mode;
+                self.forget_skies();
                 fx.extend([Effect::ThemeChanged, Effect::SavePrefs]);
             }
             Command::OpenPage(page) => {
@@ -2127,6 +2189,9 @@ impl State {
             | Command::MakeDefault
             | Command::FocusAddress
             | Command::SearchWith(_)
+            | Command::Type(_)
+            | Command::Sky(_)
+            | Command::SetHome(..)
             | Command::CycleFocus { .. }
             | Command::OpenMainMenu
             | Command::OpenSpaceMenu
@@ -2218,20 +2283,9 @@ impl State {
 
     /// Change l'adresse d'un favori. Son nom et sa place restent.
     fn readdress(&mut self, index: usize, text: &str, fx: &mut Vec<Effect>) {
-        // Comme à l'ajout, le mot de passe d'une adresse n'est jamais gardé.
-        let url = Some(text)
-            .filter(|text| is_address(text))
-            .and_then(normalize_user_input)
-            .filter(|url| is_web(url))
-            .map(|url| without_credentials(&url));
-        let Some(mut url) = url else {
-            fx.push(Effect::Toast("Enter a web address, such as example.com"));
+        let Some(url) = typed_address(text, fx) else {
             return;
         };
-        // Chromium écrit toujours la barre qui suit un domaine seul.
-        if url.matches('/').count() == 2 && !url.contains(['?', '#']) {
-            url.push('/');
-        }
         let favorites = &mut self.spaces[self.current].favorites;
         let taken = favorites.iter().position(|f| f.url == url);
         if taken.is_some_and(|at| at != index) {
@@ -2368,6 +2422,7 @@ impl State {
             url,
             pending: None,
             claimed: false,
+            sky: self.sky,
             favicon: None,
             icon_due: false,
             pinned: false,
@@ -2761,6 +2816,24 @@ fn starters(shop: &str) -> Vec<Favorite> {
     ]
     .map(|(title, url)| Favorite::new(title, url))
     .into()
+}
+
+/// Adresse tapée pour un favori. Comme à l'ajout, son mot de passe n'est jamais gardé.
+fn typed_address(text: &str, fx: &mut Vec<Effect>) -> Option<String> {
+    let url = Some(text)
+        .filter(|text| is_address(text))
+        .and_then(normalize_user_input)
+        .filter(|url| is_web(url))
+        .map(|url| without_credentials(&url));
+    let Some(mut url) = url else {
+        fx.push(Effect::Toast("Enter a web address, such as example.com"));
+        return None;
+    };
+    // Chromium écrit toujours la barre qui suit un domaine seul.
+    if url.matches('/').count() == 2 && !url.contains(['?', '#']) {
+        url.push('/');
+    }
+    Some(url)
 }
 
 fn fallback_title(url: &str) -> String {

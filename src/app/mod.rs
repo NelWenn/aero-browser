@@ -7,6 +7,7 @@ pub mod assistant;
 pub mod controller;
 pub mod dates;
 pub mod files;
+pub mod home;
 pub mod icons;
 #[cfg(windows)]
 pub mod keeper;

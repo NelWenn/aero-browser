@@ -1085,45 +1085,75 @@ pub fn command_bar(list: Vec<Suggestion>, chosen: Finder, width: f32) -> Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::state::WARM_TABS;
+    use crate::app::state::{SIDEBAR_RANGE, WARM_TABS};
     use crate::app::suggest::{MOST, suggest};
-    use crate::pages::FIELD;
-    use crate::ui::layout::{Layout, MIN_WINDOW};
+    use crate::pages::home;
+    use crate::ui::layout::{self, Layout, MIN_WINDOW, RAIL, chat_room};
 
-    /// Page de la plus petite fenêtre, sidebar repliée, et la barre d'un nouvel onglet, pleine.
-    fn smallest() -> (Rect, Rect, MenuLayout) {
+    /// Barre d'un nouvel onglet, pleine, au-dessus de cette page.
+    fn full_bar(content: Rect) -> (Rect, MenuLayout) {
         let mut state = State::new(WARM_TABS);
         state.seed_demo();
         let guesses: Vec<_> = (0..8).map(|i| format!("a mot {i}")).collect();
         let list = suggest(&state, "a", Finder::Engine, &guesses);
         assert_eq!(list.len(), MOST);
-        let content = Rect::new(8.0, 52.0, MIN_WINDOW.0 - 16.0, MIN_WINDOW.1 - 60.0);
         let layout = Layout {
             content,
             ..Layout::default()
         };
         let bar = layout.command(true);
         let menu = command_bar(list, Finder::Engine, bar.w);
-        (content, bar, menu.layout())
+        (bar, menu.layout())
     }
 
     #[test]
-    fn the_command_bar_fits_the_smallest_window_over_the_field_of_a_new_tab() {
-        let (page, bar, layout) = smallest();
-        assert!(bar.y + layout.height <= page.bottom(), "{}", layout.height);
-        // Le champ de la barre recouvre celui de la page.
-        let (row, (top, height, most)) = (layout.rows[0], FIELD);
-        assert_eq!(bar.y + row.center().1, page.y + top + height / 2.0);
-        assert_eq!(row.w, most.min(page.w - 48.0));
-        assert_eq!(bar.x + row.center().0, page.center().0);
-        let field = field_in(bar);
-        assert_eq!((field.x, field.w), (bar.x + row.x + 48.0, row.w - 62.0));
-        assert!(finder_track(layout.rows[1]).right() < row.right() - 100.0);
+    fn the_command_bar_opens_over_the_field_of_a_new_tab_and_fits_its_page() {
+        let windows = [
+            MIN_WINDOW,
+            (1180.0, 640.0),
+            (1360.0, 860.0),
+            (1920.0, 1032.0),
+            (980.0, 1400.0),
+            (3440.0, 1440.0),
+        ];
+        // Sans sidebar, compacte ou la plus large, puis avec le panneau de l'assistant.
+        let sides = [0.0, RAIL, SIDEBAR_RANGE.1];
+        let pages = windows.map(|size| sides.map(|side| layout::page(size, side)));
+        let pages = pages.into_iter().flatten().flat_map(|page| {
+            let w = page.w - chat_room(page.w);
+            [page, Rect { w, ..page }]
+        });
+        for page in pages {
+            let (bar, layout) = full_bar(page);
+            // La ligne de saisie est sur le champ de la page : mêmes bords, même milieu.
+            let (row, field) = (layout.rows[0], home::field(page.w, page.h));
+            let edges = (page.x + field.x, field.w);
+            assert_eq!((bar.x + row.x, row.w), edges, "{page:?}");
+            let middle = page.y + field.center().1;
+            assert_eq!(bar.y + row.center().1, middle, "{page:?}");
+            assert!(bar.y <= page.y + field.y, "le champ dépasse : {page:?}");
+            let edit = field_in(bar);
+            assert_eq!((edit.x, edit.w), (bar.x + row.x + 48.0, row.w - 62.0));
+            // Pleine, elle tient dans la page.
+            let full = Rect {
+                h: layout.height,
+                ..bar
+            };
+            assert_eq!(page.union(&full), page, "{full:?}");
+            // Les destinations gardent la place de leur nom, l'une à côté de l'autre.
+            let spots = layout.targets.iter();
+            let spots = spots.filter(|t| matches!(t.command, Command::SearchWith(_)));
+            let spots: Vec<Rect> = spots.map(|t| t.rect).collect();
+            assert_eq!(spots.len(), Finder::ALL.len());
+            assert!(spots.iter().all(|r| r.w >= 64.0), "{spots:?}");
+            assert!(spots.windows(2).all(|pair| pair[0].right() < pair[1].x));
+            assert!(spots[0].x > row.x && spots[3].right() < row.right());
+        }
     }
 
     #[test]
     fn arrows_walk_the_suggestions_and_never_the_destinations() {
-        let (.., layout) = smallest();
+        let (_, layout) = full_bar(layout::page(MIN_WINDOW, 0.0));
         let chosen = |i: usize| layout.targets[i].command.clone();
         assert_eq!(chosen(1), Command::SearchWith(Finder::Engine));
         let first = Finder::ALL.len();

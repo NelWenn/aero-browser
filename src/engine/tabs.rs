@@ -32,7 +32,7 @@ use crate::app::state::{Command, Event, Hold, PageAct, Report, Spot, TabId};
 use crate::lang::french;
 use crate::logging::sanitize_url;
 use crate::navigation::{Page, history_steps, host_of, is_internal_scheme, is_web, parse_internal};
-use crate::pages::Snapshot;
+use crate::pages::{self, Snapshot};
 use crate::ui::menu::Menu;
 use crate::window::util::now;
 use crate::window::win32;
@@ -668,21 +668,34 @@ impl Tabs {
         if !self.ahead.get() || self.quitting.get() || self.minimized.get() || waiting {
             return;
         }
-        let found = self.with(|l| l.tab == SPARE, |l| (l.browser.clone(), l.stage));
+        let found = self.with(
+            |l| l.tab == SPARE,
+            |l| (l.browser.clone(), l.stage, l.ours == Some(Page::NewTab)),
+        );
         match found {
             None => {
                 *self.shown_ahead.borrow_mut() = app.newtab_data();
                 self.create(app, SPARE, &Page::NewTab.url(), None);
             }
-            Some((Some(browser), Stage::Loaded | Stage::Painted)) => {
+            Some((Some(browser), stage @ (Stage::Loaded | Stage::Painted), works)) => {
                 let snapshot = app.newtab_data();
-                if *self.shown_ahead.borrow() != snapshot {
+                let stale = *self.shown_ahead.borrow() != snapshot;
+                if stale && !works {
+                    // Une page d'erreur : seul un nouveau chargement peut la remplacer.
                     *self.shown_ahead.borrow_mut() = snapshot;
                     self.with(|l| l.tab == SPARE, |l| l.stage = Stage::Document);
-                    browser.reload();
-                } else {
-                    self.with(|l| l.tab == SPARE, |l| l.stage = Stage::Painted);
-                    self.put(&browser, false, SWP_NOZORDER);
+                    return browser.reload();
+                }
+                self.with(|l| l.tab == SPARE, |l| l.stage = Stage::Painted);
+                self.put(&browser, false, SWP_NOZORDER);
+                // Le thread réseau l'a servie avec les données d'un autre instant : à son arrivée, elle
+                // reçoit toujours celles-ci.
+                if works && (stale || stage == Stage::Loaded) {
+                    if let Some(script) = pages::patch(&Page::NewTab.url(), &snapshot) {
+                        run_script(&browser, &script);
+                    }
+                    run_script(&browser, "window.home?.rest()");
+                    *self.shown_ahead.borrow_mut() = snapshot;
                 }
             }
             // Elle se charge encore : son prochain événement ramène ici.
@@ -704,13 +717,16 @@ impl Tabs {
             |l| l.tab == SPARE,
             |l| {
                 l.tab = tab;
-                (l.browser.clone(), l.stage)
+                let works = l.ours == Some(Page::NewTab);
+                (l.browser.clone(), l.stage, works)
             },
         );
-        let Some((browser, stage)) = claimed else {
+        let Some((browser, stage, works)) = claimed else {
             return false;
         };
-        if stage >= Stage::Loaded {
+        if stage < Stage::Loaded {
+            app.awaits(tab);
+        } else {
             // Sa fin de chargement n'a été annoncée à personne.
             app.post(Event::Loading {
                 tab,
@@ -718,12 +734,20 @@ impl Tabs {
                 can_back: false,
                 can_forward: false,
             });
-            // Un favori ou une visite de la dernière seconde : l'image précédente reste en place
-            // pendant que la page se met à jour.
-            if let Some(browser) =
-                browser.filter(|_| *self.shown_ahead.borrow() != app.newtab_data())
-            {
-                browser.reload();
+            match browser {
+                Some(browser) if works => {
+                    // Un favori ou une visite de la dernière seconde.
+                    let snapshot = app.newtab_data();
+                    if *self.shown_ahead.borrow() != snapshot {
+                        if let Some(script) = pages::patch(&Page::NewTab.url(), &snapshot) {
+                            run_script(&browser, &script);
+                        }
+                    }
+                    run_script(&browser, "window.home?.wake()");
+                    *app.home.borrow_mut() = (tab, snapshot);
+                }
+                Some(browser) => browser.reload(),
+                None => {}
             }
         }
         log_info!(

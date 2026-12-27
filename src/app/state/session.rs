@@ -70,16 +70,18 @@ impl State {
                 line(&["favorite", &url, &field(&favorite.title)]);
                 let open = favorite.tab.filter(|_| self.options.restore);
                 let open = open.filter(|&id| space.kept(id).is_some());
-                let Some(tab) = open.and_then(|id| space.tabs.iter().find(|t| t.id == id)) else {
-                    continue;
-                };
-                if let Some(url) = lasting(tab.shown_url()) {
+                let open = open.and_then(|id| space.tabs.iter().find(|t| t.id == id));
+                if let Some((tab, url)) = open.and_then(|t| Some((t, lasting(t.shown_url())?))) {
                     let active = if space.active == Some(tab.id) {
                         "1"
                     } else {
                         "0"
                     };
                     line(&["open", active, &url, &field(&tab.title)]);
+                }
+                // En dernier : AERO 0.4.0 ignore cette ligne, mais veut l'onglet juste après son favori.
+                if favorite.renamed {
+                    line(&["renamed", &url]);
                 }
             }
             let groups: Vec<&Group> = space.shown_groups().collect();
@@ -165,6 +167,11 @@ impl State {
                             space.active = Some(tab.id);
                         }
                         space.tabs.push(tab);
+                    }
+                }
+                (["renamed", url], Some(space)) => {
+                    if let Some(favorite) = space.favorites.last_mut().filter(|f| f.url == *url) {
+                        favorite.renamed = true;
                     }
                 }
                 (["group", old, color, collapsed, name], Some(space)) => {

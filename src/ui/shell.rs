@@ -5,7 +5,7 @@
 
 use super::glass::{Pane, ROW_TINT, grain_opacity};
 use super::icons::Icon;
-use super::layout::{DIVIDER, Hit, INDENT, Item, Layout, PAD, PAGE_RADIUS, Rect, SPILL};
+use super::layout::{self, DIVIDER, GAP, Hit, INDENT, Item, Layout, PAD, PAGE_RADIUS, Rect, SPILL};
 use super::render::{Align, Canvas, Font, Gfx, IconStyle};
 use super::theme::{
     CLOSE, Palette, RISE, Rgba, WHITE, WorkspaceColor, backdrop, high_contrast, light, rgba,
@@ -72,8 +72,9 @@ pub struct Loading {
     pub rings: Vec<((f32, f32), f32)>,
     /// Liste des onglets, qui les limite.
     pub list: Rect,
-    /// Ligne sous la barre, et son opacité.
-    pub line: Option<(Rect, f32)>,
+    /// Ligne sous la barre, son opacité et son encre.
+    pub line: Option<(Rect, f32, Rgba)>,
+    /// Encre des anneaux.
     pub ink: Rgba,
     pub motion: bool,
 }
@@ -91,6 +92,9 @@ pub fn loading(scene: &Scene, floating: bool) -> Loading {
         Some((at, row.opacity * fade))
     };
     let line = view.line_opacity(scene.now);
+    let p = view.palette(state.dark(), scene.now);
+    // Sur un ciel, l'encre où mène son fondu : Windows ne reçoit la ligne qu'une fois.
+    let ink = view.bar(&p, state.sky(), f64::INFINITY).indicator;
     Loading {
         // Les onglets sont dans une seule des deux fenêtres.
         rings: match layout.floating == floating {
@@ -101,8 +105,8 @@ pub fn loading(scene: &Scene, floating: bool) -> Loading {
             y: layout.list.y - top,
             ..layout.list
         },
-        line: (line > 0.0 && !floating && layout.radius > 0.0).then(|| (layout.line(), line)),
-        ink: view.palette(state.dark(), scene.now).indicator,
+        line: (line > 0.0 && !floating && layout.radius > 0.0).then(|| (layout.line(), line, ink)),
+        ink: p.indicator,
         motion: view.motion,
     }
 }
@@ -111,6 +115,8 @@ struct Painter<'a> {
     c: &'a Canvas<'a>,
     s: &'a Scene<'a>,
     p: Palette,
+    /// Celle de ce qui est posé sur la barre, où passe le ciel d'un nouvel onglet.
+    bar: Palette,
     dark: bool,
     /// Vol plané ou contraste élevé : des aplats opaques, sans lumière ni grain.
     flat: bool,
@@ -145,6 +151,7 @@ impl<'a> Painter<'a> {
             c,
             s: scene,
             p,
+            bar: scene.view.bar(&p, scene.state.sky(), scene.now),
             dark,
             flat,
             dirty,
@@ -187,6 +194,16 @@ impl Painter<'_> {
             && r.bottom() > d.y
     }
 
+    /// Le même, avec l'encre qui convient à ce qu'il y a sous `r` : la barre ou le verre.
+    fn over(&self, r: Rect) -> Self {
+        let (x, y) = r.center();
+        let on_bar = self.s.layout.bar.contains(x, y);
+        Self {
+            p: if on_bar { self.bar } else { self.p },
+            ..*self
+        }
+    }
+
     fn glow(&self, hit: Hit) -> f32 {
         self.s.view.glow(hit, self.s.now)
     }
@@ -216,7 +233,7 @@ impl Painter<'_> {
         let floor = self.s.layout.list.bottom();
         for item in items().filter(|i| !held(i)).chain(items().filter(held)) {
             let at = self.s.view.place(item, self.s.now);
-            let draw = || self.placed(item, at, |item| self.item(item));
+            let draw = || self.placed(item, at, |item| self.over(item.rect).item(item));
             // Sidebar qui se replie : un favori sans place dans la liste ne passe pas sur les outils.
             let tile = matches!(item.hit, Hit::Favorite(_)) && !held(&item);
             if tile && at.rect.bottom() > floor {
@@ -373,11 +390,29 @@ impl Painter<'_> {
             return;
         }
         self.halo(r, radius, 7, p.page_shadow);
-        c.round(r, radius, p.content);
+        let below = Rect {
+            y: layout.bar.bottom(),
+            h: layout.content.h,
+            ..r
+        };
+        c.clipped(below, |c| match self.s.state.sky().filter(|_| !high_contrast()) {
+            // La page n'a pas de coins lissés : ceux-ci, sous elle, prennent ses couleurs.
+            Some(sky) => {
+                let [left, right] = sky.feet;
+                c.sweep(c.snap(r), radius, self.across(), &[(0.0, left), (1.0, right)]);
+            }
+            None => c.round(r, radius, p.content),
+        });
         if self.visible(layout.bar) {
-            // La barre prolonge la page : même blanc en thème clair, un ton au-dessus en sombre.
-            let tone = p.content.lerp(p.raised, 0.6);
-            c.clipped(layout.bar, |c| c.round(r, radius, tone));
+            let skies = self.s.view.skies(self.s.state.sky(), self.s.now);
+            c.clipped(layout.bar, |c| {
+                // Pas sous un ciel entier : elle en borderait les coins, lissés.
+                if skies.iter().all(|(_, part)| *part < 1.0) {
+                    // La barre prolonge la page : même blanc en thème clair, un ton au-dessus en sombre.
+                    c.round(r, radius, p.content.lerp(p.raised, 0.6));
+                }
+                self.sky(skies);
+            });
             let line = layout.line();
             c.fill(
                 Rect::new(line.x, line.y + 1.0, line.w, 1.0),
@@ -398,6 +433,26 @@ impl Painter<'_> {
                 1.0,
                 p.popover_border,
             );
+        }
+    }
+
+    /// Bords de la page : elle a sa propre largeur pendant qu'un panneau bouge (`win32::relayout`).
+    fn across(&self) -> [(f32, f32); 2] {
+        let (view, layout, now) = (self.s.view, self.s.layout, self.s.now);
+        let side = view.page_side(layout.content.x, now);
+        let page = layout::page((layout.window.w, layout.window.h), side);
+        let w = page.w - (layout.chat.w + 2.0 * GAP) * view.page_chat(now);
+        [layout.content.x, layout.content.x + w].map(|x| (x, 0.0))
+    }
+
+    /// Ciel de la page, au fond de la barre : chaque couleur tombe au-dessus de la sienne.
+    fn sky(&self, skies: [([Rgba; 9], f32); 2]) {
+        let (layout, across) = (self.s.layout, self.across());
+        let card = self.c.snap(layout.card());
+        for (tones, part) in skies.into_iter().filter(|(_, part)| *part > 0.0) {
+            let stops: [_; 9] = std::array::from_fn(|i| (i as f32 / 8.0, tones[i]));
+            let draw = |c: &Canvas| c.sweep(card, layout.radius, across, &stops);
+            self.c.faded(part, draw);
         }
     }
 
@@ -830,7 +885,7 @@ impl Painter<'_> {
     /// Boutons de fenêtre de Windows 11 : symbole seul au repos, fond au survol, rouge pour
     /// « Fermer ». Estompés quand la fenêtre est inactive.
     fn window_buttons(&self) {
-        let (p, view) = (&self.p, self.s.view);
+        let (p, view) = (&self.bar, self.s.view);
         let items = self.s.layout.items.iter();
         for item in items.filter(|i| i.hit.window_button() && self.visible(i.rect)) {
             let (over, pressed) = (self.glow(item.hit), view.pressed == Some(item.hit));
@@ -862,7 +917,8 @@ impl Painter<'_> {
         };
         // Il suit sa ligne quand la liste défile jusqu'à elle.
         let rect = self.s.view.place(item, self.s.now).rect;
-        let ring = |c: &Canvas| c.ring(rect, hit.radius(), 2.0, self.p.focus);
+        let ink = self.over(rect).p.focus;
+        let ring = |c: &Canvas| c.ring(rect, hit.radius(), 2.0, ink);
         if item.scrolls {
             self.c.clipped(self.s.layout.list, ring)
         } else {

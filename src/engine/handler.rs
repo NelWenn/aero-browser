@@ -578,7 +578,11 @@ wrap_request_handler! {
                 let options = app.state.borrow().options;
                 match command(query, &app.key, options).filter(|_| !by_shell) {
                     Some(command) => app.post(Event::PageAction { tab, command }),
-                    None => log_warn!("internal_action_blocked"),
+                    None => {
+                        log_warn!("internal_action_blocked");
+                        // La page montre déjà ce qu'elle demandait : elle revient à ce qui est vrai.
+                        app.refresh_page(tab);
+                    }
                 }
                 return 1;
             }

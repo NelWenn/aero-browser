@@ -11,6 +11,8 @@ pub const OVERLAY_IN: f32 = 220.0;
 pub const OVERLAY_OUT: f32 = 120.0;
 pub const PANEL: f32 = 380.0;
 pub const THEME: f32 = 200.0;
+/// Le ciel de la barre change avec celui de la page Nouvel onglet, au pas de sa caméra (`home.js`).
+pub const SKY: f32 = 800.0;
 /// Un tour de l'anneau d'un onglet qui se charge.
 pub const LOADER_TURN: f32 = 800.0;
 /// Un passage du segment de la ligne de chargement, et sa part de la barre.
@@ -25,6 +27,8 @@ pub const SPRING: Curve = [0.32, 0.72, 0.0, 1.0];
 /// Apparition et disparition d'une surface flottante.
 pub const ENTER: Curve = [0.16, 1.0, 0.3, 1.0];
 pub const LEAVE: Curve = [0.4, 0.0, 1.0, 1.0];
+/// Un voyage de la page Nouvel onglet.
+pub const DRIFT: Curve = [0.25, 0.1, 0.25, 1.0];
 
 /// Évalue une courbe (dichotomie sur x, monotone).
 fn bezier([x1, y1, x2, y2]: Curve, x: f32) -> f32 {

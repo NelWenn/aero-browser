@@ -4,7 +4,7 @@
 use super::menu;
 use crate::app::state::{Command, ListRow, Place, State, TabId, VISIBLE_FAVORITES};
 use crate::navigation::Page;
-use crate::pages::FIELD;
+use crate::pages::home;
 
 /// Barre en haut de la carte de la page.
 pub const BAR: f32 = 44.0;
@@ -646,13 +646,18 @@ impl Layout {
     /// Coin haut-gauche et largeur de la barre de commande, au-dessus de la page. Sur un nouvel onglet
     /// (`blank`), sa ligne de saisie recouvre exactement le champ de la page.
     pub fn command(&self, blank: bool) -> Rect {
-        let (page, (top, height, most)) = (self.content, FIELD);
-        let width = (page.w - 48.0).clamp(280.0, most) + 2.0 * menu::PAD;
-        let y = if blank {
-            top + (height - menu::FIELD_ROW) / 2.0 - menu::PAD
-        } else {
-            (page.h * 0.16).max(24.0)
-        };
+        let page = self.content;
+        if blank {
+            let field = home::field(page.w, page.h);
+            return Rect::new(
+                page.x + field.x - menu::PAD,
+                page.y + field.y + (field.h - menu::FIELD_ROW) / 2.0 - menu::PAD,
+                field.w + 2.0 * menu::PAD,
+                0.0,
+            );
+        }
+        let width = (page.w - 48.0).clamp(280.0, 700.0) + 2.0 * menu::PAD;
+        let y = (page.h * 0.16).max(24.0);
         Rect::new(page.x + (page.w - width) / 2.0, page.y + y, width, 0.0)
     }
 

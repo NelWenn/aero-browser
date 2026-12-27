@@ -55,21 +55,17 @@ h1 { font: 600 20px/28px var(--font-display); letter-spacing: -0.01em; }
 h2 { font: 600 13px/16px var(--font-ui); letter-spacing: -0.005em; color: var(--secondary); }
 .intro { margin: 8px 0 24px; color: var(--secondary); }
 .empty, dl { padding: 20px 24px; border-radius: 16px; }
-.empty, dl, .options, .file, .rows .item, .edit li, .filter, .logins, .address, .search, .grid .item { background: var(--glass); box-shadow: var(--rim); }
+.empty, dl, .options, .file, .rows .item, .edit li, .filter, .logins, .address, .search { background: var(--glass); box-shadow: var(--rim); }
 .empty { padding-block: 32px; color: var(--secondary); text-align: center; }
 
-/* Nouvel onglet. La place du champ vient de `pages::FIELD` : la vraie barre s'ouvre dessus. */
-.newtab main { width: min(var(--most), 100% - 48px); padding: 0 0 24px; }
-.hero { height: var(--top); padding-top: 60px; }
-.brand { color: var(--accent); }
-.brand svg { margin: 0 auto; }
-[data-theme=dark] .brand { color: #FFF; }
-.newtab h1 { margin-top: 15px; font-size: 31px; line-height: 36.5px; letter-spacing: -0.025em; text-align: center; }
+/* Champ d'un nouvel onglet, à la hauteur de `home::TALL` : la vraie barre s'ouvre dessus. Sa largeur
+   vient de la place que lui laisse la page, et décide de ce qu'il montre. */
 .search {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   position: relative;
-  height: var(--tall);
+  height: 56px;
   padding: 0 12px 0 18px;
   border-radius: 18px;
   box-shadow: var(--rim-high);
@@ -85,10 +81,10 @@ h2 { font: 600 13px/16px var(--font-ui); letter-spacing: -0.005em; color: var(--
 .finders a { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border-radius: 13px; font-size: 11.5px; font-weight: 500; color: var(--secondary); }
 .finders .tile { width: 16px; height: 16px; border-radius: 4px; }
 .finders a:hover { background: var(--hover); }
-/* Petite fenêtre : l'invite du champ reste entière. */
-@media (max-width: 760px) { .finders a { padding: 0 8px; } }
-/* Page étroite, panneau ouvert : la destination par défaut suffit, la barre montre les autres. */
-@media (max-width: 680px) {
+/* L'invite du champ reste entière. */
+@container (max-width: 669px) { .finders a { padding: 0 8px; } }
+/* Étroit, la destination par défaut suffit : la barre montre les autres. */
+@container (max-width: 602px) {
   .finders a:not([aria-current]) { display: none; }
   .lit .field span { color: var(--secondary); }
 }
@@ -105,11 +101,9 @@ input {
 }
 input::placeholder { color: var(--tertiary); }
 section { margin-top: 36px; }
-.shortcuts { width: min(480px, 100%); margin: 42px auto 0; }
 .head { display: flex; align-items: center; justify-content: space-between; min-height: 13px; margin-bottom: 14px; padding: 0 2px; }
-.head a { display: flex; align-items: center; gap: 5px; border-radius: 4px; font-size: 11.5px; font-weight: 500; line-height: 13px; color: var(--tertiary); }
 
-/* Liens : tuiles du nouvel onglet, lignes de l'historique, cartes des favoris */
+/* Liens : lignes de l'historique, cartes des favoris */
 .item { color: var(--secondary); }
 .title, .host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .host { color: var(--tertiary); }
@@ -125,34 +119,6 @@ section { margin-top: 36px; }
 .logo { box-shadow: none; }
 /* Le logo d'AERO, dans le même repère que celui de la coque. */
 .tile [role=img] { width: 69%; height: 69%; }
-
-.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 96px)); justify-content: space-between; gap: 18px 8px; }
-.grid .item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  height: 96px;
-  position: relative;
-  isolation: isolate;
-  border-radius: 20px;
-}
-/* Au survol, la tuile prend la couleur de son site, comme le sélecteur de la barre latérale. */
-.grid .tile::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: 20px;
-  background: linear-gradient(color-mix(in oklab, var(--tint, transparent) 34%, transparent), color-mix(in oklab, var(--tint, transparent) 20%, transparent));
-  opacity: 0;
-}
-.grid .item:hover .tile::before, .grid .item:focus-visible .tile::before { opacity: 1; }
-.grid .item:hover { background-image: var(--glass); }
-.grid .tile { width: 34px; height: 34px; border-radius: 10px; font-size: 14px; }
-.grid .title { max-width: calc(100% - 12px); font-size: 11.5px; font-weight: 500; line-height: 15px; }
-.grid .host { display: none; }
 
 .rows { display: flex; flex-direction: column; gap: 6px; }
 .rows .item { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 14px; border-radius: 13px; }

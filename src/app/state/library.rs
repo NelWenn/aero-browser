@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use super::*;
+use crate::app::home;
 use crate::import::{Haul, Profile};
 
 /// Un favori rangé dans un dossier, commun à tous les espaces.
@@ -63,6 +64,8 @@ impl State {
     /// Ajoute ce qu'AERO n'a pas encore. Reprendre deux fois le même navigateur ne double rien.
     pub fn take(&mut self, haul: Haul) -> Summary {
         let Haul { bar, filed, visits } = haul;
+        // Tant que la personne n'a rien rangé elle-même, l'accueil reprend les dossiers les plus fournis.
+        let untouched = self.home.places == home::places(&self.bookmarks) && self.home.start.is_empty();
         let links = |s: &Space| {
             s.favorites
                 .iter()
@@ -81,16 +84,12 @@ impl State {
             let title = clean(&link.title);
             let favorites = &mut self.spaces[self.current].favorites;
             if folder.is_empty() && favorites.len() < VISIBLE_FAVORITES {
-                favorites.push(Favorite {
-                    title: if title.is_empty() {
-                        fallback_title(&url)
-                    } else {
-                        title
-                    },
-                    url,
-                    favicon: None,
-                    tab: None,
-                });
+                let title = if title.is_empty() {
+                    fallback_title(&url)
+                } else {
+                    title
+                };
+                favorites.push(Favorite::new(&title, &url));
                 continue;
             }
             let folder = if folder.is_empty() {
@@ -102,6 +101,10 @@ impl State {
             self.bookmarks.push(Bookmark { folder, link });
         }
         let bookmarks = known.len() - before;
+        if untouched {
+            self.home.places = home::places(&self.bookmarks);
+            (self.home_turn, self.home_by) = (self.home_turn + 1, None);
+        }
 
         let before = self.history.len();
         let mut seen: HashSet<String> = HashSet::new();

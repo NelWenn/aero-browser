@@ -8,9 +8,7 @@ use std::fmt::Write as _;
 use std::hash::{BuildHasher, Hasher, RandomState};
 
 use crate::ai::{Desk, Finder};
-use crate::app::state::{
-    Bookmark, Download, Flight, Options, SidebarMode, Source, VISIBLE_FAVORITES,
-};
+use crate::app::state::{Bookmark, Download, Flight, Options, SidebarMode, Source};
 use crate::json::quote;
 use crate::lang::{fill_in, word};
 use crate::navigation::{
@@ -26,17 +24,13 @@ use crate::vault;
 
 pub mod actions;
 pub mod french;
+pub mod home;
 mod manage;
 mod passwords;
 mod setup;
 mod talk;
 pub mod welcome;
 
-/// Haut du champ de recherche de la page Nouvel onglet, depuis le haut de la page, sa hauteur et sa
-/// largeur la plus grande. La vraie barre s'ouvre exactement dessus.
-pub const FIELD: (f32, f32, f32) = (186.0, 56.0, 700.0);
-/// Pages récentes proposées sur la page Nouvel onglet.
-pub const VISIBLE_RECENTS: usize = 3;
 const NO_FAVORITES: &str = "<p class=\"empty\">Your favourite pages will appear here</p>";
 
 /// Lien affiché dans une page (favori, page visitée).
@@ -52,6 +46,8 @@ pub struct Link {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub dark: bool,
+    /// Page Nouvel onglet : des sites seulement, rien de `history`.
+    pub home: home::Landing,
     /// Les pages sont en français.
     pub french: bool,
     pub favorites: Vec<Link>,
@@ -110,6 +106,8 @@ struct Rendered {
     title: String,
     css: String,
     main: String,
+    /// Données de la page Nouvel onglet, en JSON.
+    home: String,
 }
 
 /// Pages de l'assistant : `talk.js` les tient à jour sur place.
@@ -122,7 +120,7 @@ fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
     let mut title = page.title();
     let mut tiles = Vec::new();
     let main = match page {
-        Page::NewTab => newtab(data, &mut tiles),
+        Page::NewTab => search(data, &mut tiles),
         Page::Favorites => manage::favorites(data, &mut tiles),
         Page::History => manage::history(data, &mut tiles),
         Page::Downloads => manage::downloads(data),
@@ -149,6 +147,10 @@ fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
         true => ("fr", french::page(&main)),
         false => ("en", main),
     };
+    let home = match page {
+        Page::NewTab => home::data(data, &main, &mut tiles),
+        _ => String::new(),
+    };
     let asked = (page == Page::Ask).then(|| talk::title(data, query.unwrap_or_default()));
 
     let mut css = format!(
@@ -170,6 +172,7 @@ fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
         }
     }
     if page == Page::NewTab {
+        css += include_str!("home.css");
         css += &field();
     }
     css += &tiles_css(&tiles);
@@ -181,12 +184,16 @@ fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
             .unwrap_or_else(|| word(data.french, title).into()),
         css,
         main,
+        home,
     })
 }
 
-/// Pages dont les réglages ou la recherche demandent le script d'AERO.
+/// Pages dont le contenu, les réglages ou la recherche demandent le script d'AERO.
 fn is_live(page: Page) -> bool {
-    matches!(page, Page::Settings | Page::Passwords | Page::Welcome) || talks(page)
+    matches!(
+        page,
+        Page::NewTab | Page::Settings | Page::Passwords | Page::Welcome
+    ) || talks(page)
 }
 
 /// Réponse à une requête `aero://`. Toute adresse hors liste blanche reçoit un 404 vide.
@@ -197,6 +204,7 @@ pub fn respond(url: &str, data: &Snapshot) -> Response {
         title,
         css,
         main,
+        home,
     }) = render(url, data)
     else {
         return Response {
@@ -209,6 +217,11 @@ pub fn respond(url: &str, data: &Snapshot) -> Response {
     // Hors du contenu : une mise à jour ne remplace ni la toile de l'accueil, ni le champ d'une
     // conversation.
     let (scene, dock, extra) = match page {
+        Page::NewTab => (
+            "<canvas class=\"view\" aria-hidden=\"true\"></canvas>",
+            format!("<script type=\"application/json\" id=\"data\">{home}</script>"),
+            home::script(),
+        ),
         Page::Welcome => (
             "<canvas class=\"tide\" aria-hidden=\"true\"></canvas><p class=\"told\" role=\"status\"></p>",
             String::new(),
@@ -232,10 +245,15 @@ pub fn respond(url: &str, data: &Snapshot) -> Response {
     } else {
         Default::default()
     };
+    // Le paysage est fait d'images d'AERO, lues par son script (`home::image`).
+    let images = match page {
+        Page::NewTab => "connect-src 'self'; img-src data: 'self'",
+        _ => "img-src data:",
+    };
     Response {
         status: 200,
         csp: format!(
-            "default-src 'none'; style-src 'nonce-{nonce}'; {allowed}img-src data:; form-action 'self'; \
+            "default-src 'none'; style-src 'nonce-{nonce}'; {allowed}{images}; form-action 'self'; \
              base-uri 'none'; frame-ancestors 'none'"
         ),
         body: format!(
@@ -259,7 +277,22 @@ pub fn patch(url: &str, data: &Snapshot) -> Option<String> {
         title,
         css,
         main,
+        home,
     } = render(url, data)?;
+    if page == Page::NewTab {
+        // Le paysage est cher à refaire : la page change elle-même ce qui a changé. Elle seule sait si
+        // une main y tient quelque chose.
+        let theme = if data.dark { "dark" } else { "light" };
+        return Some(format!(
+            "(()=>{{if(location.protocol!=='aero:')return;\
+             const s=document.querySelector('style'),r=document.documentElement,css={};\
+             if(s&&s.textContent!==css)s.textContent=css;\
+             r.dataset.theme='{theme}';r.lang='{lang}';document.title={};\
+             window.home?.update({home})}})()",
+            quote(&css),
+            quote(&title)
+        ));
+    }
     if talks(page) {
         // Remplacer le contenu effacerait la question en cours de frappe et rejouerait la réponse.
         return Some(format!("{};{}", restyle(url, data)?, push(page, data)));
@@ -326,14 +359,11 @@ pub fn nonce() -> String {
 /// Pastille d'un site. Son habillage devient une classe : la CSP bloque l'attribut `style`.
 fn tile(url: &str, tiles: &mut Vec<String>) -> String {
     let tile = tile_for(url);
-    let (class, content, mut css) = match tile.logo {
+    let (class, content, css) = match tile.logo {
         Some(logo) => ("tile logo", logo.svg(), String::new()),
         None if tile == tiles::AERO => ("tile", logo(24), tile.css()),
         None => ("tile", escape_html(&tile.letter.to_string()), tile.css()),
     };
-    if let Some(tint) = tile.tint {
-        let _ = write!(css, "--tint:{};", tint.css());
-    }
     let name = tile_name(&css);
     if !tiles.contains(&css) {
         tiles.push(css);
@@ -352,7 +382,7 @@ fn tiles_css(tiles: &[String]) -> String {
     tiles.iter().map(rule).collect()
 }
 
-/// Liste de pages. `class` choisit la présentation : `grid`, `rows`, et `edit` pour des lignes à boutons.
+/// Liste de pages. `class` choisit la présentation : `rows`, et `edit` pour des lignes à boutons.
 ///
 /// Seules une adresse http(s) et une page interne sont cliquables ; `javascript:` et les
 /// autres schémas restent du texte.
@@ -399,16 +429,11 @@ fn links(
     out + "</ul>"
 }
 
-fn no_tools(_: usize, _: &str, _: &str) -> String {
-    String::new()
-}
-
-/// Place du champ d'un nouvel onglet, et la lumière qu'il porte quand AERO répond : les mêmes cercles
-/// que dans la vraie barre, qui le dépasse un peu de chaque côté (`Layout::command`).
+/// Lumière que porte le champ d'un nouvel onglet quand AERO répond : les mêmes cercles que dans la
+/// vraie barre, qui le dépasse un peu de chaque côté (`Layout::command`).
 fn field() -> String {
-    let (top, height, most) = FIELD;
-    let above = PAD - (height - FIELD_ROW) / 2.0;
-    let mut css = format!(".newtab main{{--top:{top}px;--tall:{height}px;--most:{most}px}}");
+    let above = PAD - (home::TALL - FIELD_ROW) / 2.0;
+    let mut css = String::new();
     for (night, theme) in ["light", "dark"].into_iter().enumerate() {
         let pools = GLOW.map(|(x, y, reach, color, force)| {
             // Le même fondu que `Canvas::pool`.
@@ -463,39 +488,6 @@ fn search(data: &Snapshot, tiles: &mut Vec<String>) -> String {
         Icon::Search.svg(20),
         chosen.hint(),
         lit = if chosen == Finder::Aero { " lit" } else { "" },
-    )
-}
-
-fn newtab(data: &Snapshot, tiles: &mut Vec<String>) -> String {
-    let search = search(data, tiles);
-    let favorites = match &data.favorites[..] {
-        [] => NO_FAVORITES.to_string(),
-        all => links(
-            "grid",
-            &all[..all.len().min(VISIBLE_FAVORITES)],
-            tiles,
-            no_tools,
-        ),
-    };
-    let recents = match &data.history[..] {
-        [] => String::new(),
-        all => format!(
-            "<section aria-labelledby=\"recents\"><div class=\"head\"><h2 id=\"recents\">Recent pages</h2></div>{}</section>",
-            links(
-                "rows",
-                &all[..all.len().min(VISIBLE_RECENTS)],
-                tiles,
-                no_tools
-            )
-        ),
-    };
-    format!(
-        "<div class=\"hero\"><p class=\"brand\">{logo}</p><h1>Where to?</h1></div>{search}\
-         <section class=\"shortcuts\" aria-labelledby=\"favorites\"><div class=\"head\"><h2 id=\"favorites\">Favourites</h2>\
-         <a href=\"{edit}\" aria-label=\"Edit favourites\">{pencil}Edit</a></div>{favorites}</section>{recents}",
-        logo = logo(44),
-        edit = Page::Favorites.url(),
-        pencil = Icon::Pencil.svg(16),
     )
 }
 
@@ -628,6 +620,7 @@ mod tests {
     use super::*;
     use crate::ai::talk::{Step, Talk, Turn};
     use crate::ai::{Finder, web};
+    use crate::app::state::{Favorite, State};
     use crate::navigation::error_page_url;
     use crate::ui::layout::Rect;
     use crate::ui::menu;
@@ -650,6 +643,7 @@ mod tests {
                 found: Some(title.into()),
                 ..Default::default()
             },
+            home: home::Landing::of(&visited(title, url)),
             favorites: links.clone(),
             history: links,
             desk: Desk {
@@ -674,6 +668,24 @@ mod tests {
             },
             ..Snapshot::default()
         }
+    }
+
+    /// Un navigateur où tout porte ce titre et cette adresse.
+    fn visited(title: &str, url: &str) -> State {
+        let mut state = State::new(2);
+        let link = Link {
+            title: title.into(),
+            url: url.into(),
+            at: crate::app::dates::unix_now(),
+        };
+        state.history = vec![link.clone()];
+        state.bookmarks = vec![Bookmark {
+            folder: title.into(),
+            link,
+        }];
+        state.restore_home("");
+        state.spaces[0].favorites = vec![Favorite::new(title, url)];
+        state
     }
 
     fn body(url: &str, data: &Snapshot) -> String {
@@ -714,10 +726,13 @@ mod tests {
                 &address("https://exemple.fr/"),
                 &snapshot("Titre", "https://exemple.fr/"),
             );
-            assert_eq!(marks(&attacked), marks(&ordinary), "{page:?}");
+            if page != Page::NewTab {
+                assert_eq!(marks(&attacked), marks(&ordinary), "{page:?}");
+            }
+            // La page Nouvel onglet ne montre aucun titre ; `home` vérifie ses données.
             let shows = !matches!(
                 page,
-                Page::Downloads | Page::Settings | Page::About | Page::Welcome
+                Page::NewTab | Page::Downloads | Page::Settings | Page::About | Page::Welcome
             );
             if shows {
                 assert!(
@@ -735,7 +750,7 @@ mod tests {
     fn only_web_and_internal_addresses_are_clickable() {
         let pages = |url: &str| {
             let data = snapshot("Lien", url);
-            [Page::NewTab, Page::Favorites, Page::History].map(|page| body(&page.url(), &data))
+            [Page::Favorites, Page::History].map(|page| body(&page.url(), &data))
         };
         for url in [
             "javascript:alert(1)",
@@ -750,9 +765,7 @@ mod tests {
                 .chain([body(&error_page_url(-2, url), &Snapshot::default())])
             {
                 assert!(
-                    hrefs(&body)
-                        .iter()
-                        .all(|href| ["aero://newtab/", "aero://favorites/"].contains(href)),
+                    hrefs(&body).iter().all(|href| *href == "aero://newtab/"),
                     "{url}"
                 );
                 assert!(
@@ -792,20 +805,27 @@ mod tests {
 
     #[test]
     fn csp_is_exact_and_its_nonce_is_fresh() {
-        let nonces = [(); 2].map(|()| {
-            let Response { csp, body, .. } = respond("aero://newtab/", &Snapshot::default());
+        let pages = [
+            ("aero://history/", "", "img-src data:"),
+            ("aero://settings/", "script-src 'nonce-{}'; ", "img-src data:"),
+            ("aero://newtab/", "script-src 'nonce-{}'; ", "connect-src 'self'; img-src data: 'self'"),
+            ("aero://newtab/", "script-src 'nonce-{}'; ", "connect-src 'self'; img-src data: 'self'"),
+        ];
+        let nonces = pages.map(|(url, script, images)| {
+            let Response { csp, body, .. } = respond(url, &Snapshot::default());
             let nonce = body.split("<style nonce=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+            let script = script.replace("{}", &nonce);
             assert_eq!(
                 csp,
                 format!(
-                    "default-src 'none'; style-src 'nonce-{nonce}'; img-src data:; form-action 'self'; \
+                    "default-src 'none'; style-src 'nonce-{nonce}'; {script}{images}; form-action 'self'; \
                      base-uri 'none'; frame-ancestors 'none'"
                 )
             );
             assert!(nonce.len() == 32 && nonce.bytes().all(|b| b.is_ascii_hexdigit()));
             nonce
         });
-        assert_ne!(nonces[0], nonces[1]);
+        assert_ne!(nonces[2], nonces[3]);
     }
 
     #[test]
@@ -848,10 +868,18 @@ mod tests {
                     // Un seul script, celui d'AERO, là où un lien ne suffit pas.
                     let scripts = body.matches("<script nonce=").count();
                     assert_eq!(scripts, usize::from(is_live(page)), "{page:?}");
-                    assert_eq!(body.matches("<script").count(), scripts, "{page:?}");
+                    let home = page == Page::NewTab;
+                    let given = body.matches("<script type=\"application/json\"").count();
+                    assert_eq!(given, usize::from(home), "{page:?}");
+                    assert_eq!(body.matches("<script").count(), scripts + given, "{page:?}");
                     assert!(!body.contains("style="), "{page:?}");
                     // L'accueil contient ses sept étapes, montrées une à une.
-                    let titles = if page == Page::Welcome { 7 } else { 1 };
+                    let titles = match page {
+                        Page::Welcome => 7,
+                        // Un paysage : l'heure, les dossiers et leurs sites se présentent seuls.
+                        Page::NewTab => 0,
+                        _ => 1,
+                    };
                     assert_eq!(body.matches("<h1").count(), titles, "{page:?}");
                     assert_eq!(body.matches("<style").count(), 1, "{page:?}");
                 }
@@ -860,36 +888,8 @@ mod tests {
     }
 
     #[test]
-    fn new_tab_limits_its_lists_and_explains_empty_ones() {
-        let link = |n| Link {
-            title: format!("Page {n}"),
-            url: format!("https://site{n}.fr/"),
-            at: 0,
-        };
-        let links: Vec<Link> = (0..12).map(link).collect();
-        let full = body(
-            "aero://newtab/",
-            &Snapshot {
-                favorites: links.clone(),
-                history: links,
-                ..Default::default()
-            },
-        );
-        assert_eq!(
-            full.matches("<li>").count(),
-            VISIBLE_FAVORITES + VISIBLE_RECENTS
-        );
-        let empty = body("aero://newtab/", &Snapshot::default());
-        assert!(
-            empty.contains("Your favourite pages will appear here") && !empty.contains("Resume")
-        );
-    }
-
-    #[test]
     fn the_field_of_a_new_tab_lies_under_the_real_bar() {
         let page = body("aero://newtab/", &Snapshot::default());
-        let (top, height, most) = FIELD;
-        assert!(page.contains(&format!("--top:{top}px;--tall:{height}px;--most:{most}px")));
         // Les nombres d'une déclaration d'aero.css.
         let numbers = |rule: &str, name: &str| -> Vec<f32> {
             let rule = page.split_once(&format!("\n{rule} {{")).expect(rule).1;
@@ -898,8 +898,9 @@ mod tests {
             let value = value.split(';').next().unwrap().replace("px", "");
             value.split(' ').map(|n| n.parse().unwrap()).collect()
         };
+        assert_eq!(numbers(".search", "height"), [home::TALL]);
         // La loupe, puis le texte, là où les met la barre : le contrôle Windows a deux DIP de marge.
-        let bar = menu::field(Rect::new(0.0, 0.0, most, FIELD_ROW));
+        let bar = menu::field(Rect::new(0.0, 0.0, 640.0, FIELD_ROW));
         let left = numbers(".search", "padding")[3];
         assert!(page.contains("<svg width=\"20\" height=\"20\""));
         assert_eq!(
@@ -968,7 +969,8 @@ mod tests {
             let all = [finder].into_iter().chain(Finder::ALL);
             assert!(all.map(Command::SearchWith).eq(does(Page::NewTab, &data)));
             let body = body("aero://newtab/", &data);
-            assert_eq!(body.matches("aria-current=").count(), 1);
+            // Ses données le portent aussi, avec d'autres guillemets.
+            assert_eq!(body.matches("aria-current=\"").count(), 1);
             assert_eq!(
                 body.contains("class=\"search lit\""),
                 finder == Finder::Aero
@@ -1061,6 +1063,7 @@ mod tests {
                                 key: "essai".into(),
                                 favorites: links.to_vec(),
                                 history: links[3..].to_vec(),
+                                home: home::Landing::of(&State::new(2)),
                                 ..Snapshot::default()
                             };
                             data.options.finder = finder;
@@ -1143,6 +1146,7 @@ mod tests {
                     ]
                     .map(|(title, url)| Link { title: title.into(), url: url.into(), at: 0 })
                     .into(),
+                    home: home::Landing::of(&State::new(2)),
                     ..snapshot("Example", "https://example.org/")
                 };
                 let page = body(&page.url(), &data).replace("aero://welcome/", "");

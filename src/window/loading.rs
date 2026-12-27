@@ -15,6 +15,7 @@ use crate::ui::icons::Icon;
 use crate::ui::layout::Rect;
 use crate::ui::render::Gfx;
 use crate::ui::shell::Loading;
+use crate::ui::theme::Rgba;
 
 /// Côté de l'image d'un anneau : l'icône et la place de son lissage.
 const SIDE: f32 = 20.0;
@@ -70,7 +71,7 @@ impl Loader {
         let (on, root) = screen.composition();
         let restyled =
             (scale, wanted.ink, wanted.motion) != (self.scale, self.shown.ink, self.shown.motion);
-        let place = |line: Option<(Rect, f32)>| line.map(|(r, _)| r);
+        let look = |line: Option<(Rect, f32, Rgba)>| line.map(|(r, _, ink)| (r, ink));
         // SAFETY: objets de composition vivants, thread UI.
         unsafe {
             if restyled || wanted.rings.is_empty() {
@@ -85,15 +86,15 @@ impl Loader {
                 };
                 rings.place(on, &wanted, scale)?;
             }
-            if restyled || place(wanted.line) != place(self.shown.line) {
+            if restyled || look(wanted.line) != look(self.shown.line) {
                 if let Some((track, _)) = self.line.take() {
                     root.RemoveVisual(&track)?;
                 }
-                if let Some((r, _)) = wanted.line {
-                    self.line = Some(line(screen, gfx, r, &wanted, scale)?);
+                if let Some((r, _, ink)) = wanted.line {
+                    self.line = Some(line(screen, gfx, (r, ink), wanted.motion, scale)?);
                 }
             }
-            if let (Some((_, effect)), Some((_, opacity))) = (&self.line, wanted.line) {
+            if let (Some((_, effect)), Some((_, opacity, _))) = (&self.line, wanted.line) {
                 effect.SetOpacity2(opacity)?;
             }
             (self.shown, self.scale) = (wanted, scale);
@@ -167,14 +168,14 @@ impl Rings {
 fn line(
     screen: &Screen,
     gfx: &Gfx,
-    r: Rect,
-    wanted: &Loading,
+    (r, ink): (Rect, Rgba),
+    motion: bool,
     scale: f32,
 ) -> Result<(IDCompositionVisual, IDCompositionEffectGroup)> {
     let (on, root) = screen.composition();
-    let part = r.w * if wanted.motion { LINE_PART } else { 1.0 };
+    let part = r.w * if motion { LINE_PART } else { 1.0 };
     let picture = screen.picture(gfx, (part, r.h), scale, |c| {
-        c.fill(Rect::new(0.0, 0.0, part, r.h), wanted.ink);
+        c.fill(Rect::new(0.0, 0.0, part, r.h), ink);
     })?;
     // SAFETY: appels COM sur le thread UI, structures valides pendant chaque appel.
     unsafe {
@@ -185,7 +186,7 @@ fn line(
         let effect = on.CreateEffectGroup()?;
         track.SetEffect(&effect)?;
         segment.SetContent(&picture)?;
-        if wanted.motion {
+        if motion {
             let sweep = endless(on, -part * scale, r.w * scale, LINE_SWEEP)?;
             segment.SetOffsetX(&sweep)?;
         }

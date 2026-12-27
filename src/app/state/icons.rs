@@ -4,8 +4,8 @@ use super::*;
 use crate::navigation::icon_key;
 
 impl State {
-    /// Une icône par site, celles des favoris d'abord. Seulement les sites que `session` écrit : le
-    /// fichier des icônes n'apprend rien de plus que celui de la session.
+    /// Une icône par site, celles des favoris d'abord. Seulement les sites que `session`, l'accueil ou
+    /// l'historique écrivent : le fichier des icônes n'apprend rien de plus que les leurs.
     pub fn icons(&self) -> Vec<(String, Rc<Favicon>)> {
         let mut out: Vec<(String, Rc<Favicon>)> = Vec::new();
         let favorites = self.spaces.iter().flat_map(|s| &s.favorites);
@@ -24,11 +24,20 @@ impl State {
                 out.push((key, Rc::clone(icon)));
             }
         }
+        let known = self.known_icons();
+        let often = self.often();
+        for url in self.home.places.iter().flat_map(|p| &p.sites).chain(&often) {
+            let icon = known.get_key_value(&icon_key(url));
+            if let Some((key, icon)) = icon.filter(|(key, _)| out.iter().all(|(k, _)| k != *key)) {
+                out.push((key.clone(), Rc::clone(icon)));
+            }
+        }
         out
     }
 
-    /// Rend ces icônes aux onglets et aux favoris qui n'en ont pas.
+    /// Rend ces icônes aux onglets et aux favoris qui n'en ont pas, et à l'accueil.
     pub fn give_icons(&mut self, icons: &[(String, Rc<Favicon>)]) {
+        self.seen.extend(icons.iter().cloned());
         let give = |url: &str, slot: &mut Option<Rc<Favicon>>| {
             if slot.is_none() && is_web(url) {
                 let key = icon_key(url);

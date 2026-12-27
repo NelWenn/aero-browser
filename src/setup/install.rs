@@ -29,7 +29,7 @@ use crate::window::system;
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\AERO";
 const EXE: &str = "AERO.exe";
 /// Ce qu'AERO écrit dans son dossier de données. Le reste ne lui appartient pas.
-const DATA: [&str; 12] = [
+const DATA: [&str; 13] = [
     "profile",
     "logs",
     "update",
@@ -37,6 +37,7 @@ const DATA: [&str; 12] = [
     "session.txt",
     "history.txt",
     "bookmarks.txt",
+    "home.json",
     "icons.bin",
     "passwords.dat",
     "passwords.tmp",
