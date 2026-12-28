@@ -1,4 +1,4 @@
-//! Requêtes HTTPS d'AERO, par WinHTTP : mises à jour, prédictions, recherche et IA.
+//! Requêtes HTTPS d'AERO, par WinHTTP : mises à jour, prédictions, recherche, IA, météo et agendas.
 //!
 //! Rien n'est partagé avec les pages : ni cookie, ni identifiant. Un appel attend sa réponse, donc
 //! jamais sur le thread de l'interface.
@@ -6,6 +6,7 @@
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Networking::WinHttp::*;
 
@@ -36,6 +37,8 @@ pub struct Call<'a> {
     pub body: Option<&'a str>,
     /// Plus long silence accepté, en secondes ; 30 si rien n'est dit.
     pub patience: Option<i32>,
+    /// Plus longue lecture : un serveur qui répond goutte à goutte n'est jamais silencieux.
+    pub whole: Option<Duration>,
 }
 
 /// Une seule session : la connexion d'une prédiction sert à la suivante. Elle vit autant qu'AERO.
@@ -67,6 +70,7 @@ pub fn send(call: Call, mut each: impl FnMut(u32, &[u8]) -> bool) -> Option<u32>
     if !secure && host != "127.0.0.1" && !cfg!(debug_assertions) {
         return None;
     }
+    let began = Instant::now();
     let verb = wide(if call.body.is_some() { "POST" } else { "GET" });
     let (host, path, headers) = (wide(host), wide(&format!("/{path}")), wide(call.headers));
     let body = call.body.unwrap_or_default().as_bytes();
@@ -93,6 +97,14 @@ pub fn send(call: Call, mut each: impl FnMut(u32, &[u8]) -> bool) -> Option<u32>
         let option = WINHTTP_OPTION_DISABLE_FEATURE;
         if WinHttpSetOption(request.0, option, (&raw const off).cast(), 4) == 0 {
             return None;
+        }
+        // Le serveur d'iCloud compresse ses agendas même quand rien ne le demande. `gzip` seulement :
+        // WinHTTP échoue sur le `deflate` d'Open-Meteo. Les réponses qui s'écrivent mot à mot, elles,
+        // restent telles quelles.
+        if call.whole.is_some() {
+            let gzip = WINHTTP_DECOMPRESSION_FLAG_GZIP;
+            let option = WINHTTP_OPTION_DECOMPRESSION;
+            WinHttpSetOption(request.0, option, (&raw const gzip).cast(), 4);
         }
         let (head, length) = match call.headers {
             "" => (ptr::null(), 0),
@@ -133,7 +145,8 @@ pub fn send(call: Call, mut each: impl FnMut(u32, &[u8]) -> bool) -> Option<u32>
             if read == 0 {
                 return Some(code);
             }
-            if !each(code, &buffer[..read as usize]) {
+            let late = call.whole.is_some_and(|most| began.elapsed() > most);
+            if late || !each(code, &buffer[..read as usize]) {
                 return None;
             }
         }

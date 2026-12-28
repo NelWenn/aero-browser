@@ -559,7 +559,12 @@ impl Canvas<'_> {
             let property = D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32;
             let _ = drawing.SetValue(property, D2D1_PROPERTY_TYPE_FLOAT, &sigma);
             let layer = D2D1_LAYER_PARAMETERS1 {
-                contentBounds: D2D_RECT_F { left: -1e6, top: -1e6, right: 1e6, bottom: 1e6 },
+                contentBounds: D2D_RECT_F {
+                    left: -1e6,
+                    top: -1e6,
+                    right: 1e6,
+                    bottom: 1e6,
+                },
                 maskTransform: Matrix3x2::identity(),
                 opacity,
                 ..Default::default()
@@ -967,9 +972,8 @@ impl Canvas<'_> {
     // ponytail: l'opacité s'applique à chaque couche, celles du dessous transparaissent donc un peu
     // dans un onglet endormi ; `PushLayer` si cela se remarque.
     fn logo(&self, logo: &Logo, r: Rect) {
-        let fit = Matrix3x2::scale(r.w / 24.0, r.h / 24.0)
-            * Matrix3x2::translation(r.x, r.y)
-            * self.base;
+        let fit =
+            Matrix3x2::scale(r.w / 24.0, r.h / 24.0) * Matrix3x2::translation(r.x, r.y) * self.base;
         // SAFETY: géométries fermées ; la transformation de base est rétablie ensuite.
         unsafe {
             self.target.SetTransform(&fit);

@@ -10,8 +10,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use cef::*;
 
 use crate::log_warn;
-use crate::navigation::is_internal_scheme;
-use crate::pages::{self, Snapshot};
+use crate::navigation::{Page, is_internal_scheme, parse_internal};
+use crate::pages::{self, Snapshot, actions};
+
+use super::handler::Asked;
 
 pub const SCHEME: &str = "aero";
 const HTML: &str = "text/html";
@@ -41,9 +43,11 @@ pub fn register(registrar: Option<&mut SchemeRegistrar>) {
     }
 }
 
-pub fn install(pages: Pages) {
+/// Sert les pages d'AERO aux navigateurs de ce contexte.
+pub fn install(context: &RequestContext, pages: Pages) {
     let mut factory = AeroSchemeFactory::new(pages);
-    register_scheme_handler_factory(Some(&CefString::from(SCHEME)), None, Some(&mut factory));
+    let scheme = CefString::from(SCHEME);
+    context.register_scheme_handler_factory(Some(&scheme), None, Some(&mut factory));
 }
 
 wrap_scheme_handler_factory! {
@@ -54,8 +58,8 @@ wrap_scheme_handler_factory! {
     impl SchemeHandlerFactory {
         fn create(
             &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
             _scheme_name: Option<&CefString>,
             request: Option<&mut Request>,
         ) -> Option<ResourceHandler> {
@@ -66,6 +70,15 @@ wrap_scheme_handler_factory! {
             }
             let kind = request.resource_type();
             let nothing = || "default-src 'none'".to_string();
+            // Le script de l'accueil demande quelque chose : la même vérification que pour un lien suit (`Asked`).
+            let asks = |(page, query): (Page, Option<&str>)| page == Page::NewTab && query.is_some_and(actions::is_action);
+            if let (ResourceType::XHR, true) = (kind, parse_internal(&url).is_some_and(asks)) {
+                let own = |f: &&mut Frame| f.is_main() == 1 && is_internal_scheme(&CefString::from(&f.url()).to_string());
+                if let (Some(browser), Some(_)) = (browser, frame.filter(own)) {
+                    post_task(ThreadId::UI, Some(&mut Asked::new(browser.identifier(), url)));
+                }
+                return Some(answer(204, HTML, Vec::new(), Cow::default()));
+            }
             // Lues par le script de la page (XHR), ou montrées par une balise.
             let image = [ResourceType::XHR, ResourceType::IMAGE].contains(&kind);
             let image = image.then(|| pages::home::image(&url)).flatten();
@@ -79,16 +92,39 @@ wrap_scheme_handler_factory! {
                 log_warn!("internal_resource_blocked", kind = kind.get_raw());
                 (403, HTML, nothing(), Cow::default())
             };
-            Some(AeroResource::new(status, mime, csp, body, Arc::new(Mutex::new(0))))
+            let headers = [
+                ("Content-Security-Policy", csp),
+                ("X-Content-Type-Options", "nosniff".into()),
+                ("Cache-Control", "no-store".into()),
+                ("Referrer-Policy", "no-referrer".into()),
+                ("Cross-Origin-Resource-Policy", "same-origin".into()),
+            ];
+            Some(answer(status, mime, headers.into(), body))
         }
     }
+}
+
+type Headers = Vec<(&'static str, String)>;
+
+fn answer(status: i32, mime: &str, headers: Headers, body: Cow<'static, [u8]>) -> ResourceHandler {
+    AeroResource::new(status, mime.into(), headers, body, Arc::new(Mutex::new(0)))
+}
+
+/// Donne ce contenu à une page, à la place d'une demande bloquée. N'importe quel site peut le lire :
+/// il ne contient rien.
+pub fn stand_in(mime: &str, body: &[u8]) -> ResourceHandler {
+    let headers = vec![
+        ("Access-Control-Allow-Origin", "*".into()),
+        ("Cross-Origin-Resource-Policy", "cross-origin".into()),
+    ];
+    answer(200, mime, headers, Cow::Owned(body.to_vec()))
 }
 
 wrap_resource_handler! {
     struct AeroResource {
         status: i32,
-        mime: &'static str,
-        csp: String,
+        mime: String,
+        headers: Headers,
         body: Cow<'static, [u8]>,
         offset: Arc<Mutex<usize>>,
     }
@@ -114,18 +150,13 @@ wrap_resource_handler! {
         ) {
             let Some(response) = response else { return };
             response.set_status(self.status);
-            response.set_mime_type(Some(&CefString::from(self.mime)));
+            response.set_mime_type(Some(&CefString::from(self.mime.as_str())));
             if self.mime == HTML {
                 response.set_charset(Some(&CefString::from("utf-8")));
             }
-            for (name, value) in [
-                ("Content-Security-Policy", self.csp.as_str()),
-                ("X-Content-Type-Options", "nosniff"),
-                ("Cache-Control", "no-store"),
-                ("Referrer-Policy", "no-referrer"),
-                ("Cross-Origin-Resource-Policy", "same-origin"),
-            ] {
-                response.set_header_by_name(Some(&CefString::from(name)), Some(&CefString::from(value)), 1);
+            for (name, value) in &self.headers {
+                let [name, value] = [*name, value.as_str()].map(CefString::from);
+                response.set_header_by_name(Some(&name), Some(&value), 1);
             }
             if let Some(length) = response_length {
                 *length = self.body.len() as i64;

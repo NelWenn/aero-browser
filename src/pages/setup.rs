@@ -35,7 +35,10 @@ pub fn setting<'a>(
     for (value, label, on) in choices {
         let current = if on { " aria-current=\"true\"" } else { "" };
         let href = href(&data.key, action, value);
-        let _ = write!(out, "<a role=\"button\" href=\"{href}\"{current}>{label}</a>");
+        let _ = write!(
+            out,
+            "<a role=\"button\" href=\"{href}\"{current}>{label}</a>"
+        );
     }
     row(name, &format!("set-{action}"), help, &(out + "</div>"))
 }
@@ -58,26 +61,49 @@ fn slider(data: &Snapshot, (name, help): (&str, &str), action: &str, value: u8) 
 /// Couleur de l'interface : celle de l'espace, une des six d'AERO, ou une autre.
 fn colours(data: &Snapshot) -> String {
     let accent = data.options.look.accent;
-    let mut out = String::from("<div class=\"swatches\" role=\"group\" aria-labelledby=\"set-accent\">");
+    let mut out =
+        String::from("<div class=\"swatches\" role=\"group\" aria-labelledby=\"set-accent\">");
     let link = |value: &str, label: &str, on: bool, inside: &str| {
         let current = if on { " aria-current=\"true\"" } else { "" };
         let href = href(&data.key, "accent", value);
-        format!("<a role=\"button\" title=\"{label}\" aria-label=\"{label}\" href=\"{href}\"{current}>{inside}</a>")
+        format!(
+            "<a role=\"button\" title=\"{label}\" aria-label=\"{label}\" href=\"{href}\"{current}>{inside}</a>"
+        )
     };
     let dot = |fill: &str| {
-        format!("<svg width=\"22\" height=\"22\" viewBox=\"0 0 22 22\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"11\" fill=\"{fill}\"/></svg>")
+        format!(
+            "<svg width=\"22\" height=\"22\" viewBox=\"0 0 22 22\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"11\" fill=\"{fill}\"/></svg>"
+        )
     };
-    out += &link("space", "Colour of the space", accent.is_none(), &Icon::Layers.svg(20));
+    out += &link(
+        "space",
+        "Colour of the space",
+        accent.is_none(),
+        &Icon::Layers.svg(20),
+    );
     for color in WorkspaceColor::ALL {
         let hex = color.color(false).hex();
         let on = accent == Some(hex);
-        out += &link(&format!("{hex:06X}"), color.label(), on, &dot(&format!("#{hex:06X}")));
+        out += &link(
+            &format!("{hex:06X}"),
+            color.label(),
+            on,
+            &dot(&format!("#{hex:06X}")),
+        );
     }
-    let own = accent.filter(|hex| WorkspaceColor::ALL.iter().all(|c| c.color(false).hex() != *hex));
+    let own = accent.filter(|hex| {
+        WorkspaceColor::ALL
+            .iter()
+            .all(|c| c.color(false).hex() != *hex)
+    });
     let _ = write!(
         out,
         "<label title=\"Any colour\"{}><input type=\"color\" aria-label=\"Any colour\" value=\"#{:06x}\" data-do=\"{}\"></label></div>",
-        if own.is_some() { " aria-current=\"true\"" } else { "" },
+        if own.is_some() {
+            " aria-current=\"true\""
+        } else {
+            ""
+        },
         own.unwrap_or(0x2E63E7),
         live(&data.key, "accent")
     );
@@ -92,7 +118,10 @@ fn colours(data: &Snapshot) -> String {
 /// Thème, transparence, grain, densité : repris par l'accueil.
 pub fn finish(data: &Snapshot) -> String {
     let look = data.options.look;
-    let density = [("0", "Comfortable", !look.compact), ("1", "Compact", look.compact)];
+    let density = [
+        ("0", "Comfortable", !look.compact),
+        ("1", "Compact", look.compact),
+    ];
     [
         setting(
             data,
@@ -106,8 +135,18 @@ pub fn finish(data: &Snapshot) -> String {
             "clarity",
             look.clarity,
         ),
-        slider(data, ("Grain", "A fine texture on the window."), "grain", look.grain),
-        setting(data, ("Density", "Height of the rows in the sidebar."), "compact", density),
+        slider(
+            data,
+            ("Grain", "A fine texture on the window."),
+            "grain",
+            look.grain,
+        ),
+        setting(
+            data,
+            ("Density", "Height of the rows in the sidebar."),
+            "compact",
+            density,
+        ),
     ]
     .concat()
 }
@@ -126,7 +165,10 @@ fn program(icon: &str) -> String {
     if icon.is_empty() {
         return Icon::Globe.svg(20);
     }
-    format!("<img src=\"{}\" width=\"32\" height=\"32\" alt=\"\">", escape_html(icon))
+    format!(
+        "<img src=\"{}\" width=\"32\" height=\"32\" alt=\"\">",
+        escape_html(icon)
+    )
 }
 
 /// Navigateurs trouvés, chacun avec son bouton.
@@ -140,11 +182,23 @@ pub fn sources(data: &Snapshot) -> String {
         let browser = source.profile.browser;
         let mut name = browser.name().to_string();
         if several(source) {
-            let _ = write!(name, " <span class=\"host\" translate=\"no\">{}</span>", escape_html(&source.profile.name));
+            let _ = write!(
+                name,
+                " <span class=\"host\" translate=\"no\">{}</span>",
+                escape_html(&source.profile.name)
+            );
         }
         // Plusieurs boutons « Import » se suivent : le lecteur d'écran dit de quel navigateur.
         let act = |label: &'static str, told: &'static str| {
-            let who = format!("{} {}", browser.name(), if several(source) { &source.profile.name } else { "" });
+            let who = format!(
+                "{} {}",
+                browser.name(),
+                if several(source) {
+                    &source.profile.name
+                } else {
+                    ""
+                }
+            );
             format!(
                 "<a class=\"button\" role=\"button\" translate=\"no\" aria-label=\"{}\" href=\"{}\">{}</a>",
                 data.say(told, &[&escape_html(who.trim_end())]),
@@ -206,7 +260,10 @@ pub fn updates(data: &Snapshot) -> String {
     let act = |value: &str, label: &str| button(data, "", ("update", value), label);
     let current = env!("CARGO_PKG_VERSION");
     let (help, control) = match &data.update {
-        Status::Idle => (format!("This is version {current}."), act("check", "Check now")),
+        Status::Idle => (
+            format!("This is version {current}."),
+            act("check", "Check now"),
+        ),
         Status::Unmanaged => (
             format!("This is version {current}, built from source: it can’t update itself."),
             String::new(),
@@ -222,7 +279,9 @@ pub fn updates(data: &Snapshot) -> String {
         ),
         Status::Fetching(version, percent) => (
             format!("Downloading version {}…", escape_html(version)),
-            format!("<progress max=\"100\" value=\"{percent}\" aria-label=\"Download\"></progress>"),
+            format!(
+                "<progress max=\"100\" value=\"{percent}\" aria-label=\"Download\"></progress>"
+            ),
         ),
         Status::Ready(version) => (
             format!(
@@ -299,7 +358,9 @@ fn account(data: &Snapshot) -> String {
     let google = button(data, "", ("link", "google"), "Continue with Google");
     let (state, control) = match data.desk.mind {
         Mind::Missing => (
-            format!("Free with your own {name} account: up to 50 questions a day, no card, 18 and over."),
+            format!(
+                "Free with your own {name} account: up to 50 questions a day, no card, 18 and over."
+            ),
             google + &act("link", "GitHub or email"),
         ),
         Mind::Linking => (
@@ -338,6 +399,62 @@ fn chatgpt(data: &Snapshot) -> String {
     row("ChatGPT", "set-chatgpt", help, &control)
 }
 
+/// Ce qu'AERO retire des pages et refuse d'ouvrir, puis les sites laissés tels quels.
+fn protection(data: &Snapshot) -> [String; 4] {
+    let options = data.options;
+    let mut sites = String::from("<div class=\"sites\">");
+    for site in &data.spared {
+        let label = data.say("Protect {} again", &[&escape_html(site)]);
+        let _ = write!(
+            sites,
+            "<a class=\"button\" translate=\"no\" role=\"button\" aria-label=\"{label}\" title=\"{label}\" href=\"{}\">{}{}</a>",
+            href(&data.key, "protect", site),
+            escape_html(site),
+            Icon::X.svg(14)
+        );
+    }
+    sites += if data.spared.is_empty() {
+        "<p>None</p></div>"
+    } else {
+        "</div>"
+    };
+    [
+        setting(
+            data,
+            (
+                "Block ads and trackers",
+                "Pages carry less, and fewer companies follow you from one site to the next.",
+            ),
+            "ads",
+            switch(options.ads),
+        ),
+        setting(
+            data,
+            (
+                "Block cookies from other sites",
+                "The site you visit keeps its own. The ads and buttons placed on it don’t get theirs.",
+            ),
+            "cookies",
+            switch(options.cookies),
+        ),
+        setting(
+            data,
+            (
+                "Warn about dangerous sites",
+                "AERO compares each address, on this PC, with public lists of sites known to steal passwords or trick people. No list knows them all.",
+            ),
+            "danger",
+            switch(options.danger),
+        ),
+        row(
+            "Sites left alone",
+            "",
+            "Ads and other sites’ cookies are allowed there. To add one, open it and click the icon before its address.",
+            &sites,
+        ),
+    ]
+}
+
 pub fn settings(data: &Snapshot) -> String {
     let options = data.options;
     let section = |name: &str, settings: &[String]| {
@@ -347,9 +464,17 @@ pub fn settings(data: &Snapshot) -> String {
         )
     };
     let link = |name: &str, help: &str, url: String, label: &str| {
-        row(name, "", help, &format!("<a class=\"button\" href=\"{url}\">{label}</a>"))
+        row(
+            name,
+            "",
+            help,
+            &format!("<a class=\"button\" href=\"{url}\">{label}</a>"),
+        )
     };
-    let folder = data.say("Otherwise, AERO saves to {}.", &[&escape_html(&data.folder)]);
+    let folder = data.say(
+        "Otherwise, AERO saves to {}.",
+        &[&escape_html(&data.folder)],
+    );
     let folder = format!("<span translate=\"no\">{folder}</span>");
     let content = [
         section(
@@ -358,7 +483,7 @@ pub fn settings(data: &Snapshot) -> String {
                 data,
                 (
                     "Mode",
-                    "Cruise is animated, and recent tabs come back at once. Glide is for playing: no animation or transparency, and a tab left for a minute is unloaded, unless it plays sound or holds something you typed. It saves the most once AERO has restarted.",
+                    "Cruise is animated, and recent tabs come back at once. Glide is for playing: no animation or transparency, and a tab left for a minute is unloaded, unless it plays sound, shows a game or a drawing, or holds something you typed. It saves the most once AERO has restarted.",
                 ),
                 "flight",
                 Flight::ALL.map(|f| (f.key(), f.label(), f == options.flight)),
@@ -395,6 +520,7 @@ pub fn settings(data: &Snapshot) -> String {
                 "Open",
             )],
         ),
+        section("Protection", &protection(data)),
         section(
             "Start-up and privacy",
             &[
@@ -416,6 +542,12 @@ pub fn settings(data: &Snapshot) -> String {
                     ),
                     "history",
                     switch(options.history),
+                ),
+                link(
+                    "Site data",
+                    "Cookies, sign-ins and files that sites keep on this PC.",
+                    href(&data.key, "erase-sites", ""),
+                    "Erase",
                 ),
             ],
         ),

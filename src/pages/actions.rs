@@ -7,11 +7,13 @@
 use crate::ai::{self, CHATGPT, Finder};
 use crate::app::home::{Home, address};
 use crate::app::state::{Command, Flight, Handling, Named, Options, SidebarMode, Updates};
+use crate::app::weather::{City, MAX_NAME};
+use crate::json::Json;
 use crate::lang::Language;
-use crate::update::Act as Update;
-use crate::navigation::{Engine, percent_encode, query_param};
+use crate::navigation::{Engine, is_web, percent_encode, query_param};
 use crate::ui::theme::{Look, Sky, ThemeMode, parse_hex, rgb};
-use crate::vault::Act;
+use crate::update::Act as Update;
+use crate::vault::{Act, Secret};
 
 /// Question la plus longue, en caractères.
 pub const LONGEST: usize = 4000;
@@ -89,6 +91,18 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
         "hide" => Some(Command::HideSite(address(&value)?)),
         "unhide" => Some(Command::UnhideSites),
         "sky" => Some(Command::Sky(sky(&value)?)),
+        "city-find" => {
+            let name = value.trim();
+            let fits = (1..=MAX_NAME).contains(&name.chars().count());
+            (fits && !name.contains(char::is_control)).then(|| Command::FindCity(name.into()))
+        }
+        "city" => Some(Command::SetCity(match value.as_str() {
+            "" => None,
+            city => Some(City::read(&Json::parse(city)?)?),
+        })),
+        // Le modèle dit à la page ce qui n'y va pas.
+        "calendar-add" => Some(Command::AddCalendar(Secret::from(value))),
+        "calendar-drop" => Some(Command::DropCalendar(id()?)),
         "chatgpt" => Some(Command::OpenInNewTab(CHATGPT.into())),
         "say" => {
             // Un formulaire envoie chaque retour à la ligne en deux caractères ; le champ en compte un.
@@ -137,6 +151,18 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
             ..options.look
         }),
         "ask" => Some(Command::SetOptions(Options { ask: on, ..options })),
+        "ads" => Some(Command::SetOptions(Options { ads: on, ..options })),
+        "cookies" => Some(Command::SetOptions(Options {
+            cookies: on,
+            ..options
+        })),
+        "danger" => Some(Command::SetOptions(Options {
+            danger: on,
+            ..options
+        })),
+        "protect" => Some(Command::Protect(value, true)),
+        "risk" => is_web(&value).then_some(Command::Risk(value)),
+        "erase-sites" => Some(Command::AskErase),
         "forget" => Some(Command::ForgetVisit(value)),
         "clear" => Some(Command::ClearHistory),
         "star" => Some(Command::AddFavorite(value)),
@@ -191,10 +217,22 @@ pub fn command(query: &str, key: &str, options: Options) -> Option<Command> {
 /// Ciel décrit par la page Nouvel onglet : neuf couleurs `rrggbb` collées, celles des deux coins du
 /// bas, puis `-1` si le texte posé sur le ciel est blanc, `-0` sinon.
 fn sky(value: &str) -> Option<Sky> {
-    let (tones, light) = value.split_once('-')?;
-    let plain = tones.len() == 66 && tones.bytes().all(|b| b.is_ascii_hexdigit());
+    let (tones, rest) = value.split_once('-')?;
+    let (light, glass) = rest
+        .split_once('-')
+        .map_or((rest, None), |(l, g)| (l, Some(g)));
+    let plain =
+        |text: &str, n: usize| text.len() == n && text.bytes().all(|b| b.is_ascii_hexdigit());
     let tone = |i: usize| parse_hex(&tones[i * 6..][..6]).map_or(Default::default(), rgb);
-    (plain && matches!(light, "0" | "1")).then(|| Sky {
+    let glass = match glass {
+        Some(g) if plain(g, 7) && g.ends_with(['0', '1']) => {
+            Some((rgb(parse_hex(&g[..6])?), g.ends_with('1')))
+        }
+        Some(_) => return None,
+        None => None,
+    };
+    (plain(tones, 66) && matches!(light, "0" | "1")).then(|| Sky {
+        glass,
         tones: std::array::from_fn(tone),
         feet: [tone(9), tone(10)],
         light: light == "1",
@@ -253,13 +291,30 @@ mod tests {
                 ..options
             }))
         );
-        assert_eq!((run("accent", "red;}"), run("language", "de")), (None, None));
+        assert_eq!(
+            (run("accent", "red;}"), run("language", "de")),
+            (None, None)
+        );
         assert_eq!((run("open", "x"), run("inconnu", "1")), (None, None));
+        assert_eq!(
+            (run("risk", "javascript:1"), run("risk", "aero://settings/")),
+            (None, None)
+        );
+        assert_eq!(
+            run("risk", "http://a.fr/"),
+            Some(Command::Risk("http://a.fr/".into()))
+        );
         assert_eq!(run("close-chat", ""), Some(Command::ToggleAssistant));
         assert_eq!(run("type", "é"), Some(Command::Type("é".into())));
         let long = "a".repeat(65);
-        assert_eq!((run("type", &long), run("type", "a\u{1b}"), run("type", "")), (None, None, None));
-        assert_eq!(run("star", "figma.com"), Some(Command::AddFavorite("figma.com".into())));
+        assert_eq!(
+            (run("type", &long), run("type", "a\u{1b}"), run("type", "")),
+            (None, None, None)
+        );
+        assert_eq!(
+            run("star", "figma.com"),
+            Some(Command::AddFavorite("figma.com".into()))
+        );
         assert_eq!(run("unhide", ""), Some(Command::UnhideSites));
         assert_eq!(
             run("hide", "https://a.fr/"),
@@ -267,15 +322,75 @@ mod tests {
         );
         assert_eq!((run("hide", "javascript:1"), run("hide", "")), (None, None));
         let home = Home::default();
-        assert_eq!((run("home", "3 {}"), run("home", ""), run("home", &home.json())), (None, None, None));
-        assert_eq!(run("home", &format!("3 {}", home.json())), Some(Command::SetHome(home, 3)));
+        assert_eq!(
+            (
+                run("home", "3 {}"),
+                run("home", ""),
+                run("home", &home.json())
+            ),
+            (None, None, None)
+        );
+        assert_eq!(
+            run("home", &format!("3 {}", home.json())),
+            Some(Command::SetHome(home, 3))
+        );
+        let found =
+            Json::parse("{\"name\":\"Lyon\",\"lat\":45.764,\"lon\":4.8357,\"country\":\"France\"}")
+                .unwrap();
+        let sent = "{\"name\":\"Lyon\",\"lat\":45.76,\"lon\":4.84}";
+        assert_eq!(
+            run("city", sent),
+            Some(Command::SetCity(City::read(&found)))
+        );
+        assert_eq!(run("city", ""), Some(Command::SetCity(None)));
+        assert_eq!(
+            run("city-find", " Saint-Étienne "),
+            Some(Command::FindCity("Saint-Étienne".into()))
+        );
+        for (action, value) in [
+            ("city", "null"),
+            ("city", "Lyon"),
+            ("city-find", " "),
+            ("city-find", "a\nb"),
+            ("calendar-drop", "-1"),
+        ] {
+            assert_eq!(run(action, value), None, "{action} {value}");
+        }
+        assert_eq!(run("city-find", &"é".repeat(MAX_NAME + 1)), None);
+        let typed = "webcal://a.fr/a.ics?x=1&y=2";
+        assert_eq!(
+            run("calendar-add", typed),
+            Some(Command::AddCalendar(Secret::from(typed.to_string())))
+        );
+        assert_eq!(run("calendar-drop", "7"), Some(Command::DropCalendar(7)));
         let tones = "0a1b2c".repeat(8) + "FFFFFF" + "102030405060";
         let Some(Command::Sky(sky)) = run("sky", &format!("{tones}-1")) else {
             panic!("ciel refusé");
         };
-        assert_eq!((sky.tones[0].hex(), sky.tones[8].hex(), sky.light), (0x0A1B2C, 0xFFFFFF, true));
+        assert_eq!(
+            (sky.tones[0].hex(), sky.tones[8].hex(), sky.light),
+            (0x0A1B2C, 0xFFFFFF, true)
+        );
         assert_eq!(sky.feet.map(Rgba::hex), [0x102030, 0x405060]);
-        for bad in ["", "-1", &tones, &tones[6..], &format!("{tones}-2"), &format!("{tones}00-1")] {
+        assert_eq!(sky.glass, None);
+        // Le verre du champ : sa couleur, puis s'il est sombre.
+        let glass = |end: &str| match run("sky", &format!("{tones}-0{end}")) {
+            Some(Command::Sky(sky)) => sky.glass.map(|(color, dark)| (color.hex(), dark)),
+            _ => None,
+        };
+        assert_eq!(glass("-a1b2c31"), Some((0xA1B2C3, true)));
+        assert_eq!(glass("-a1b2c30"), Some((0xA1B2C3, false)));
+        for bad in ["-", "-a1b2c3", "-a1b2cz1", "-é1b2c1"] {
+            assert_eq!(run("sky", &format!("{tones}-0{bad}")), None, "{bad}");
+        }
+        for bad in [
+            "",
+            "-1",
+            &tones,
+            &tones[6..],
+            &format!("{tones}-2"),
+            &format!("{tones}00-1"),
+        ] {
             assert_eq!(run("sky", bad), None, "{bad}");
         }
         assert_eq!(run("sky", &format!("{}é-1", "0".repeat(64))), None);

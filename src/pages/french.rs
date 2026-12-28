@@ -294,6 +294,10 @@ pub static WORDS: &[(&str, &str)] = &[
         "Your passwords couldn’t be saved",
         "Vos mots de passe n’ont pas pu être enregistrés",
     ),
+    (
+        "Your calendars couldn’t be saved",
+        "Vos agendas n’ont pas pu être enregistrés",
+    ),
     ("Passwords replaced", "Mots de passe remplacés"),
     ("File deleted", "Fichier supprimé"),
     (
@@ -321,7 +325,10 @@ pub static WORDS: &[(&str, &str)] = &[
     ("Suggestions", "Suggestions"),
     // Langue.
     ("Language", "Langue"),
-    ("“Automatic” follows Windows.", "«\u{A0}Automatique\u{A0}» suit la langue de Windows."),
+    (
+        "“Automatic” follows Windows.",
+        "«\u{A0}Automatique\u{A0}» suit la langue de Windows.",
+    ),
     // Titres des pages.
     ("New tab", "Nouvel onglet"),
     ("Favourites", "Favoris"),
@@ -335,7 +342,10 @@ pub static WORDS: &[(&str, &str)] = &[
     ("Assistant", "Assistant"),
     ("Page unavailable", "Page indisponible"),
     // Nouvel onglet, favoris.
-    ("Search or enter an address", "Rechercher ou saisir une adresse"),
+    (
+        "Search or enter an address",
+        "Rechercher ou saisir une adresse",
+    ),
     ("Often opened", "Souvent ouverts"),
     ("Customise", "Personnaliser"),
     ("Done", "Terminé"),
@@ -352,7 +362,10 @@ pub static WORDS: &[(&str, &str)] = &[
     ("Where you left off", "Là où vous étiez"),
     ("Always at the same place", "Toujours au même endroit"),
     ("Often-opened sites", "Sites souvent ouverts"),
-    ("Show the hidden sites again", "Montrer à nouveau les sites masqués"),
+    (
+        "Show the hidden sites again",
+        "Montrer à nouveau les sites masqués",
+    ),
     ("Address of a site", "Adresse d’un site"),
     ("Add", "Ajouter"),
     ("Add a site to {}", "Ajouter un site à {}"),
@@ -368,6 +381,116 @@ pub static WORDS: &[(&str, &str)] = &[
         "Vos sites favoris apparaîtront ici. Personnaliser permet d’en ajouter.",
     ),
     ("That address isn’t valid", "Cette adresse n’est pas valide"),
+    // Nouvel onglet, météo et agenda.
+    ("Landscape", "Paysage"),
+    ("Coast", "Côte"),
+    ("Rooftops", "Toits"),
+    ("Forest", "Forêt"),
+    ("Peaks", "Sommets"),
+    ("Sky", "Ciel"),
+    ("Follows the time", "Suit l’heure"),
+    ("Follows the appearance", "Suit l’apparence"),
+    ("Widgets", "Widgets"),
+    ("Weather", "Météo"),
+    ("Clear sky", "Ciel dégagé"),
+    ("Mostly clear", "Plutôt dégagé"),
+    ("Partly cloudy", "Éclaircies"),
+    ("Overcast", "Couvert"),
+    ("Fog", "Brouillard"),
+    ("Drizzle", "Bruine"),
+    ("Light rain", "Pluie faible"),
+    ("Rain", "Pluie"),
+    ("Heavy rain", "Forte pluie"),
+    ("Freezing rain", "Pluie verglaçante"),
+    ("Light snow", "Neige faible"),
+    ("Snow", "Neige"),
+    ("Heavy snow", "Forte neige"),
+    ("Showers", "Averses"),
+    ("Heavy showers", "Fortes averses"),
+    ("Snow showers", "Averses de neige"),
+    ("Thunderstorm", "Orage"),
+    ("feels like {}", "ressenti {}"),
+    ("wind {} km/h", "vent {} km/h"),
+    (
+        "Next 24 hours, from {} to {}",
+        "Les 24 prochaines heures, de {} à {}",
+    ),
+    ("Search for a city", "Rechercher une ville"),
+    ("Cities", "Villes"),
+    ("Choose a city", "Choisir une ville"),
+    ("Change the city", "Changer de ville"),
+    ("No city by that name", "Aucune ville de ce nom"),
+    (
+        "Open-Meteo didn’t answer. Check your connection.",
+        "Open-Meteo n’a pas répondu. Vérifiez votre connexion.",
+    ),
+    (
+        "AERO asks Open-Meteo, a free weather service, for the city you type here, then for the weather around it.",
+        "AERO demande à Open-Meteo, un service météo gratuit, la ville que vous écrivez ici, puis le temps qu’il fait autour.",
+    ),
+    ("Asking…", "Un instant…"),
+    ("Asking for the weather…", "AERO demande la météo…"),
+    ("Not available right now", "Indisponible pour l’instant"),
+    (
+        "The weather isn’t available right now. AERO will try again.",
+        "La météo est indisponible pour l’instant. AERO réessaiera.",
+    ),
+    (
+        "Weather data by Open-Meteo.com",
+        "Données météo d’Open-Meteo.com",
+    ),
+    ("Calendar", "Agenda"),
+    ("Calendars", "Agendas"),
+    ("Add yours", "Ajoutez le vôtre"),
+    ("Tomorrow", "Demain"),
+    ("All day", "Toute la journée"),
+    ("Until {}", "Jusqu’à {}"),
+    ("in {} min", "dans {} min"),
+    ("Next event", "Prochain événement"),
+    ("Untitled", "Sans titre"),
+    ("Nothing planned", "Rien de prévu"),
+    ("Nothing planned that day", "Rien de prévu ce jour-là"),
+    ("In the next two weeks", "D’ici deux semaines"),
+    ("Previous month", "Mois précédent"),
+    ("Next month", "Mois suivant"),
+    ("Not answering", "Ne répond pas"),
+    (
+        "Paste the address of a calendar",
+        "Collez l’adresse d’un agenda",
+    ),
+    (
+        "That isn’t the address of a calendar",
+        "Ce n’est pas l’adresse d’un agenda",
+    ),
+    (
+        "This calendar is too large for AERO.",
+        "Cet agenda est trop gros pour AERO.",
+    ),
+    (
+        "This calendar didn’t answer. Check your connection.",
+        "Cet agenda n’a pas répondu. Vérifiez votre connexion.",
+    ),
+    ("This calendar is already here.", "Cet agenda est déjà là."),
+    (
+        "You already have as many calendars as AERO can show.",
+        "Vous avez déjà autant d’agendas qu’AERO peut en montrer.",
+    ),
+    (
+        "In Google Calendar on a computer, open the settings of your calendar and copy its “Secret address in iCal format”.",
+        "Dans Google Agenda, sur un ordinateur, ouvrez les paramètres de votre agenda et copiez son «\u{A0}adresse secrète au format iCal\u{A0}».",
+    ),
+    (
+        "In the Calendar app, share your calendar, turn on “Public calendar” and copy the link. Anyone who has that link can read the calendar.",
+        "Dans l’app Calendrier, partagez votre calendrier, activez «\u{A0}Calendrier public\u{A0}» et copiez le lien. Toute personne qui a ce lien peut lire le calendrier.",
+    ),
+    (
+        "AERO keeps this address encrypted on this computer, and only reads the calendar.",
+        "AERO garde cette adresse chiffrée sur cet ordinateur, et ne fait que lire l’agenda.",
+    ),
+    (
+        "Hide the titles on the home page",
+        "Masquer les titres sur l’accueil",
+    ),
     (
         "Your favourite pages will appear here",
         "Vos pages favorites apparaîtront ici",
@@ -454,11 +577,14 @@ pub static WORDS: &[(&str, &str)] = &[
     ("Interrupted", "Interrompu"),
     ("download", "téléchargement"),
     // Paramètres.
-    ("Every choice applies straight away.", "Chaque choix s’applique aussitôt."),
+    (
+        "Every choice applies straight away.",
+        "Chaque choix s’applique aussitôt.",
+    ),
     ("Performance", "Performances"),
     (
-        "Cruise is animated, and recent tabs come back at once. Glide is for playing: no animation or transparency, and a tab left for a minute is unloaded, unless it plays sound or holds something you typed. It saves the most once AERO has restarted.",
-        "Cruise est animé, et les onglets récents reviennent aussitôt. Glide est fait pour jouer\u{A0}: ni animation ni transparence, et un onglet quitté depuis une minute est déchargé, sauf s’il joue du son ou contient un texte que vous avez saisi. Le gain est complet après un redémarrage d’AERO.",
+        "Cruise is animated, and recent tabs come back at once. Glide is for playing: no animation or transparency, and a tab left for a minute is unloaded, unless it plays sound, shows a game or a drawing, or holds something you typed. It saves the most once AERO has restarted.",
+        "Cruise est animé, et les onglets récents reviennent aussitôt. Glide est fait pour jouer\u{A0}: ni animation ni transparence, et un onglet quitté depuis une minute est déchargé, sauf s’il joue du son, montre un jeu ou un dessin, ou contient un texte que vous avez saisi. Le gain est complet après un redémarrage d’AERO.",
     ),
     ("Appearance", "Apparence"),
     ("Colour of the space", "Couleur de l’espace"),
@@ -498,7 +624,10 @@ pub static WORDS: &[(&str, &str)] = &[
         "Celui de la barre d’adresse et de la page Nouvel onglet.",
     ),
     ("Ask where to save", "Demander où enregistrer"),
-    ("Otherwise, AERO saves to {}.", "Sinon, AERO enregistre dans {}."),
+    (
+        "Otherwise, AERO saves to {}.",
+        "Sinon, AERO enregistre dans {}.",
+    ),
     ("Bring your things", "Importer depuis un autre navigateur"),
     ("Set up AERO again", "Reconfigurer AERO"),
     (
@@ -513,11 +642,17 @@ pub static WORDS: &[(&str, &str)] = &[
         "Version {}, compilée depuis les sources\u{A0}: elle ne peut pas se mettre à jour seule.",
     ),
     ("Asking GitHub…", "Vérification auprès de GitHub…"),
-    ("Version {} is the latest.", "La version {} est la plus récente."),
+    (
+        "Version {} is the latest.",
+        "La version {} est la plus récente.",
+    ),
     ("Check again", "Vérifier à nouveau"),
     ("Version {} is available.", "La version {} est disponible."),
     ("Update", "Mettre à jour"),
-    ("Downloading version {}…", "Téléchargement de la version {}…"),
+    (
+        "Downloading version {}…",
+        "Téléchargement de la version {}…",
+    ),
     ("Download", "Téléchargement"),
     (
         "Version {} is ready. It installs when you close AERO.",
@@ -541,7 +676,10 @@ pub static WORDS: &[(&str, &str)] = &[
         "They were encrypted by another Windows account, or the file is damaged. AERO leaves it as it is and saves nothing over it.",
         "Ils ont été chiffrés par un autre compte Windows, ou le fichier est endommagé. AERO le laisse tel quel et n’enregistre rien par-dessus.",
     ),
-    ("Windows Hello isn’t set up.", "Windows Hello n’est pas configuré."),
+    (
+        "Windows Hello isn’t set up.",
+        "Windows Hello n’est pas configuré.",
+    ),
     (
         "Without it, anyone who uses your Windows session can see these passwords. Add a PIN, a fingerprint or your face in Windows Settings, under Accounts, Sign-in options.",
         "Sans lui, quiconque utilise votre session Windows peut voir ces mots de passe. Ajoutez un code PIN, une empreinte ou votre visage dans les paramètres de Windows, sous Comptes, Options de connexion.",
@@ -554,7 +692,10 @@ pub static WORDS: &[(&str, &str)] = &[
     ("Copy name", "Copier le nom"),
     ("Copy name: {}, {}", "Copier le nom\u{A0}: {}, {}"),
     ("Copy password", "Copier le mot de passe"),
-    ("Copy password: {}, {}", "Copier le mot de passe\u{A0}: {}, {}"),
+    (
+        "Copy password: {}, {}",
+        "Copier le mot de passe\u{A0}: {}, {}",
+    ),
     ("Show", "Afficher"),
     ("Show: {}, {}", "Afficher\u{A0}: {}, {}"),
     ("Remove: {}, {}", "Supprimer\u{A0}: {}, {}"),
@@ -562,9 +703,18 @@ pub static WORDS: &[(&str, &str)] = &[
         "No passwords yet. Import them below, or sign in to a site and AERO will offer to save the password.",
         "Aucun mot de passe pour l’instant. Importez-les ci-dessous, ou connectez-vous à un site\u{A0}: AERO proposera d’enregistrer le mot de passe.",
     ),
-    ("Offer to save passwords", "Proposer d’enregistrer les mots de passe"),
-    ("After you sign in to a site.", "Quand vous vous connectez à un site."),
-    ("Ask before filling in", "Demander avant d’utiliser un mot de passe"),
+    (
+        "Offer to save passwords",
+        "Proposer d’enregistrer les mots de passe",
+    ),
+    (
+        "After you sign in to a site.",
+        "Quand vous vous connectez à un site.",
+    ),
+    (
+        "Ask before filling in",
+        "Demander avant d’utiliser un mot de passe",
+    ),
     (
         "Windows Hello checks that it is you, at most once every two minutes. It is always asked to show, copy or export a password.",
         "Windows Hello vérifie que c’est bien vous, au plus une fois toutes les deux minutes. Il est toujours demandé pour afficher, copier ou exporter un mot de passe.",
@@ -578,7 +728,10 @@ pub static WORDS: &[(&str, &str)] = &[
     ),
     ("Export every password", "Exporter tous les mots de passe"),
     // À propos, pages d'erreur.
-    ("A native web browser for Windows.", "Un navigateur web natif pour Windows."),
+    (
+        "A native web browser for Windows.",
+        "Un navigateur web natif pour Windows.",
+    ),
     ("Engine", "Moteur"),
     ("Sandbox", "Bac à sable"),
     ("Enabled", "Activé"),
@@ -646,12 +799,18 @@ pub static WORDS: &[(&str, &str)] = &[
         "Glide: use as little memory as possible",
         "Glide\u{A0}: le moins de mémoire possible",
     ),
-    ("Cruise: animated and instant", "Cruise\u{A0}: animé et instantané"),
+    (
+        "Cruise: animated and instant",
+        "Cruise\u{A0}: animé et instantané",
+    ),
     ("Forward", "Avancer"),
     ("Site security and address", "Sécurité et adresse du site"),
     ("Stop loading", "Arrêter le chargement"),
     ("Reload", "Actualiser"),
-    ("This page can’t be a favourite", "Cette page ne peut pas être un favori"),
+    (
+        "This page can’t be a favourite",
+        "Cette page ne peut pas être un favori",
+    ),
     ("Add to favourites", "Ajouter aux favoris"),
     ("Remove from favourites", "Retirer des favoris"),
     ("AERO menu", "Menu d’AERO"),
@@ -710,7 +869,10 @@ pub static WORDS: &[(&str, &str)] = &[
     ("Appearance: {}", "Apparence\u{A0}: {}"),
     ("Colour: {}", "Couleur\u{A0}: {}"),
     ("AERO page", "Page d’AERO"),
-    ("It is part of the browser.", "Elle fait partie du navigateur."),
+    (
+        "It is part of the browser.",
+        "Elle fait partie du navigateur.",
+    ),
     ("Secure connection", "Connexion sécurisée"),
     (
         "What you send and receive is encrypted.",
@@ -729,14 +891,20 @@ pub static WORDS: &[(&str, &str)] = &[
     ("File on this computer", "Fichier de cet ordinateur"),
     ("It doesn’t come from the web.", "Il ne vient pas du web."),
     ("Security unknown", "Sécurité inconnue"),
-    ("The site hasn’t answered yet.", "Le site n’a pas encore répondu."),
+    (
+        "The site hasn’t answered yet.",
+        "Le site n’a pas encore répondu.",
+    ),
     ("Certificate: {}", "Certificat\u{A0}: {}"),
     ("Valid until {}", "Valable jusqu’au {}"),
     ("Paste and go", "Coller et ouvrir"),
     ("Edit address", "Modifier l’adresse"),
     ("Use a strong password", "Créer un mot de passe fort"),
     ("Manage passwords", "Gérer les mots de passe"),
-    ("Update this password?", "Mettre à jour ce mot de passe\u{A0}?"),
+    (
+        "Update this password?",
+        "Mettre à jour ce mot de passe\u{A0}?",
+    ),
     ("Save this password?", "Enregistrer ce mot de passe\u{A0}?"),
     ("Save", "Enregistrer"),
     ("Not now", "Pas maintenant"),
@@ -767,7 +935,10 @@ pub static WORDS: &[(&str, &str)] = &[
     ("Leave {}?", "Quitter {}\u{A0}?"),
     ("Leave", "Quitter"),
     ("this page", "cette page"),
-    ("The changes you made on this page", "Vos modifications sur cette page"),
+    (
+        "The changes you made on this page",
+        "Vos modifications sur cette page",
+    ),
     ("may not be saved.", "pourraient être perdues."),
     // Touches. Les autres sont les mêmes.
     ("Enter", "Entrée"),
@@ -789,7 +960,10 @@ pub static WORDS: &[(&str, &str)] = &[
         "Favourites are full: remove one first",
         "Les favoris sont au complet\u{A0}: retirez-en un",
     ),
-    ("That space already has this favourite", "Cet espace a déjà ce favori"),
+    (
+        "That space already has this favourite",
+        "Cet espace a déjà ce favori",
+    ),
     (
         "Favourites are full in that space",
         "Les favoris de cet espace sont au complet",
@@ -819,14 +993,26 @@ pub static WORDS: &[(&str, &str)] = &[
     ("Download interrupted", "Téléchargement interrompu"),
     ("Address copied", "Adresse copiée"),
     ("The clipboard is busy", "Le presse-papiers est occupé"),
-    ("Press Esc to leave full screen", "Échap pour quitter le plein écran"),
+    (
+        "Press Esc to leave full screen",
+        "Échap pour quitter le plein écran",
+    ),
     (
         "Windows Settings couldn’t be opened",
         "Impossible d’ouvrir les paramètres de Windows",
     ),
-    ("The tab couldn’t be created", "L’onglet n’a pas pu être créé"),
-    ("This file was moved or deleted", "Ce fichier a été déplacé ou supprimé"),
-    ("Windows couldn’t open this file", "Windows n’a pas pu ouvrir ce fichier"),
+    (
+        "The tab couldn’t be created",
+        "L’onglet n’a pas pu être créé",
+    ),
+    (
+        "This file was moved or deleted",
+        "Ce fichier a été déplacé ou supprimé",
+    ),
+    (
+        "Windows couldn’t open this file",
+        "Windows n’a pas pu ouvrir ce fichier",
+    ),
     (
         "A new version of AERO is available. See Settings.",
         "Une nouvelle version d’AERO vous attend dans les Paramètres.",
@@ -836,18 +1022,27 @@ pub static WORDS: &[(&str, &str)] = &[
         "Une mise à jour est prête. Elle s’installera à la fermeture d’AERO.",
     ),
     ("Pop-up window blocked", "Fenêtre surgissante bloquée"),
-    ("Too many downloads at once", "Trop de téléchargements à la fois"),
+    (
+        "Too many downloads at once",
+        "Trop de téléchargements à la fois",
+    ),
     ("Unknown address", "Adresse inconnue"),
     (" (not secure)", " (non sécurisé)"),
     ("Password saved", "Mot de passe enregistré"),
     ("Password updated", "Mot de passe mis à jour"),
-    ("Strong password saved in AERO", "Mot de passe fort enregistré dans AERO"),
+    (
+        "Strong password saved in AERO",
+        "Mot de passe fort enregistré dans AERO",
+    ),
     (
         "Windows couldn’t create a password",
         "Windows n’a pas pu créer de mot de passe",
     ),
     ("User name copied", "Nom d’utilisateur copié"),
-    ("Password copied for 45 seconds", "Mot de passe copié pour 45 secondes"),
+    (
+        "Password copied for 45 seconds",
+        "Mot de passe copié pour 45 secondes",
+    ),
     (
         "Exported. Delete the file once you have used it: anyone can read it",
         "Export terminé. Ce fichier est lisible par tous\u{A0}: supprimez-le après usage",
@@ -860,7 +1055,10 @@ pub static WORDS: &[(&str, &str)] = &[
     ("AERO passwords.csv", "Mots de passe AERO.csv"),
     ("Show this password", "Afficher ce mot de passe"),
     ("Copy this password", "Copier ce mot de passe"),
-    ("Fill in your password", "Utiliser votre mot de passe enregistré"),
+    (
+        "Fill in your password",
+        "Utiliser votre mot de passe enregistré",
+    ),
     (
         "Stop asking before filling in passwords",
         "Ne plus demander avant d’utiliser un mot de passe",
@@ -1125,6 +1323,116 @@ pub static WORDS: &[(&str, &str)] = &[
         "Its text is out of reach, as in some PDFs, or still loading. Ask again, or remove the page above to search the web instead.",
         "Son texte est inaccessible, comme dans certains PDF, ou se charge encore. Reposez la question, ou retirez la page en haut pour chercher sur le web.",
     ),
+    // Protection et navigation privée.
+    ("Ctrl+Shift+N", "Ctrl+Maj+N"),
+    ("Private browsing", "Navigation privée"),
+    ("AERO ({})", "AERO ({})"),
+    ("Private window", "Fenêtre privée"),
+    (
+        "Close the private window first",
+        "Fermez d’abord la fenêtre privée",
+    ),
+    ("Close this window", "Fermer cette fenêtre"),
+    (
+        "The private window couldn’t be opened",
+        "La fenêtre privée n’a pas pu s’ouvrir",
+    ),
+    (
+        "This page opens in a normal window",
+        "Cette page s’ouvre dans une fenêtre normale",
+    ),
+    (
+        "AERO forgets this window when you close it",
+        "AERO oublie cette fenêtre quand vous la fermez",
+    ),
+    (
+        "Passwords are changed in a normal window",
+        "Les mots de passe se modifient dans une fenêtre normale",
+    ),
+    (
+        "Favourites are changed in a normal window",
+        "Les favoris se modifient dans une fenêtre normale",
+    ),
+    (
+        "A private window has a single space",
+        "Une fenêtre privée n’a qu’un espace",
+    ),
+    (
+        "When you close this window, AERO forgets its history, cookies and sign-ins. Your downloads stay. Sites, your internet provider, and your school or employer can still see what you visit.",
+        "Quand vous fermez cette fenêtre, AERO oublie son historique, ses cookies et ses connexions. Vos téléchargements restent. Les sites, votre fournisseur d’accès et votre école ou employeur peuvent toujours voir ce que vous visitez.",
+    ),
+    (
+        "Ads and trackers allowed here",
+        "Publicités et traqueurs permis ici",
+    ),
+    (
+        "Ads and trackers blocked",
+        "Publicités et traqueurs bloqués",
+    ),
+    (
+        "Other sites’ cookies allowed here",
+        "Cookies des autres sites permis ici",
+    ),
+    (
+        "Other sites’ cookies blocked",
+        "Cookies des autres sites bloqués",
+    ),
+    ("1 ad or tracker blocked", "1 publicité ou traqueur bloqué"),
+    (
+        "{} ads and trackers blocked",
+        "{} publicités et traqueurs bloqués",
+    ),
+    ("Erase site data?", "Effacer les données des sites\u{A0}?"),
+    (
+        "Every site signs you out and forgets your choices.",
+        "Chaque site vous déconnecte et oublie vos choix.",
+    ),
+    (
+        "Your history, favourites and passwords stay in AERO.",
+        "Votre historique, vos favoris et vos mots de passe restent dans AERO.",
+    ),
+    ("Erase", "Effacer"),
+    (
+        "Sites have forgotten you. AERO erases the rest when it next starts",
+        "Les sites vous ont oublié. AERO efface le reste à son prochain démarrage",
+    ),
+    ("Dangerous site", "Site dangereux"),
+    (
+        "A public list says this site steals passwords or tricks people. AERO didn’t open it.",
+        "Une liste publique signale ce site pour vol de mots de passe ou tromperie. AERO ne l’a pas ouvert.",
+    ),
+    ("Open anyway", "Ouvrir quand même"),
+    ("Protection", "Protection"),
+    ("Block ads and trackers", "Bloquer publicités et traqueurs"),
+    (
+        "Pages carry less, and fewer companies follow you from one site to the next.",
+        "Les pages sont plus légères, et moins d’entreprises vous suivent d’un site à l’autre.",
+    ),
+    (
+        "Block cookies from other sites",
+        "Bloquer les cookies des autres sites",
+    ),
+    (
+        "The site you visit keeps its own. The ads and buttons placed on it don’t get theirs.",
+        "Le site visité garde les siens. Les publicités et les boutons posés dessus n’ont pas les leurs.",
+    ),
+    ("Warn about dangerous sites", "Avertir des sites dangereux"),
+    (
+        "AERO compares each address, on this PC, with public lists of sites known to steal passwords or trick people. No list knows them all.",
+        "AERO compare chaque adresse, sur ce PC, à des listes publiques de sites connus pour voler des mots de passe ou tromper. Aucune liste ne les connaît tous.",
+    ),
+    ("Sites left alone", "Sites laissés tels quels"),
+    (
+        "Ads and other sites’ cookies are allowed there. To add one, open it and click the icon before its address.",
+        "Les publicités et les cookies d’autres sites y sont permis. Pour en ajouter un, ouvrez-le et cliquez sur l’icône devant son adresse.",
+    ),
+    ("Protect {} again", "Protéger de nouveau {}"),
+    ("None", "Aucun"),
+    ("Site data", "Données des sites"),
+    (
+        "Cookies, sign-ins and files that sites keep on this PC.",
+        "Cookies, connexions et fichiers que les sites gardent sur ce PC.",
+    ),
 ];
 
 /// La page, ses phrases en français. Une phrase inconnue reste en anglais.
@@ -1176,7 +1484,9 @@ fn each(html: &str, mut word: impl FnMut(&str) -> String) -> String {
 fn say(text: &str) -> Option<String> {
     let one = |text: &str| {
         // « This is version {}. » convient aussi à une phrase plus longue : la plus précise gagne.
-        let fits = WORDS.iter().filter_map(|(en, fr)| Some((en.len(), fill(text, en, fr)?)));
+        let fits = WORDS
+            .iter()
+            .filter_map(|(en, fr)| Some((en.len(), fill(text, en, fr)?)));
         let filled = || fits.max_by_key(|(len, _)| *len).map(|(_, said)| said);
         known(text).map(String::from).or_else(filled)
     };
@@ -1264,7 +1574,11 @@ mod tests {
     /// Chaque page dans tous ses états. `own` est partout où va une donnée de la personne.
     fn pages(own: &str) -> Vec<(String, Snapshot)> {
         let url = "https://exemple.fr/";
-        let link = |at| Link { title: own.into(), url: url.into(), at };
+        let link = |at| Link {
+            title: own.into(),
+            url: url.into(),
+            at,
+        };
         let found = |bookmarks, visits| Progress::Done(Summary { bookmarks, visits });
         let states = [
             Progress::Idle,
@@ -1278,7 +1592,12 @@ mod tests {
         let browsers = Browser::ALL.into_iter().flat_map(|b| [b, b]);
         let sources = browsers.zip(states.into_iter().cycle());
         let sources = sources.map(|(browser, progress)| Source {
-            profile: Profile { browser, name: own.into(), path: "".into(), icon: String::new() },
+            profile: Profile {
+                browser,
+                name: own.into(),
+                path: "".into(),
+                icon: String::new(),
+            },
             progress,
         });
         let file = |(id, state, total)| Download {
@@ -1295,7 +1614,10 @@ mod tests {
             french: true,
             favorites: (0..12).map(link).collect(),
             history: [0, 1, 2, 40].map(|days| link(now - days * DAY)).to_vec(),
-            bookmarks: vec![Bookmark { folder: own.into(), link: link(0) }],
+            bookmarks: vec![Bookmark {
+                folder: own.into(),
+                link: link(0),
+            }],
             sources: sources.collect(),
             downloads: [
                 (1, Fetch::Running, 2_100_000_000),
@@ -1311,19 +1633,38 @@ mod tests {
             ..Default::default()
         };
         full.passwords = Overview {
-            logins: [own, "", DRAFT].map(|user| (1, url.into(), user.into())).to_vec(),
+            logins: [own, "", DRAFT]
+                .map(|user| (1, url.into(), user.into()))
+                .to_vec(),
             never: vec![url.into()],
             found: Some(own.into()),
-            report: Some(Report { added: 3, same: 2, skipped: 1, kept: 4, file: Some(own.into()) }),
+            report: Some(Report {
+                added: 3,
+                same: 2,
+                skipped: 1,
+                kept: 4,
+                file: Some(own.into()),
+            }),
             ..Default::default()
         };
-        let mut other = Snapshot { default: true, ..full.clone() };
+        let mut other = Snapshot {
+            default: true,
+            ..full.clone()
+        };
         other.options.history = false;
         other.history = (0..501).map(link).collect();
         other.passwords.open = true;
         other.passwords.logins.truncate(1);
-        other.passwords.report = Some(Report { added: 1, same: 1, kept: 1, ..Default::default() });
-        let mut empty = Snapshot { french: true, ..Default::default() };
+        other.passwords.report = Some(Report {
+            added: 1,
+            same: 1,
+            kept: 1,
+            ..Default::default()
+        });
+        let mut empty = Snapshot {
+            french: true,
+            ..Default::default()
+        };
         empty.passwords.locked = true;
         let version = || "1.2.3".to_string();
         let updates = [
@@ -1367,7 +1708,13 @@ mod tests {
             all.extend([Page::Ask, Page::Chat].map(|page| (page.url(), data.clone())));
         }
         for code in [-105, -106, -7, -102, -200, -2, CRASHED] {
-            all.push((error_page_url(code, url), Snapshot { french: true, ..Default::default() }));
+            all.push((
+                error_page_url(code, url),
+                Snapshot {
+                    french: true,
+                    ..Default::default()
+                },
+            ));
         }
         all
     }
@@ -1391,7 +1738,13 @@ mod tests {
         for (url, data) in pages("§") {
             let french = texts(&url, &data);
             assert_eq!(shown(&url, &data).lang, "fr");
-            let english = texts(&url, &Snapshot { french: false, ..data });
+            let english = texts(
+                &url,
+                &Snapshot {
+                    french: false,
+                    ..data
+                },
+            );
             assert_eq!(french.len(), english.len(), "{url}");
             for (en, fr) in english.iter().zip(&french) {
                 // Adresse, donnée de la personne, nom de fabrique, pastille ou code d'erreur.
@@ -1413,7 +1766,13 @@ mod tests {
     fn what_belongs_to_the_person_is_never_translated() {
         // Un favori, un fichier, un dossier ou un compte nommé comme une phrase d'AERO.
         let hostile = "\"><b title=\"Yes\">Yes";
-        for own in ["Search", "Yes", "No downloads", "Version 2 is available.", hostile] {
+        for own in [
+            "Search",
+            "Yes",
+            "No downloads",
+            "Version 2 is available.",
+            hostile,
+        ] {
             for ((url, named), (_, marked)) in pages(own).iter().zip(&pages("§")) {
                 let marked = shown(url, marked).main.replace('§', &escape_html(own));
                 assert!(
@@ -1427,9 +1786,16 @@ mod tests {
     #[test]
     fn the_script_of_a_page_is_the_same_in_both_languages() {
         let script = |french| {
-            let data = Snapshot { french, ..Default::default() };
+            let data = Snapshot {
+                french,
+                ..Default::default()
+            };
             let body = respond("aero://settings/", &data).body;
-            let script = body.split("<script").nth(1).unwrap_or_default().split_once('>');
+            let script = body
+                .split("<script")
+                .nth(1)
+                .unwrap_or_default()
+                .split_once('>');
             script.map(|(_, script)| script.to_string())
         };
         assert!(script(true).is_some_and(|text| text.contains("dataset.unit")));

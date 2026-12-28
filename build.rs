@@ -31,7 +31,10 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc") {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/aero.manifest");
         println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
-        println!("cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}", manifest.display());
+        println!(
+            "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",
+            manifest.display()
+        );
         // Ses bibliothèques viennent de System32 seulement : une page peut en déposer une fausse à
         // côté de lui, dans Téléchargements.
         println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
@@ -93,7 +96,10 @@ fn main() {
     sites.sort();
     let mut logos = String::new();
     for path in &sites {
-        let name = path.file_stem().and_then(|s| s.to_str()).expect("nom de logo invalide");
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .expect("nom de logo invalide");
         let svg = fs::read_to_string(path).expect("lecture SVG impossible");
         let (mut layers, mut markup) = (String::new(), String::new());
         for rest in svg.split("<path").skip(1) {
@@ -108,7 +114,10 @@ fn main() {
             markup += &tag;
         }
         let id = name.to_uppercase().replace('-', "_");
-        let _ = writeln!(logos, "pub static {id}: Logo = Logo {{ layers: &[{layers}], markup: {markup:?} }};");
+        let _ = writeln!(
+            logos,
+            "pub static {id}: Logo = Logo {{ layers: &[{layers}], markup: {markup:?} }};"
+        );
     }
 
     let count = files.len();
@@ -131,7 +140,8 @@ fn main() {
 /// Passes de l'installateur, dans `tide.glsl` puis `show.glsl`.
 const PASSES: [&str; 21] = [
     "walls", "carry", "push", "diverge", "relax", "project", "paths", "drift", "haze", "settle",
-    "weave", "light", "shrink", "absorbed", "swell", "breeze", "wash", "gloss", "opening", "show", "flight",
+    "weave", "light", "shrink", "absorbed", "swell", "breeze", "wash", "gloss", "opening", "show",
+    "flight",
 ];
 
 /// Ce que HLSL dit autrement. Les textures se lisent toutes avec le même échantillonneur.
@@ -156,14 +166,20 @@ static float4 o0, o1, o2;
 fn shaders() -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let source = ["ui/tide/tide.glsl", "setup/show.glsl"]
-        .map(|file| fs::read_to_string(root.join(file)).expect("lecture des effets").replace('\r', ""))
+        .map(|file| {
+            fs::read_to_string(root.join(file))
+                .expect("lecture des effets")
+                .replace('\r', "")
+        })
         .concat();
     let mut sections = std::collections::BTreeMap::new();
     for part in source.split("\n//# ").skip(1) {
         let (head, body) = part.split_once('\n').expect("section sans corps");
         let mut words = head.split_whitespace();
         let name = words.next().expect("section sans nom");
-        let outs: usize = words.next().map_or(1, |n| n.parse().expect("nombre de sorties"));
+        let outs: usize = words
+            .next()
+            .map_or(1, |n| n.parse().expect("nombre de sorties"));
         sections.insert(name, (outs, body));
     }
     fn gather<'a>(
@@ -176,7 +192,12 @@ fn shaders() -> String {
             return;
         }
         done.push(name);
-        for line in sections.get(name).unwrap_or_else(|| panic!("section {name} absente")).1.lines() {
+        for line in sections
+            .get(name)
+            .unwrap_or_else(|| panic!("section {name} absente"))
+            .1
+            .lines()
+        {
             match line.strip_prefix("//+ ") {
                 Some(other) => gather(other.trim(), sections, done, out),
                 None => {
@@ -209,7 +230,8 @@ fn shaders() -> String {
                 rest = after;
                 for one in names.split(',').map(str::trim) {
                     if kind == "sampler2D" {
-                        let _ = writeln!(fields, "Texture2D {one} : register(t{});", textures.len());
+                        let _ =
+                            writeln!(fields, "Texture2D {one} : register(t{});", textures.len());
                         textures.push(one);
                         continue;
                     }
@@ -217,7 +239,9 @@ fn shaders() -> String {
                         Some((id, n)) => (id, n.trim_end_matches(']').parse().expect("tableau")),
                         None => (one, 1),
                     };
-                    let width: usize = kind.strip_prefix("vec").map_or(1, |n| n.parse().expect("vecteur"));
+                    let width: usize = kind
+                        .strip_prefix("vec")
+                        .map_or(1, |n| n.parse().expect("vecteur"));
                     let _ = writeln!(code, "  {kind} {one} : packoffset(c{at});");
                     let _ = write!(uniforms, "({id:?}, {at}, {width}, {count}), ");
                     at += count;
@@ -259,8 +283,17 @@ fn compile(name: &str, source: &str, target: &str) -> Vec<u8> {
         fn GetProcAddress(library: *mut c_void, name: *const c_char) -> *const c_void;
     }
     type Compile = unsafe extern "system" fn(
-        *const u8, usize, *const c_char, *const c_void, *mut c_void, *const c_char, *const c_char,
-        u32, u32, *mut *mut Blob, *mut *mut Blob,
+        *const u8,
+        usize,
+        *const c_char,
+        *const c_void,
+        *mut c_void,
+        *const c_char,
+        *const c_char,
+        u32,
+        u32,
+        *mut *mut Blob,
+        *mut *mut Blob,
     ) -> i32;
     #[repr(C)]
     struct Blob(*const Methods);
@@ -281,15 +314,28 @@ fn compile(name: &str, source: &str, target: &str) -> Vec<u8> {
         let compile: Compile = std::mem::transmute(found);
         let (mut code, mut errors) = (ptr::null_mut(), ptr::null_mut());
         let result = compile(
-            source.as_ptr(), source.len(), label.as_ptr(), ptr::null(), ptr::null_mut(),
-            entry.as_ptr(), target.as_ptr(), OPTIMIZATION_LEVEL3, 0, &mut code, &mut errors,
+            source.as_ptr(),
+            source.len(),
+            label.as_ptr(),
+            ptr::null(),
+            ptr::null_mut(),
+            entry.as_ptr(),
+            target.as_ptr(),
+            OPTIMIZATION_LEVEL3,
+            0,
+            &mut code,
+            &mut errors,
         );
         let read = |blob: *mut Blob| {
             let methods = &*(*blob).0;
             std::slice::from_raw_parts((methods.data)(blob), (methods.size)(blob)).to_vec()
         };
         if result < 0 {
-            let said = if errors.is_null() { Vec::new() } else { read(errors) };
+            let said = if errors.is_null() {
+                Vec::new()
+            } else {
+                read(errors)
+            };
             for (i, line) in source.lines().enumerate() {
                 eprintln!("{:4} {line}", i + 1);
             }

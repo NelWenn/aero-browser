@@ -61,9 +61,19 @@ struct Tempo {
 impl Tempo {
     /// `cost` : ms de calcul d'une image. Une cadence tenue vaut mieux qu'une plus haute, trouée.
     fn new(step: f64, cost: f32) -> Self {
-        let step = if (2.0..100.0).contains(&step) { step } else { 1000.0 / 60.0 };
+        let step = if (2.0..100.0).contains(&step) {
+            step
+        } else {
+            1000.0 / 60.0
+        };
         let most = ((17.0 / step) as u64).max(1);
-        let mut tempo = Self { step, every: 1, most, time: f64::NAN, strain: 0.0 };
+        let mut tempo = Self {
+            step,
+            every: 1,
+            most,
+            time: f64::NAN,
+            strain: 0.0,
+        };
         tempo.pace(cost);
         tempo
     }
@@ -98,7 +108,11 @@ impl Tempo {
 /// Un texte de l'installateur, dans la langue de Windows : en anglais partout ailleurs qu'en français.
 #[cfg(windows)]
 fn say(en: &'static str, fr: &'static str) -> &'static str {
-    if crate::window::util::french() { fr } else { en }
+    if crate::window::util::french() {
+        fr
+    } else {
+        en
+    }
 }
 
 #[cfg(windows)]
@@ -138,7 +152,11 @@ pub fn run() -> i32 {
             // ponytail: Windows nettoie lui-même le dossier temporaire, où elle reste.
             let copy = temp.join("AERO-Setup-remove.exe");
             let ready = std::fs::copy(&own, &copy);
-            return i32::from(ready.and_then(|_| Command::new(copy).arg("--remove").spawn()).is_err());
+            return i32::from(
+                ready
+                    .and_then(|_| Command::new(copy).arg("--remove").spawn())
+                    .is_err(),
+            );
         }
         ["--remove"] => stage::open(stage::Job::Remove),
         ["--update", pid] => return i32::from(stage::update(pid.parse().unwrap_or(0)).is_err()),
@@ -149,7 +167,14 @@ pub fn run() -> i32 {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
         let [text, title] = [why, "AERO"].map(crate::window::util::wide);
         // SAFETY: chaînes terminées par zéro ; Windows montre et ferme son message.
-        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_ICONERROR) };
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                title.as_ptr(),
+                MB_ICONERROR,
+            )
+        };
     }
     i32::from(started.is_err())
 }
@@ -182,18 +207,33 @@ mod tests {
     fn images_keep_the_pace_of_the_screen() {
         // Un écran à 120 Hz, dont le réveil tremble de 2 ms ; l'horloge du programme dérive.
         let step = 1000.0 / 120.0;
-        let wake = |beat: u64| 500.0 + beat as f64 * step * 1.0005 + [0.0, 2.0, 0.6, 1.4][beat as usize % 4];
+        let wake = |beat: u64| {
+            500.0 + beat as f64 * step * 1.0005 + [0.0, 2.0, 0.6, 1.4][beat as usize % 4]
+        };
         let steps = |mut tempo: Tempo, beats: &mut dyn Iterator<Item = u64>| -> Vec<f64> {
             let times: Vec<f64> = beats.filter_map(|beat| tempo.tick(wake(beat))).collect();
             times.windows(2).map(|t| t[1] - t[0]).collect()
         };
-        let even = |lapses: &[f64], step: f64| lapses.iter().all(|lapse| (lapse - step).abs() < 0.03 * step);
+        let even = |lapses: &[f64], step: f64| {
+            lapses
+                .iter()
+                .all(|lapse| (lapse - step).abs() < 0.03 * step)
+        };
         assert!(even(&steps(Tempo::new(step, 4.0), &mut (0..2000)), step));
         // Des images trop chères : une sur deux, exactement. Et l'écran deux fois plus lent, ou plus
         // rapide, que ce que Windows annonce ne fait ni bond ni tremblement.
-        assert!(even(&steps(Tempo::new(step, 11.0), &mut (0..2000)), 2.0 * step));
-        assert!(even(&steps(Tempo::new(step, 4.0), &mut (0..2000).step_by(2)), 2.0 * step));
-        assert!(even(&steps(Tempo::new(2.0 * step, 4.0), &mut (0..2000)), 2.0 * step));
+        assert!(even(
+            &steps(Tempo::new(step, 11.0), &mut (0..2000)),
+            2.0 * step
+        ));
+        assert!(even(
+            &steps(Tempo::new(step, 4.0), &mut (0..2000).step_by(2)),
+            2.0 * step
+        ));
+        assert!(even(
+            &steps(Tempo::new(2.0 * step, 4.0), &mut (0..2000)),
+            2.0 * step
+        ));
         // Un arrêt de dix images : l'heure suit, d'un nombre entier de périodes.
         let stop = steps(Tempo::new(step, 4.0), &mut (0..400).chain(410..800));
         assert!((stop[399] - 11.0 * step).abs() < 0.03 * step && even(&stop[400..], step));

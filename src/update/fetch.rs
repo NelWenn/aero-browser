@@ -22,9 +22,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 use super::{Act, DOWNLOADS, MAX_SIZE, REPO, Release, Status, asset, latest};
 use crate::app::controller::{App, deliver};
 use crate::app::state::Updates;
+use crate::engine::profile::Claim;
 use crate::navigation::Page;
 use crate::net::{self, Call};
-use crate::settings::default_local_data_dir;
+use crate::settings::{default_local_data_dir, private_folder};
 use crate::window::win32;
 use crate::{log_info, log_warn};
 
@@ -246,6 +247,10 @@ pub fn run(app: &App, act: Act) {
     match (act, status) {
         (Act::Check, Status::Idle | Status::Latest | Status::Failed) => check(app),
         (Act::Get, Status::Found(_)) => fetch(app),
+        // Un installateur ne remplace pas un programme ouvert (`engine::run_main`).
+        (Act::Restart, Status::Ready(_)) if Claim::take(&private_folder()).is_none() => {
+            win32::toast(app, "Close the private window first");
+        }
         (Act::Restart, Status::Ready(_)) => {
             let mut next = NEXT.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some((_, _, reopen)) = next.as_mut() {

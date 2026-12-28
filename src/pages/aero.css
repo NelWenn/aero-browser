@@ -231,6 +231,8 @@ input:focus-visible { outline: none; }
 .setting > .button + .button { margin-left: -14px; }
 .setting > .button, .sources .button, .logins .button, section > .button, .notice .button { width: max-content; }
 section > .button { margin-top: 14px; }
+.sites { display: flex; flex: none; flex-wrap: wrap; justify-content: end; gap: 6px; max-width: 380px; max-height: 188px; overflow-y: auto; }
+.sites .button { gap: 6px; height: 28px; padding: 0 8px 0 12px; border-radius: 9px; }
 .button.primary { background: var(--accent); color: var(--on-accent); }
 .setting > progress, .sources progress { width: 110px; margin: 0; }
 .setting > svg, .sources > li > svg:last-child { color: var(--success); }

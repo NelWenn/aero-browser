@@ -78,7 +78,16 @@ pub fn still(
     pitch: u32,
 ) -> Result<View> {
     assert!(bytes.len() >= (pitch * size.1) as usize);
-    view(device, &texture(device, size, format, D3D11_BIND_SHADER_RESOURCE, Some((bytes, pitch)))?)
+    view(
+        device,
+        &texture(
+            device,
+            size,
+            format,
+            D3D11_BIND_SHADER_RESOURCE,
+            Some((bytes, pitch)),
+        )?,
+    )
 }
 
 fn texture(
@@ -94,7 +103,10 @@ fn texture(
         MipLevels: 1,
         ArraySize: 1,
         Format: format,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Usage: D3D11_USAGE_DEFAULT,
         BindFlags: bind.0 as u32,
         ..Default::default()
@@ -166,7 +178,10 @@ impl Gpu {
     /// Pas de carte graphique : le processeur dessine, avec le « Basic Render Driver » de Windows.
     pub fn software(&self) -> bool {
         // SAFETY: simple question à la carte graphique.
-        let card = self.device.cast::<IDXGIDevice>().and_then(|d| unsafe { d.GetAdapter()?.GetDesc() });
+        let card = self
+            .device
+            .cast::<IDXGIDevice>()
+            .and_then(|d| unsafe { d.GetAdapter()?.GetDesc() });
         card.is_ok_and(|card| (card.VendorId, card.DeviceId) == (0x1414, 0x8c))
     }
 
@@ -177,7 +192,13 @@ impl Gpu {
         support & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE.0 as u32 != 0
     }
 
-    pub fn still(&self, size: (u32, u32), format: DXGI_FORMAT, bytes: &[u8], pitch: u32) -> Result<View> {
+    pub fn still(
+        &self,
+        size: (u32, u32),
+        format: DXGI_FORMAT,
+        bytes: &[u8],
+        pitch: u32,
+    ) -> Result<View> {
         still(&self.device, size, format, bytes, pitch)
     }
 
@@ -200,7 +221,12 @@ impl Gpu {
             })?));
         }
         let texture = textures.into_iter().next().ok_or_else(Error::empty)?;
-        let target = Target { size, views, outputs, texture };
+        let target = Target {
+            size,
+            views,
+            outputs,
+            texture,
+        };
         self.clear(&target);
         Ok(target)
     }
@@ -234,14 +260,22 @@ impl Gpu {
         let own = set! { u_res: [w, h] };
         for &(name, first, width, count) in shader.uniforms {
             let values = sets.iter().chain(&[&own]).rev().find_map(|set| {
-                set.iter().rev().find(|(known, _)| *known == name).map(|(_, values)| values)
+                set.iter()
+                    .rev()
+                    .find(|(known, _)| *known == name)
+                    .map(|(_, values)| values)
             });
             debug_assert!(
                 values.is_some_and(|v| v.len() == width * count),
                 "{} : {name} attend {width} × {count}",
                 shader.name
             );
-            for (row, value) in values.into_iter().flat_map(|v| v.chunks(width)).enumerate().take(count) {
+            for (row, value) in values
+                .into_iter()
+                .flat_map(|v| v.chunks(width))
+                .enumerate()
+                .take(count)
+            {
                 rows[first + row][..value.len()].copy_from_slice(value);
             }
         }
@@ -264,7 +298,12 @@ impl Gpu {
                 new
             }
         };
-        let whole = RECT { left: 0, top: 0, right: to.size.0 as i32, bottom: to.size.1 as i32 };
+        let whole = RECT {
+            left: 0,
+            top: 0,
+            right: to.size.0 as i32,
+            bottom: to.size.1 as i32,
+        };
         // SAFETY: objets vivants de cette carte graphique ; le tampon a `rows` lignes de 16 octets.
         // La cible est posée avant les images à lire : l'une pouvait être l'autre à la passe d'avant.
         unsafe {
@@ -314,7 +353,11 @@ impl Gpu {
     }
 
     /// Remplace l'image d'avant par ce que `draw` écrit.
-    pub fn flip(&self, pair: &mut Pair, draw: impl FnOnce(&Target, &Target) -> Result<()>) -> Result<()> {
+    pub fn flip(
+        &self,
+        pair: &mut Pair,
+        draw: impl FnOnce(&Target, &Target) -> Result<()>,
+    ) -> Result<()> {
         draw(&pair.write, &pair.read)?;
         std::mem::swap(&mut pair.read, &mut pair.write);
         Ok(())
@@ -328,12 +371,29 @@ impl Gpu {
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             target.texture.GetDesc(&mut desc);
             (desc.Width, desc.Height, desc.BindFlags, desc.MiscFlags) = (1, 1, 0, 0);
-            (desc.Usage, desc.CPUAccessFlags) = (D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ.0 as u32);
-            let point: ID3D11Texture2D = made(|out| self.device.CreateTexture2D(&desc, None, Some(out)))?;
-            let corner = D3D11_BOX { right: 1, bottom: 1, back: 1, ..Default::default() };
-            self.context.CopySubresourceRegion(&point, 0, 0, 0, 0, &target.texture, 0, Some(&corner));
+            (desc.Usage, desc.CPUAccessFlags) =
+                (D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ.0 as u32);
+            let point: ID3D11Texture2D =
+                made(|out| self.device.CreateTexture2D(&desc, None, Some(out)))?;
+            let corner = D3D11_BOX {
+                right: 1,
+                bottom: 1,
+                back: 1,
+                ..Default::default()
+            };
+            self.context.CopySubresourceRegion(
+                &point,
+                0,
+                0,
+                0,
+                0,
+                &target.texture,
+                0,
+                Some(&corner),
+            );
             let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-            self.context.Map(&point, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+            self.context
+                .Map(&point, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
             self.context.Unmap(&point, 0);
         }
         Ok(())
@@ -352,16 +412,24 @@ impl Mirror {
         // SAFETY: questions à la carte graphique, structures valides pendant chaque appel.
         unsafe {
             let adapter = device.cast::<IDXGIDevice>().ok()?.GetAdapter().ok()?;
-            let output = (0..).map_while(|i| adapter.EnumOutputs(i).ok()).find(|output| {
-                output.GetDesc().is_ok_and(|d| {
-                    d.DesktopCoordinates == area && d.Rotation == DXGI_MODE_ROTATION_IDENTITY
-                })
-            })?;
-            let wide = output.cast::<IDXGIOutput6>().and_then(|output| output.GetDesc1());
+            let output = (0..)
+                .map_while(|i| adapter.EnumOutputs(i).ok())
+                .find(|output| {
+                    output.GetDesc().is_ok_and(|d| {
+                        d.DesktopCoordinates == area && d.Rotation == DXGI_MODE_ROTATION_IDENTITY
+                    })
+                })?;
+            let wide = output
+                .cast::<IDXGIOutput6>()
+                .and_then(|output| output.GetDesc1());
             if wide.is_ok_and(|d| d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) {
                 return None;
             }
-            let screen = output.cast::<IDXGIOutput1>().ok()?.DuplicateOutput(device).ok()?;
+            let screen = output
+                .cast::<IDXGIOutput1>()
+                .ok()?
+                .DuplicateOutput(device)
+                .ok()?;
             Some(Self { screen })
         }
     }
@@ -396,7 +464,13 @@ fn keep(device: &ID3D11Device, frame: &ID3D11Texture2D) -> Result<View> {
         if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
             return Err(Error::empty());
         }
-        let kept = texture(device, (desc.Width, desc.Height), desc.Format, D3D11_BIND_SHADER_RESOURCE, None)?;
+        let kept = texture(
+            device,
+            (desc.Width, desc.Height),
+            desc.Format,
+            D3D11_BIND_SHADER_RESOURCE,
+            None,
+        )?;
         device.GetImmediateContext()?.CopyResource(&kept, frame);
         view(device, &kept)
     }

@@ -28,27 +28,32 @@ const ICON: i32 = 48;
 
 /// Icône d'un programme inscrit auprès de Windows (`chrome.exe`), au format `.ico`.
 pub fn program_icon(program: &str) -> Option<Vec<u8>> {
-    let key = wide(&format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{program}"));
-    let path = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|hive| {
-        let mut path = [0u16; 1024];
-        let mut size = size_of_val(&path) as u32;
-        // SAFETY: tampon et taille en octets concordent ; `RegGetValueW` termine le texte par zéro.
-        let status = unsafe {
-            RegGetValueW(
-                hive,
-                key.as_ptr(),
-                ptr::null(),
-                RRF_RT_REG_SZ,
-                ptr::null_mut(),
-                path.as_mut_ptr().cast(),
-                &mut size,
-            )
-        };
-        (status == 0).then_some(path)
-    })?;
+    let key = wide(&format!(
+        r"Software\Microsoft\Windows\CurrentVersion\App Paths\{program}"
+    ));
+    let path = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        .into_iter()
+        .find_map(|hive| {
+            let mut path = [0u16; 1024];
+            let mut size = size_of_val(&path) as u32;
+            // SAFETY: tampon et taille en octets concordent ; `RegGetValueW` termine le texte par zéro.
+            let status = unsafe {
+                RegGetValueW(
+                    hive,
+                    key.as_ptr(),
+                    ptr::null(),
+                    RRF_RT_REG_SZ,
+                    ptr::null_mut(),
+                    path.as_mut_ptr().cast(),
+                    &mut size,
+                )
+            };
+            (status == 0).then_some(path)
+        })?;
     let mut icon = ptr::null_mut();
     // SAFETY: chemin terminé par zéro ; l'icône rendue est détruite plus bas.
-    let status = unsafe { SHDefExtractIconW(path.as_ptr(), 0, 0, &mut icon, ptr::null_mut(), ICON as u32) };
+    let status =
+        unsafe { SHDefExtractIconW(path.as_ptr(), 0, 0, &mut icon, ptr::null_mut(), ICON as u32) };
     if status != 0 || icon.is_null() {
         return None;
     }
@@ -98,7 +103,11 @@ fn ico(pixels: &[u8]) -> Vec<u8> {
     let mut out = vec![0, 0, 1, 0, 1, 0, ICON as u8, ICON as u8, 0, 0, 1, 0, 32, 0];
     out.extend((40 + pixels.len() as u32 + mask as u32).to_le_bytes());
     out.extend(22u32.to_le_bytes());
-    out.extend([40, ICON as u32, 2 * ICON as u32, 32 << 16 | 1].map(u32::to_le_bytes).concat());
+    out.extend(
+        [40, ICON as u32, 2 * ICON as u32, 32 << 16 | 1]
+            .map(u32::to_le_bytes)
+            .concat(),
+    );
     out.extend([0; 24]);
     out.extend(pixels);
     out.resize(out.len() + mask, 0);
@@ -111,6 +120,13 @@ const CLASS: &str = r"Software\Classes\AEROHTML";
 const CLIENT: &str = r"Software\Clients\StartMenuInternet\AERO";
 const REGISTERED: &str = r"Software\RegisteredApplications";
 const FILES: [&str; 5] = [".htm", ".html", ".xhtml", ".svg", ".pdf"];
+
+/// AERO se propose à Windows pour ouvrir ce fichier.
+#[allow(dead_code)] // Navigateur seul.
+pub fn opens(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    FILES.iter().any(|kind| path.ends_with(kind))
+}
 
 /// Écrit un texte dans le registre de l'utilisateur. Faux en cas de refus.
 pub fn write(key: &str, name: &str, value: &str) -> bool {

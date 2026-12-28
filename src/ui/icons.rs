@@ -120,8 +120,15 @@ mod tests {
             }
         }
         for logo in [&AMAZON, &FIGMA, &GMAIL, &GOOGLE_DOCS, &SPOTIFY, &YOUTUBE] {
-            assert!(logo.layers.iter().all(|(_, shape)| matches!(shape[0], IconCmd::Move(..))));
-            assert_eq!(logo.svg().matches("<path fill=\"#").count(), logo.layers.len());
+            assert!(
+                logo.layers
+                    .iter()
+                    .all(|(_, shape)| matches!(shape[0], IconCmd::Move(..)))
+            );
+            assert_eq!(
+                logo.svg().matches("<path fill=\"#").count(),
+                logo.layers.len()
+            );
         }
         // `rx` ne doit pas être pris pour `x` : la croix du carré part de 3 + 2.
         assert_eq!(Icon::Square.shape()[0], IconCmd::Move(5.0, 3.0));

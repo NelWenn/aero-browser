@@ -16,7 +16,7 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, W
 use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateBitmap,
     CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush,
-    HBITMAP, HDC, HGDIOBJ, ScreenToClient, SelectObject,
+    HBITMAP, HDC, HGDIOBJ, MapWindowPoints, ScreenToClient, SelectObject,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -36,7 +36,7 @@ use crate::lang::tr;
 use crate::logging::span;
 use crate::ui::anim::{self, Anim};
 use crate::ui::layout::{Hit, Rect};
-use crate::ui::menu::{MenuLayout, UNSAVED};
+use crate::ui::menu::{FIELD_ROW, MenuLayout, UNSAVED};
 use crate::ui::popup::{Content, margin};
 use crate::ui::render::Gfx;
 use crate::ui::theme::ThemeMode;
@@ -48,6 +48,9 @@ const SLIDE: f32 = 8.0;
 /// Une question ou des comptes peuvent s'ouvrir en pleine frappe ou sous un double clic, qui n'y
 /// répondent pas (ms). Une page choisit où s'ouvrent les comptes : elle ne choisit pas pour vous.
 const SETTLE: f64 = 500.0;
+/// La barre de commande se déroule depuis son champ, puis suit sa liste (ms).
+const UNROLL: f32 = 360.0;
+const FOLLOW: f32 = 240.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -203,6 +206,9 @@ pub struct Popup {
     glow: Cell<Anim>,
     dusk: f32,
     light: Cell<f32>,
+    /// Hauteur du panneau qui se déroule, et celle de la dernière image.
+    tall: Cell<Anim>,
+    drawn: Cell<f32>,
     /// Instant de l'ouverture (ms).
     opened: Cell<f64>,
     /// Position de la souris au dernier changement de contenu, et dernier instant (ms) où un tel
@@ -239,8 +245,6 @@ impl Popup {
     ) -> Option<Rc<Self>> {
         let class = wide(CLASS);
         let dusk = if motion { anim::STATE } else { 0.0 };
-        // La barre de commande entoure un champ Windows, qui ne sait pas se fondre avec elle.
-        let motion = motion && kind != Kind::Suggestions;
         let ex_style = WS_EX_LAYERED
             | WS_EX_TOOLWINDOW
             | match kind {
@@ -253,6 +257,7 @@ impl Popup {
         let hwnd = unsafe {
             let instance = GetModuleHandleW(ptr::null());
             RegisterClassW(&WNDCLASSW {
+                style: CS_DBLCLKS,
                 lpfnWndProc: Some(popup_proc),
                 hInstance: instance,
                 hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
@@ -281,6 +286,12 @@ impl Popup {
         let duration = if motion { anim::OVERLAY_IN } else { 0.0 };
         // La lumière arrive avec la barre : la page dessous porte déjà la sienne.
         let glow = Anim::fixed(f32::from(content.lit()));
+        let full = content.size(gfx).1;
+        let tall = if motion && content.entry().is_some() {
+            Anim::new(FIELD_ROW, full, now(), UNROLL).along(anim::SPRING)
+        } else {
+            Anim::fixed(full)
+        };
         let popup = Rc::new(Self {
             hwnd,
             owner,
@@ -298,6 +309,8 @@ impl Popup {
             glow: Cell::new(glow),
             dusk,
             light: Cell::new(0.0),
+            tall: Cell::new(tall),
+            drawn: Cell::new(0.0),
             opened: Cell::new(now()),
             pointer: Cell::new(cursor()),
             stirred: Cell::new(f64::MIN),
@@ -320,11 +333,16 @@ impl Popup {
             } else {
                 ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             }
-            if motion || !glow.done(now()) {
+            if motion || !glow.done(now()) || !tall.done(now()) {
                 clock::start(hwnd);
             }
         }
         Some(popup)
+    }
+
+    /// Vrai pour la barre de commande, qui entoure le champ Windows.
+    fn is_bar(&self) -> bool {
+        self.content.borrow().entry().is_some()
     }
 
     fn takes_keyboard(&self) -> bool {
@@ -335,9 +353,10 @@ impl Popup {
     fn render(&self, gfx: &Gfx) {
         let _span = span("popup");
         self.light.set(self.glow.get().value(now()));
+        self.drawn.set(self.tall.get().value(now()));
         let drawn = compose(
             gfx,
-            &self.content.borrow(),
+            (&self.content.borrow(), self.drawn.get()),
             self.look.get(),
             self.light.get(),
             self.scale,
@@ -354,7 +373,15 @@ impl Popup {
         let slot = self.surface.borrow();
         let Some(surface) = slot.as_ref() else { return };
         let opacity = self.fade.get().value(now());
-        let slide = (1.0 - opacity) * SLIDE * self.scale;
+        // La barre de commande entoure un champ Windows, qui apparaît avec elle et ne bouge pas.
+        let slide = if self.is_bar() {
+            if let Some(app) = controller::app().filter(|_| !self.closing.get()) {
+                app.window.address.fade(opacity);
+            }
+            0.0
+        } else {
+            (1.0 - opacity) * SLIDE * self.scale
+        };
         let (x, y) = self.origin.get();
         let at = POINT {
             x: x - self.margin.get(),
@@ -393,6 +420,15 @@ impl Popup {
         let mut glow = self.glow.get();
         glow.retarget(f32::from(content.lit()), now(), self.dusk);
         self.glow.set(glow);
+        let full = content.size(gfx).1;
+        if self.tall.get().target() != full {
+            let from = self.tall.get().value(now());
+            self.tall.set(if self.motion && self.is_bar() {
+                Anim::new(from, full, now(), FOLLOW).along(anim::SPRING)
+            } else {
+                Anim::fixed(full)
+            });
+        }
         *self.content.borrow_mut() = content;
         self.origin.set(origin);
         self.pointer.set(pointer);
@@ -400,7 +436,7 @@ impl Popup {
             self.stirred.set(now());
         }
         self.render(gfx);
-        if !glow.done(now()) {
+        if !glow.done(now()) || !self.tall.get().done(now()) {
             clock::start(self.hwnd);
         }
         if self.ids() != lines {
@@ -445,7 +481,9 @@ impl Popup {
             return;
         }
         let opacity = self.fade.get().value(now());
-        let duration = if self.motion { anim::OVERLAY_OUT } else { 0.0 };
+        // Le champ Windows part d'un coup : un panneau qui s'attarde montrerait un trou.
+        let motion = self.motion && (!self.is_bar() || self.content.borrow().glass());
+        let duration = if motion { anim::OVERLAY_OUT } else { 0.0 };
         self.fade
             .set(Anim::new(opacity, 0.0, now(), duration).along(anim::LEAVE));
         // SAFETY: fenêtres vivantes, thread UI. Encore désactivée, `owner` refuserait le clavier.
@@ -456,7 +494,7 @@ impl Popup {
             if reactivate && GetActiveWindow() == self.hwnd {
                 SetActiveWindow(self.owner);
             }
-            if self.motion {
+            if motion {
                 clock::start(self.hwnd);
             } else {
                 DestroyWindow(self.hwnd);
@@ -713,13 +751,13 @@ impl Popup {
 /// Dessine un contenu et son ombre, dont la largeur en pixels est renvoyée.
 fn compose(
     gfx: &Gfx,
-    content: &Content,
+    (content, tall): (&Content, f32),
     look: Look,
     light: f32,
     scale: f32,
     slot: &mut Option<Surface>,
 ) -> Option<i32> {
-    let size = content.size(gfx);
+    let size = (content.size(gfx).0, tall);
     let around = margin(content.shadows(look.0), scale);
     let side = px(around, scale);
     let total = (
@@ -753,7 +791,8 @@ fn compose(
 /// Dessine un contenu sans l'afficher : polices, ombre et cible Direct2D seront prêtes quand il
 /// s'ouvrira vraiment.
 pub fn rehearse(gfx: &Gfx, content: &Content, look: Look, scale: f32) {
-    compose(gfx, content, look, 1.0, scale, &mut None);
+    let tall = content.size(gfx).1;
+    compose(gfx, (content, tall), look, 1.0, scale, &mut None);
 }
 
 fn px(dip: f32, scale: f32) -> i32 {
@@ -777,6 +816,48 @@ unsafe extern "system" fn popup_proc(
     let gfx = &app.window.gfx;
     let interactive = popup.kind != Kind::Passive && !popup.closing.get();
     let question = popup.kind == Kind::Question;
+    // Sur le verre, le fond du champ est transparent et la souris le traverserait : la surface, qui la
+    // reçoit, la lui rend.
+    let glass = popup.content.borrow().glass();
+    if interactive && glass {
+        let entry = popup.content.borrow().entry();
+        let over = |at| {
+            let (x, y) = popup.local(at);
+            entry.is_some_and(|row| row.contains(x, y))
+        };
+        match msg {
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONDOWN
+            | WM_RBUTTONUP
+                if over(point(lparam)) =>
+            {
+                let (x, y) = point(lparam);
+                let (edit, mut at) = (app.window.address.hwnd, POINT { x, y });
+                popup.hover(gfx, None, false);
+                // SAFETY: fenêtres vivantes de ce thread ; le point passe d'un repère à l'autre.
+                unsafe {
+                    MapWindowPoints(hwnd, edit, &mut at, 1);
+                    let at = (at.y as u16 as u32) << 16 | at.x as u16 as u32;
+                    return SendMessageW(edit, msg, wparam, at as i32 as LPARAM);
+                }
+            }
+            WM_SETCURSOR => {
+                let mut at = POINT::default();
+                // SAFETY: structure valide ; curseurs du système.
+                unsafe {
+                    GetCursorPos(&mut at);
+                    ScreenToClient(hwnd, &mut at);
+                    let shape = if over((at.x, at.y)) {
+                        IDC_IBEAM
+                    } else {
+                        IDC_ARROW
+                    };
+                    SetCursor(LoadCursorW(ptr::null_mut(), shape));
+                }
+                return 1;
+            }
+            _ => {}
+        }
+    }
     match msg {
         WM_MOUSEACTIVATE if !popup.takes_keyboard() => MA_NOACTIVATE as LRESULT,
         WM_NCHITTEST => {
@@ -790,7 +871,7 @@ unsafe extern "system" fn popup_proc(
             // ponytail: Windows ne pose cette question qu'à nos fenêtres. Un autre programme qui demande
             // ce qui est sous la souris trouve la liste au lieu du champ éclairé ; le contrôle devrait
             // porter lui-même la lumière (`WM_CTLCOLOREDIT`) pour que le trou reste vide.
-            let field = popup.content.borrow().field();
+            let field = popup.content.borrow().field().filter(|_| !glass);
             let inside = interactive
                 && Rect::new(0.0, 0.0, width, height).contains(x, y)
                 && !field.is_some_and(|field| field.contains(x, y));
@@ -813,7 +894,7 @@ unsafe extern "system" fn popup_proc(
             popup.hover(gfx, None, false);
             0
         }
-        WM_LBUTTONDOWN if interactive => {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if interactive => {
             popup.hover(gfx, popup.hit(point(lparam)), true);
             0
         }
@@ -897,8 +978,9 @@ unsafe extern "system" fn popup_proc(
         }
         WM_APP_FRAME => {
             let (time, glow) = (now(), popup.glow.get());
-            let done = popup.fade.get().done(time) && glow.done(time);
-            if glow.value(time) == popup.light.get() {
+            let tall = popup.tall.get();
+            let done = popup.fade.get().done(time) && glow.done(time) && tall.done(time);
+            if glow.value(time) == popup.light.get() && tall.value(time) == popup.drawn.get() {
                 popup.present();
             } else {
                 popup.render(gfx);

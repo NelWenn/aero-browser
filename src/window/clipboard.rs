@@ -53,9 +53,10 @@ pub fn read(owner: HWND) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
-/// Faux si une autre application tient le presse-papiers.
-pub fn write(owner: HWND, text: &str) -> bool {
-    put(owner, text, false)
+/// Faux si une autre application tient le presse-papiers. `private` : Windows ne le garde ni dans
+/// l'historique du presse-papiers ni en ligne.
+pub fn write(owner: HWND, text: &str, private: bool) -> bool {
+    put(owner, text, private)
 }
 
 /// Copie un mot de passe, que Windows ne garde ni dans l'historique du presse-papiers ni en ligne.

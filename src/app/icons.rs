@@ -58,7 +58,9 @@ fn sound(png: &[u8]) -> bool {
 /// Le fichier à écrire. Une icône hors limites est laissée de côté.
 pub fn write<'a>(icons: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> Vec<u8> {
     let mut out = Vec::new();
-    let kept = icons.into_iter().filter(|(key, png)| !key.is_empty() && sound(png));
+    let kept = icons
+        .into_iter()
+        .filter(|(key, png)| !key.is_empty() && sound(png));
     for (key, png) in kept.take(MAX_ICONS) {
         let Ok(len) = u8::try_from(key.len()) else {
             continue;
@@ -87,7 +89,10 @@ mod tests {
     #[test]
     fn icons_come_back_and_a_cut_file_keeps_its_beginning() {
         let (small, large) = (png(16, 16, 90), png(64, 40, MAX_PNG));
-        let icons = [("a.fr", &small[..]), ("docs.google.com/document", &large[..])];
+        let icons = [
+            ("a.fr", &small[..]),
+            ("docs.google.com/document", &large[..]),
+        ];
         let bytes = write(icons);
         assert_eq!(read(&bytes), icons);
         let first = 1 + 4 + 4 + small.len();
@@ -133,6 +138,9 @@ mod tests {
         let bytes = write(std::iter::repeat_n(("a.fr", &small[..]), 200));
         assert_eq!(read(&bytes).len(), MAX_ICONS);
         let long = "a".repeat(256);
-        assert_eq!(write([(&long[..], &small[..]), ("a.fr", b"GIF89a"), ("", &small)]), []);
+        assert_eq!(
+            write([(&long[..], &small[..]), ("a.fr", b"GIF89a"), ("", &small)]),
+            [0u8; 0]
+        );
     }
 }

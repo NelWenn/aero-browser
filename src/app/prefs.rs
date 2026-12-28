@@ -119,6 +119,9 @@ impl Prefs {
                         .find(|u| u.key() == value)
                         .unwrap_or(prefs.options.updates);
                 }
+                "ads" => prefs.options.ads = value != "0",
+                "cookies" => prefs.options.cookies = value != "0",
+                "danger" => prefs.options.danger = value != "0",
                 "window" => prefs.window = parse_placement(value),
                 _ => {}
             }
@@ -155,6 +158,12 @@ impl Prefs {
             u8::from(self.options.passwords),
             u8::from(self.options.hello),
             self.options.updates.key(),
+        );
+        out += &format!(
+            "ads={}\ncookies={}\ndanger={}\n",
+            u8::from(self.options.ads),
+            u8::from(self.options.cookies),
+            u8::from(self.options.danger),
         );
         if let Some(w) = self.window {
             out += &format!(
@@ -228,6 +237,9 @@ mod tests {
                 passwords: false,
                 hello: false,
                 updates: Updates::Notify,
+                ads: false,
+                cookies: false,
+                danger: false,
             },
             window: Some(Placement {
                 x: -1200,

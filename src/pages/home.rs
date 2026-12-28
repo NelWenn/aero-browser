@@ -3,17 +3,17 @@
 use std::collections::HashSet;
 
 use super::{Snapshot, base64, tile};
-use crate::app::home::{FAVORITES, Home, OFTEN, address, list, site_name};
+use crate::app::calendar::Calendar;
+use crate::app::dates::unix_now;
+use crate::app::home::{FAVORITES, Home, OFTEN, Place, address, list, site_name};
 use crate::app::state::{Flight, State, VISIBLE_FAVORITES};
 use crate::json::quote;
-use crate::lang::word;
+use crate::lang::{tr, word};
 use crate::navigation::{Page, icon_key, is_web};
 use crate::ui::layout::Rect;
 use crate::ui::theme::{WorkspaceColor, ink, rgb};
 use crate::ui::tiles::tile_for;
 
-/// Largeur de l'heure, réservée d'avance : la vraie barre ne peut pas mesurer celle de la page.
-const CLOCK: f32 = 2.4;
 /// Hauteur du champ de recherche.
 pub const TALL: f32 = 56.0;
 /// Sites proposés quand on en ajoute un.
@@ -22,7 +22,7 @@ const MOST_KNOWN: usize = 60;
 const MAX_ICONS: usize = 256 * 1024;
 
 /// Mots que demande `home.js`, avec ceux des couleurs.
-pub const WORDS: [&str; 35] = [
+pub const WORDS: &[&str] = &[
     "Customise",
     "Done",
     "Folders",
@@ -58,7 +58,79 @@ pub const WORDS: [&str; 35] = [
     "This folder is empty. Add sites to it with Customise.",
     "Your favourite sites will appear here. Add some with Customise.",
     "That address isn’t valid",
+    PRIVATE,
+    "Landscape",
+    "Coast",
+    "Rooftops",
+    "Forest",
+    "Peaks",
+    "Sky",
+    "Follows the time",
+    "Follows the appearance",
+    "Widgets",
+    "Weather",
+    "Clear sky",
+    "Mostly clear",
+    "Partly cloudy",
+    "Overcast",
+    "Fog",
+    "Drizzle",
+    "Light rain",
+    "Rain",
+    "Heavy rain",
+    "Freezing rain",
+    "Light snow",
+    "Snow",
+    "Heavy snow",
+    "Showers",
+    "Heavy showers",
+    "Snow showers",
+    "Thunderstorm",
+    "feels like {}",
+    "wind {} km/h",
+    "Next 24 hours, from {} to {}",
+    "Search for a city",
+    "Cities",
+    "Choose a city",
+    "Change the city",
+    "No city by that name",
+    "Open-Meteo didn’t answer. Check your connection.",
+    "AERO asks Open-Meteo, a free weather service, for the city you type here, then for the weather around it.",
+    "Asking…",
+    "Asking for the weather…",
+    "Not available right now",
+    "The weather isn’t available right now. AERO will try again.",
+    "Weather data by Open-Meteo.com",
+    "Calendar",
+    "Calendars",
+    "Add yours",
+    "Today",
+    "Tomorrow",
+    "All day",
+    "Until {}",
+    "in {} min",
+    "Next event",
+    "Untitled",
+    "Nothing planned",
+    "Nothing planned that day",
+    "In the next two weeks",
+    "Previous month",
+    "Next month",
+    "Not answering",
+    "Paste the address of a calendar",
+    "That isn’t the address of a calendar",
+    "This calendar is too large for AERO.",
+    "This calendar didn’t answer. Check your connection.",
+    "You already have as many calendars as AERO can show.",
+    "This calendar is already here.",
+    "In Google Calendar on a computer, open the settings of your calendar and copy its “Secret address in iCal format”.",
+    "In the Calendar app, share your calendar, turn on “Public calendar” and copy the link. Anyone who has that link can read the calendar.",
+    "AERO keeps this address encrypted on this computer, and only reads the calendar.",
+    "Hide the titles on the home page",
 ];
+
+/// Ce que dit une fenêtre privée, sans promettre plus qu'elle ne fait.
+const PRIVATE: &str = "When you close this window, AERO forgets its history, cookies and sign-ins. Your downloads stay. Sites, your internet provider, and your school or employer can still see what you visit.";
 
 /// Un site montré : son nom et son icône, jamais le titre d'une page.
 #[derive(Clone, Debug, PartialEq)]
@@ -80,13 +152,55 @@ pub struct Landing {
     /// Teinte claire du moment.
     tint: u32,
     turn: u32,
+    /// Météo en JSON, si elle est connue.
+    weather: Option<String>,
+    calendars: Vec<Calendar>,
+    /// Fenêtre privée : pas de dossier, seulement ce qu'elle garde et ne garde pas.
+    private: bool,
 }
 
 impl Landing {
+    /// Reprend de `now` ce que la page sait déjà : l'endroit où l'on s'est arrêté et, si elle a fait ce
+    /// tour elle-même, le tour. Rien de cela ne vaut de la refaire.
+    pub fn catch_up(&mut self, now: &Self, mine: bool) {
+        self.home.last.clone_from(&now.home.last);
+        if mine {
+            self.turn = now.turn;
+        }
+    }
+
+    /// Ce qu'il en reste à dire à la page qui était prête d'avance.
+    pub fn whereabouts(&self) -> String {
+        format!(
+            "{{\"last\":{},\"turn\":{}}}",
+            quote(&self.home.last),
+            self.turn
+        )
+    }
+
     pub fn of(state: &State) -> Self {
         let shown = state.space().favorites.iter().take(VISIBLE_FAVORITES);
         let favorites: Vec<_> = shown.filter(|f| is_web(&f.url)).collect();
         let mut home = state.home.clone();
+        if state.private {
+            return Self {
+                home: Home {
+                    places: vec![Place {
+                        id: FAVORITES.into(),
+                        name: tr("Private browsing").into(),
+                        at: 0.0,
+                        sites: Vec::new(),
+                    }],
+                    widgets: Vec::new(),
+                    city: None,
+                    ..home
+                },
+                tint: state.tint()[0].hex(),
+                turn: state.home_turn,
+                private: true,
+                ..Self::default()
+            };
+        }
         for place in &mut home.places {
             match place.id.as_str() {
                 FAVORITES => place.sites = favorites.iter().map(|f| f.url.clone()).collect(),
@@ -131,6 +245,9 @@ impl Landing {
             tint: state.tint()[0].hex(),
             turn: state.home_turn,
             home,
+            weather: state.weather(unix_now()),
+            calendars: state.calendars(),
+            private: false,
         }
     }
 }
@@ -144,6 +261,9 @@ pub(super) fn data(data: &Snapshot, search: &str, tiles: &mut Vec<String>) -> St
         known,
         tint,
         turn,
+        weather,
+        calendars,
+        private,
     } = &data.home;
     let shown = (home.places.iter()).filter(|p| p.id != OFTEN || !p.sites.is_empty());
     let sites = sites.iter().map(|Site { url, name, icon }| {
@@ -162,12 +282,17 @@ pub(super) fn data(data: &Snapshot, search: &str, tiles: &mut Vec<String>) -> St
         let hex = color.color(false).hex();
         format!("[\"#{hex:06x}\",{},{}]", quote(color.label()), hex == *tint)
     });
-    let words = WORDS.map(|en| format!("{}:{}", quote(en), quote(word(true, en))));
+    let words = WORDS
+        .iter()
+        .map(|en| format!("{}:{}", quote(en), quote(word(true, en))));
     let ink = ink(rgb(*tint));
+    let events = calendars.iter().enumerate();
+    let events = events.flat_map(|(at, c)| c.entries.iter().map(move |entry| entry.json(at)));
     let json = format!(
-        "{{\"key\":{},\"turn\":{turn},\"french\":{},\"dark\":{},\"still\":{},\"search\":{},\
+        "{{\"key\":{},\"turn\":{turn},\"french\":{},\"dark\":{},\"still\":{},\"private\":{private},\"search\":{},\
          \"colour\":{{\"wing\":\"{}\",\"flap\":\"{}\",\"blue\":{}}},\"accents\":[{}],\"theme\":\"{}\",\
-         \"often\":{},\"hidden\":{},\"start\":{},\"last\":{},\"wind\":{},\
+         \"often\":{},\"hidden\":{},\"start\":{},\"last\":{},\"wind\":{},\"land\":\"{}\",\
+         \"sky\":\"{}\",\"widgets\":{},\"discreet\":{},\"city\":{},\"weather\":{},\"calendars\":{},\"events\":{},\
          \"places\":{},\"sites\":{{{sites}}},\"known\":{},\"words\":{{{}}}}}",
         quote(&data.key),
         data.french,
@@ -184,10 +309,30 @@ pub(super) fn data(data: &Snapshot, search: &str, tiles: &mut Vec<String>) -> St
         quote(&home.start),
         quote(&home.last),
         home.wind,
+        home.land,
+        home.sky(),
+        list(home.widgets.iter().map(|w| quote(w.key()))),
+        home.discreet,
+        home.city_json(),
+        weather.as_deref().unwrap_or("null"),
+        list(calendars.iter().map(
+            |Calendar {
+                 id,
+                 name,
+                 host,
+                 failed,
+                 read,
+                 ..
+             }| {
+                let (name, host) = (quote(name), quote(host));
+                format!("{{\"id\":{id},\"name\":{name},\"host\":{host},\"failed\":{failed},\"read\":{read}}}")
+            }
+        )),
+        list(events),
         list(shown.map(|p| p.json(p.label(data.french)))),
         list(known.iter().map(|url| quote(url))),
         if data.french {
-            words.join(",")
+            words.collect::<Vec<_>>().join(",")
         } else {
             String::new()
         },
@@ -203,19 +348,41 @@ fn inert(json: &str) -> String {
 /// Le script de la page, après celui de toutes les pages.
 pub(super) fn script() -> String {
     let scene = inert(&quote(include_str!("home.glsl")));
-    format!("const SCENE={scene};{}", include_str!("home.js"))
+    let (agenda, home) = (include_str!("agenda.js"), include_str!("home.js"));
+    let lands = LANDS.join("\n");
+    format!("const SCENE={scene},LANDS={{}};{lands}{agenda}{home}")
 }
 
-/// Les plans du paysage, peints par `outils/panorama`.
-static IMAGES: [(&str, &[u8]); 7] = [
-    ("plan-0", include_bytes!("../../assets/home/plan-0.avif")),
-    ("plan-1", include_bytes!("../../assets/home/plan-1.avif")),
-    ("plan-2", include_bytes!("../../assets/home/plan-2.avif")),
-    ("plan-3", include_bytes!("../../assets/home/plan-3.avif")),
-    ("plan-4", include_bytes!("../../assets/home/plan-4.avif")),
-    ("bruit", include_bytes!("../../assets/home/bruit.avif")),
-    ("nuages", include_bytes!("../../assets/home/nuages.avif")),
+/// Les paysages : leurs plans, leurs tons et le nuanceur de leurs matières.
+const LANDS: [&str; 4] = [
+    include_str!("lands/coast.js"),
+    include_str!("lands/roofs.js"),
+    include_str!("lands/forest.js"),
+    include_str!("lands/peaks.js"),
 ];
+
+macro_rules! images {
+    ($($name:literal)*) => {
+        &[$(($name, include_bytes!(concat!("../../assets/home/", $name, ".avif")))),*]
+    };
+}
+
+/// Les plans des paysages, leur lumière au fil du jour et leurs lampes, peints par `outils/panorama`.
+#[rustfmt::skip]
+static IMAGES: &[(&str, &[u8])] = images!(
+    "bruit" "nuages"
+    "coast-vue" "roofs-vue" "forest-vue" "peaks-vue"
+    "coast-plan-0" "coast-plan-1" "coast-plan-2" "coast-plan-3" "coast-plan-4"
+    "coast-jour-0" "coast-jour-1" "coast-jour-2" "coast-jour-3" "coast-jour-4"
+    "roofs-plan-0" "roofs-plan-1" "roofs-plan-2" "roofs-plan-3" "roofs-plan-4"
+    "roofs-jour-0" "roofs-jour-1" "roofs-jour-2" "roofs-jour-3" "roofs-jour-4"
+    "roofs-own" "roofs-nuit"
+    "forest-plan-0" "forest-plan-1" "forest-plan-2" "forest-plan-3" "forest-plan-4"
+    "forest-jour-0" "forest-jour-1" "forest-jour-2" "forest-jour-3" "forest-jour-4"
+    "peaks-plan-0" "peaks-plan-1" "peaks-plan-2" "peaks-plan-3" "peaks-plan-4"
+    "peaks-jour-0" "peaks-jour-1" "peaks-jour-2" "peaks-jour-3" "peaks-jour-4"
+    "peaks-own" "peaks-nuit"
+);
 
 /// Image AVIF servie à cette adresse, écrite exactement ainsi. Toute autre ressource est refusée.
 pub fn image(url: &str) -> Option<&'static [u8]> {
@@ -228,20 +395,13 @@ pub fn image(url: &str) -> Option<&'static [u8]> {
 
 /// Place du champ de recherche dans une page de cette taille. `field` de `home.js` fait le même calcul.
 pub fn field(w: f32, h: f32) -> Rect {
-    let margin = (w * 0.048).clamp(24.0, 72.0);
-    let clock = (h * 0.205).clamp(96.0, 190.0).round();
-    let top = (h * 0.05).clamp(20.0, 48.0);
-    // Hauteur de la date et de l'heure, sans le vide au-dessus et au-dessous des lettres.
-    let tall = (h * 0.025).clamp(16.0, 21.0) * 0.7 + (h * 0.022).clamp(12.0, 20.0) + clock * 0.7;
-    let room = w - 2.0 * margin - clock * CLOCK - 48.0;
-    let (x, y, width) = if room >= 480.0 {
-        let width = room.min(640.0);
-        (w - margin - width, top + tall / 2.0 - TALL / 2.0, width)
-    } else {
-        let gap = (h * 0.045).clamp(22.0, 40.0);
-        (margin, top + tall + gap, (w - 2.0 * margin).min(700.0))
-    };
-    Rect::new(x.round(), y.round(), width.round(), TALL)
+    let margin = (w * 0.048).clamp(16.0, 72.0);
+    let clock = (h * 0.235).min(w * 0.3).clamp(72.0, 230.0).round();
+    // De la date et de l'heure, sans le vide au-dessus et au-dessous des lettres.
+    let date = (h * 0.025).clamp(16.0, 21.0) * 0.7 + (h * 0.024).clamp(12.0, 22.0);
+    let y = (h * 0.062).clamp(24.0, 64.0) + date + clock * 0.7 + (h * 0.045).clamp(18.0, 42.0);
+    let width = (w - 2.0 * margin).min(620.0);
+    Rect::new(((w - width) / 2.0).round(), y.round(), width.round(), TALL)
 }
 
 #[cfg(test)]
@@ -250,10 +410,10 @@ mod tests {
 
     use super::super::{Link, patch, respond};
     use super::*;
-    use crate::app::dates::unix_now;
-    use crate::app::home::Place;
-    use crate::app::state::{Favicon, Favorite};
+    use crate::app::calendar::{self, Reply};
+    use crate::app::state::{Event, Favicon, Favorite};
     use crate::json::Json;
+    use crate::vault::Secret;
 
     fn visit(title: &str, url: &str) -> Link {
         Link {
@@ -299,16 +459,16 @@ mod tests {
         let mut state = State::new(2);
         state.history = vec![
             visit(
-                "Secret médical",
-                "https://www.visite.fr/dossier/secret?q=secret#secret",
+                "La cachette",
+                "https://www.visite.fr/dossier/cachette?q=cachette#cachette",
             ),
-            visit("Secret médical", "https://www.google.com/search?q=secret"),
+            visit("La cachette", "https://www.google.com/search?q=cachette"),
             visit(
-                "Secret médical",
-                "https://docs.google.com/document/d/secret/edit",
+                "La cachette",
+                "https://docs.google.com/document/d/cachette/edit",
             ),
         ];
-        let mut kept = Favorite::new("Boîte secrète (3)", "https://courrier.fr/");
+        let mut kept = Favorite::new("La cachette (3)", "https://courrier.fr/");
         kept.favicon = icon(3);
         let mut renamed = Favorite::new("Mes « plantes »", "https://jardin.fr/");
         renamed.renamed = true;
@@ -319,7 +479,7 @@ mod tests {
             let script = patch(&url, &data).unwrap();
             for text in [respond(&url, &data).body, script] {
                 let text = text.to_lowercase();
-                assert!(!text.contains("secret") && !text.contains("secrète"));
+                assert!(!text.contains("cachette"));
                 assert!(text.contains("https://www.visite.fr/"));
             }
             let data = given(&respond(&url, &data).body);
@@ -344,11 +504,11 @@ mod tests {
             id: "d1".into(),
             name: hostile.into(),
             at: 0.5,
-            sites: vec!["https://a.fr/\"><b>".into()],
+            sites: vec!["https://a.fr/\"><u>".into()],
         });
         state.home.hide("https://b.fr/");
         let body = respond("aero://newtab/", &snapshot(&state, true)).body;
-        assert!(!body.contains(hostile) && !body.contains("<b>"));
+        assert!(!body.contains(hostile) && !body.contains("<u>"));
         let (page, _) = body.split_once("<script").unwrap();
         assert!(page.contains(
             "<body class=\"newtab\"><canvas class=\"view\" aria-hidden=\"true\"></canvas><main"
@@ -380,6 +540,77 @@ mod tests {
     }
 
     #[test]
+    fn widgets_reach_the_page_without_an_address_and_never_in_private() {
+        let mut state = State::new(2);
+        let city = "{\"name\":\"Lyon\",\"lat\":45.76,\"lon\":4.84}";
+        let home = Home::default()
+            .json()
+            .replace("\"sky\":\"time\"", "\"sky\":\"theme\"");
+        let home = home.replace("\"widgets\":[]", "\"widgets\":[\"calendar\",\"weather\"]");
+        state.restore_home(&home.replace("\"city\":null", &format!("\"city\":{city}")));
+        let address = Secret::from("https://agenda.fr/secret/basic.ics".to_string());
+        state.restore_calendars(&format!(
+            "[{{\"name\":\"</script>\",\"address\":\"{}\"}}]",
+            address.text()
+        ));
+        let text = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:</script>\nDTSTART:20200101\nRRULE:FREQ=DAILY\nEND:VEVENT\n";
+        let feed = calendar::read(text.as_bytes(), unix_now()).unwrap();
+        state.update(Event::Calendar {
+            address,
+            reply: Reply::Feed(feed),
+        });
+
+        let body = respond("aero://newtab/", &snapshot(&state, true)).body;
+        assert!(
+            !body.contains("secret")
+                && !format!("{:?}", snapshot(&state, true)).contains("basic.ics")
+        );
+        let data = given(&body);
+        let texts = |name: &str| {
+            data.get(name)
+                .unwrap()
+                .list()
+                .iter()
+                .map(|j| j.text().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            (data.str("sky"), texts("widgets")),
+            (Some("theme"), vec!["calendar".into(), "weather".into()])
+        );
+        assert_eq!(
+            (data.get("city"), data.get("weather")),
+            (Json::parse(city).as_ref(), Some(&Json::Null))
+        );
+        let calendar = &data.get("calendars").unwrap().list()[0];
+        assert_eq!(
+            (calendar.str("name"), calendar.str("host")),
+            (Some("</script>"), Some("agenda.fr"))
+        );
+        assert!(calendar.get("id").unwrap().number::<u32>().is_some());
+        let event = &data.get("events").unwrap().list()[0];
+        assert_eq!(
+            (event.str("title"), event.str("rule")),
+            (Some("</script>"), Some("FREQ=DAILY"))
+        );
+
+        // Même si le modèle en avait gardé quelque chose.
+        state.private = true;
+        let body = respond("aero://newtab/", &snapshot(&state, true)).body;
+        let data = given(&body);
+        for (name, empty) in [
+            ("widgets", "[]"),
+            ("city", "null"),
+            ("weather", "null"),
+            ("calendars", "[]"),
+            ("events", "[]"),
+        ] {
+            assert_eq!(data.get(name), Json::parse(empty).as_ref(), "{name}");
+        }
+        assert!(data.str("sky") == Some("theme") && !body.contains("agenda.fr"));
+    }
+
+    #[test]
     fn icons_never_make_the_page_too_heavy() {
         let mut state = State::new(2);
         state.spaces[0].favorites = (0..VISIBLE_FAVORITES)
@@ -398,12 +629,13 @@ mod tests {
     #[test]
     fn the_field_is_where_the_page_draws_it() {
         for (page, x, y, w) in [
-            ((1220.0, 860.0), 529.0, 93.0, 632.0),
-            ((1920.0, 1000.0), 1208.0, 104.0, 640.0),
-            ((3440.0, 1300.0), 2728.0, 104.0, 640.0),
-            ((900.0, 620.0), 43.0, 173.0, 700.0),
-            ((640.0, 560.0), 31.0, 157.0, 579.0),
-            ((500.0, 700.0), 24.0, 195.0, 452.0),
+            ((1220.0, 860.0), 300.0, 269.0, 620.0),
+            ((1920.0, 1000.0), 650.0, 302.0, 620.0),
+            ((3440.0, 1300.0), 1410.0, 304.0, 620.0),
+            ((900.0, 620.0), 140.0, 195.0, 620.0),
+            ((640.0, 560.0), 31.0, 177.0, 579.0),
+            ((500.0, 700.0), 24.0, 209.0, 452.0),
+            ((360.0, 300.0), 17.0, 116.0, 325.0),
         ] {
             assert_eq!(field(page.0, page.1), Rect::new(x, y, w, TALL), "{page:?}");
         }
@@ -411,23 +643,30 @@ mod tests {
 
     #[test]
     fn only_the_images_of_the_landscape_are_served() {
-        for (name, bytes) in IMAGES {
+        for &(name, bytes) in IMAGES {
             assert_eq!(image(&format!("aero://newtab/{name}.avif")), Some(bytes));
             assert_eq!(&bytes[4..12], b"ftypavif", "{name}");
+        }
+        for land in crate::app::home::LANDS {
+            let planes = (0..5).flat_map(|k| [format!("plan-{k}"), format!("jour-{k}")]);
+            for name in planes.chain(["vue".into()]) {
+                let url = format!("aero://newtab/{land}-{name}.avif");
+                assert!(image(&url).is_some(), "{url}");
+            }
         }
         for url in [
             "aero://newtab/",
             "aero://newtab/.avif",
-            "aero://newtab/plan-5.avif",
-            "aero://newtab/plan-0.avif?x",
-            "aero://newtab/plan-0.avif#x",
-            "aero://newtab/plan-0.AVIF",
-            "aero://newtab/../plan-0.avif",
-            "aero://newtab//plan-0.avif",
-            "aero://newtab/%70lan-0.avif",
-            "aero://settings/plan-0.avif",
-            "aero://newtab.fr/plan-0.avif",
-            "https://newtab/plan-0.avif",
+            "aero://newtab/coast-plan-5.avif",
+            "aero://newtab/coast-plan-0.avif?x",
+            "aero://newtab/coast-plan-0.avif#x",
+            "aero://newtab/coast-plan-0.AVIF",
+            "aero://newtab/../coast-plan-0.avif",
+            "aero://newtab//coast-plan-0.avif",
+            "aero://newtab/%63oast-plan-0.avif",
+            "aero://settings/coast-plan-0.avif",
+            "aero://newtab.fr/coast-plan-0.avif",
+            "https://newtab/coast-plan-0.avif",
         ] {
             assert_eq!(image(url), None, "{url}");
         }
@@ -443,9 +682,18 @@ mod tests {
             asked += 1;
         }
         assert!(asked > 20);
-        // Les deux phrases d'un dossier vide sont choisies dans l'appel.
-        for word in WORDS.iter().filter(|word| word.contains("Customise.")) {
+        // Aucun mot n'est donné pour rien.
+        let colours = WorkspaceColor::ALL.map(WorkspaceColor::label);
+        for word in WORDS.iter().filter(|word| !colours.contains(word)) {
             assert!(script.contains(&format!("'{word}'")), "{word}");
+        }
+        // Un texte choisi dans l'appel ne se voit pas ci-dessus : il est dans le tableau français.
+        for text in script
+            .lines()
+            .flat_map(|line| line.split('\'').skip(1).step_by(2))
+        {
+            let spoken = text.contains(' ') && word(true, text) != text;
+            assert!(!spoken || WORDS.contains(&text), "{text}");
         }
     }
 }

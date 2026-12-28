@@ -36,13 +36,18 @@ pub struct AeroSettings {
     pub warm_tabs: Option<usize>,
     /// Remplit la barre latérale avec les onglets des maquettes (`--demo`).
     pub demo: bool,
+    /// Fenêtre privée (`--private`) : un autre processus, qui n'écrit rien de ce qu'on y fait.
+    pub private: bool,
 }
 
 impl AeroSettings {
     /// Construit la configuration par défaut à partir des variables d'environnement.
-    pub fn load(cli_url: Option<String>, demo: bool) -> Self {
+    pub fn load(cli_url: Option<String>, demo: bool, private: bool) -> Self {
         let base_dir = default_local_data_dir();
-        let root_cache_path = base_dir.join("profile");
+        let root_cache_path = match private {
+            true => private_folder(),
+            false => base_dir.join("profile"),
+        };
         let log_dir = base_dir.join("logs");
         let log_file = log_dir.join("aero-cef.log");
         let app_log_file = log_dir.join("aero.log");
@@ -69,6 +74,7 @@ impl AeroSettings {
                 .ok()
                 .and_then(|n| n.trim().parse().ok()),
             demo,
+            private,
         }
     }
 }
@@ -78,6 +84,12 @@ impl AeroSettings {
 pub fn trial() -> Option<PathBuf> {
     let folder = PathBuf::from(std::env::var_os("AERO_TRIAL")?);
     folder.is_absolute().then_some(folder)
+}
+
+/// Dossier de Chromium pour les fenêtres privées. Leurs pages n'y écrivent rien ; Chromium y met ce
+/// qu'il lui faut pour démarrer.
+pub fn private_folder() -> PathBuf {
+    default_local_data_dir().join("private")
 }
 
 /// Retourne le répertoire de données local d'AERO (`%LOCALAPPDATA%\AERO` sous Windows).

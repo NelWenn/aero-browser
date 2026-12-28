@@ -25,17 +25,20 @@ use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Performance::QueryPerformanceFrequency;
-use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentThread, OpenProcess, PROCESS_SYNCHRONIZE, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_HIGHEST, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{
+    CreateMutexW, GetCurrentThread, OpenProcess, PROCESS_SYNCHRONIZE, SetThreadPriority,
+    THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_HIGHEST, WaitForSingleObject,
+};
 use windows_sys::Win32::UI::Controls::BST_CHECKED;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_TAB};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use super::{Gauge, Tempo, say};
 use super::install;
 use super::pack::Pack;
 use super::show::{self, Cue, LANDED, MARGIN, OPENED, Pad, RADIUS, Shore, Show};
 use super::sound::Sound;
 use super::tide::{self, Mirror, View};
+use super::{Gauge, Tempo, say};
 use crate::app::state::{self, Event, State};
 use crate::navigation::Page;
 use crate::pages::welcome;
@@ -46,7 +49,9 @@ use crate::ui::render::{Align, Canvas, Font, Gfx, IconStyle};
 use crate::ui::theme::{CLOSE, Rgba, rgb};
 use crate::window::clock;
 use crate::window::screen::Screen;
-use crate::window::util::{animations_enabled, client_size, cursor, french, monitor_rects, now, scale_of, wide};
+use crate::window::util::{
+    animations_enabled, client_size, cursor, french, monitor_rects, now, scale_of, wide,
+};
 use crate::window::win32::{self, WM_APP_FRAME, WM_APP_REVEAL};
 
 /// Carte, en DIP.
@@ -364,7 +369,10 @@ pub fn open(job: Job) -> Result<(), &'static str> {
     let veil = create_window(Some(hwnd))?;
     let stage = Stage::new(hwnd, veil, job).map_err(|error| {
         show::log(&format!("ouverture : {error}"));
-        say("The graphics card did not respond.", "La carte graphique ne répond pas.")
+        say(
+            "The graphics card did not respond.",
+            "La carte graphique ne répond pas.",
+        )
     })?;
     STAGE.set(Some(stage));
     with(|s| {
@@ -404,7 +412,10 @@ pub fn open(job: Job) -> Result<(), &'static str> {
 
 /// La fenêtre de la carte, ou celle qui dessine, devant elle et tout le reste de son écran.
 fn create_window(card: Option<HWND>) -> Result<HWND, &'static str> {
-    let (class, title) = (wide(win32::INSTALLER), wide(say("AERO Setup", "Installation d’AERO")));
+    let (class, title) = (
+        wide(win32::INSTALLER),
+        wide(say("AERO Setup", "Installation d’AERO")),
+    );
     let veil = "AeroSetupVeil";
     let shape = |name: &[u16], act: WNDPROC| WNDCLASSEXW {
         cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -425,7 +436,11 @@ fn create_window(card: Option<HWND>) -> Result<HWND, &'static str> {
     // SAFETY: chaînes terminées par zéro, procédures de la bonne signature.
     unsafe {
         let instance = GetModuleHandleW(ptr::null());
-        let act: WNDPROC = if card.is_some() { Some(DefWindowProcW) } else { Some(procedure) };
+        let act: WNDPROC = if card.is_some() {
+            Some(DefWindowProcW)
+        } else {
+            Some(procedure)
+        };
         RegisterClassExW(&WNDCLASSEXW {
             hInstance: instance,
             hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
@@ -451,9 +466,12 @@ fn create_window(card: Option<HWND>) -> Result<HWND, &'static str> {
             let calm = wide("NonRudeHWND");
             SetPropW(hwnd, calm.as_ptr(), 1 as _);
         }
-        (!hwnd.is_null())
-            .then_some(hwnd)
-            .ok_or_else(|| say("The window could not open.", "La fenêtre n’a pas pu s’ouvrir."))
+        (!hwnd.is_null()).then_some(hwnd).ok_or_else(|| {
+            say(
+                "The window could not open.",
+                "La fenêtre n’a pas pu s’ouvrir.",
+            )
+        })
     }
 }
 
@@ -518,7 +536,10 @@ impl Stage {
     fn new(hwnd: HWND, veil: HWND, job: Job) -> windows::core::Result<Self> {
         let gfx = Gfx::new()?;
         let (area, work) = monitor_rects(hwnd);
-        let room = ((work.right - work.left) as f32, (work.bottom - work.top) as f32);
+        let room = (
+            (work.right - work.left) as f32,
+            (work.bottom - work.top) as f32,
+        );
         // Sur un petit écran, la carte entière reste visible.
         let fit = (room.0 / (CARD.w + INSET)).min(room.1 / (CARD.h + INSET));
         let scale = scale_of(hwnd).min(fit);
@@ -530,7 +551,15 @@ impl Stage {
         unsafe {
             let flags = SWP_NOZORDER | SWP_NOACTIVATE;
             SetWindowPos(hwnd, ptr::null_mut(), x, y, w, h, flags);
-            SetWindowPos(veil, ptr::null_mut(), area.left, area.top, size.0, size.1, flags);
+            SetWindowPos(
+                veil,
+                ptr::null_mut(),
+                area.left,
+                area.top,
+                size.0,
+                size.1,
+                flags,
+            );
         }
         win32::set_icons(hwnd, &gfx, scale);
         let size = (size.0 as u32, size.1 as u32);
@@ -587,20 +616,33 @@ impl Stage {
     /// ici, avant que la fenêtre paraisse, et non au milieu du film.
     fn warm(&mut self) {
         let face = self.compose();
-        let size = (self.area.right - self.area.left, self.area.bottom - self.area.top);
-        let whole = RECT { left: 0, top: 0, right: size.0, bottom: size.1 };
+        let size = (
+            self.area.right - self.area.left,
+            self.area.bottom - self.area.top,
+        );
+        let whole = RECT {
+            left: 0,
+            top: 0,
+            right: size.0,
+            bottom: size.1,
+        };
         let size = (size.0 as u32, size.1 as u32);
-        let Ok(line) = self.screen.mist(&self.gfx, self.scale, |c| line(c, &face, 0)) else {
+        let Ok(line) = self
+            .screen
+            .mist(&self.gfx, self.scale, |c| line(c, &face, 0))
+        else {
             return;
         };
-        let _ = self.screen.paint(&self.gfx, size, native_rect(&whole), self.scale, |c, _| {
-            c.mist(&line, 5.0, 1.0);
-            let r = Rect::new(0.0, 0.0, 900.0, 104.0);
-            c.text("0123456789", FIGURE, r, INK, Align::Left);
-            c.text("%", PERCENT, r, INK, Align::Left);
-            // Rien de tout cela ne doit paraître.
-            c.clear();
-        });
+        let _ = self
+            .screen
+            .paint(&self.gfx, size, native_rect(&whole), self.scale, |c, _| {
+                c.mist(&line, 5.0, 1.0);
+                let r = Rect::new(0.0, 0.0, 900.0, 104.0);
+                c.text("0123456789", FIGURE, r, INK, Align::Left);
+                c.text("%", PERCENT, r, INK, Align::Left);
+                // Rien de tout cela ne doit paraître.
+                c.clear();
+            });
     }
 
     /// Avant que la fenêtre paraisse : sans film, l'encre est déjà là.
@@ -684,7 +726,10 @@ impl Stage {
         if hidden && self.mirror.is_none() {
             self.mirror = Mirror::new(self.screen.device(), native_rect(&self.area));
         }
-        self.watching = hidden.then_some(Watch { at: time + 60.0, image: None });
+        self.watching = hidden.then_some(Watch {
+            at: time + 60.0,
+            image: None,
+        });
         hidden
     }
 
@@ -730,7 +775,12 @@ impl Stage {
             control.put(command, self.scale);
         }
         // Ce que lit un lecteur d'écran : la légende est dessinée, pas écrite.
-        let title = wide(&format!("{}: {} {}", say("AERO Setup", "Installation d’AERO"), face.title, face.body));
+        let title = wide(&format!(
+            "{}: {} {}",
+            say("AERO Setup", "Installation d’AERO"),
+            face.title,
+            face.body
+        ));
         // SAFETY: fenêtre vivante, texte terminé par zéro.
         unsafe { SetWindowTextW(self.hwnd, title.as_ptr()) };
         if face.main.place.is_some() && self.face.main != face.main {
@@ -758,8 +808,15 @@ impl Stage {
         let (title, body, [main, other, tick]) = match &self.scene {
             Scene::Offer => (
                 say("This is AERO", "Voici AERO"),
-                say("A fast, calm browser for Windows.", "Un navigateur rapide et calme pour Windows."),
-                [say("Install", "Installer"), "", say("Desktop shortcut", "Raccourci sur le Bureau")],
+                say(
+                    "A fast, calm browser for Windows.",
+                    "Un navigateur rapide et calme pour Windows.",
+                ),
+                [
+                    say("Install", "Installer"),
+                    "",
+                    say("Desktop shortcut", "Raccourci sur le Bureau"),
+                ],
             ),
             Scene::Busy => (
                 say("AERO is open", "AERO est ouvert"),
@@ -768,12 +825,19 @@ impl Stage {
             ),
             Scene::Working if slow => (
                 doing,
-                say("This is taking longer than usual.", "C’est plus long que d’habitude."),
+                say(
+                    "This is taking longer than usual.",
+                    "C’est plus long que d’habitude.",
+                ),
                 [""; 3],
             ),
             Scene::Working => (doing, "", [""; 3]),
             Scene::Opening => (say("Opening AERO", "Ouverture d’AERO"), "", [""; 3]),
-            Scene::Failed(why) => (missed, why.as_str(), [say("Try again", "Réessayer"), "", ""]),
+            Scene::Failed(why) => (
+                missed,
+                why.as_str(),
+                [say("Try again", "Réessayer"), "", ""],
+            ),
             Scene::Ask => (
                 say("Remove AERO?", "Supprimer AERO\u{A0}?"),
                 if self.ticked() {
@@ -899,7 +963,10 @@ impl Stage {
 
     fn leave(&mut self) {
         // Une mise à jour manquée laisse l'AERO d'avant : il se rouvre.
-        if matches!((self.job, &self.scene), (Job::Update(_), Scene::Failed(_) | Scene::Busy)) {
+        if matches!(
+            (self.job, &self.scene),
+            (Job::Update(_), Scene::Failed(_) | Scene::Busy)
+        ) {
             let _ = Command::new(install::exe()).spawn();
         }
         self.leaving.get_or_insert(now());
@@ -910,13 +977,17 @@ impl Stage {
     fn frame(&mut self) {
         let at = clock::beaten();
         // Les toutes premières images se font avant que l'horloge batte.
-        let time = if at == 0.0 { now() } else {
+        let time = if at == 0.0 {
+            now()
+        } else {
             // Sans place, ce battement compte comme un retard dans `tempo`. Un écran éteint n'en
             // libère plus, et l'installateur doit pourtant finir.
             if !self.screen.free() && at - self.last < 100.0 {
                 return;
             }
-            let Some(time) = self.tempo.tick(at) else { return };
+            let Some(time) = self.tempo.tick(at) else {
+                return;
+            };
             time
         };
         let mut dt = ((time - self.last) / 1000.0).clamp(0.0, 0.05) as f32;
@@ -926,7 +997,10 @@ impl Stage {
         if let Some(id) = self.pressed.take() {
             self.press(id);
         }
-        let done = self.outcome.as_ref().and_then(|outcome| outcome.try_recv().ok());
+        let done = self
+            .outcome
+            .as_ref()
+            .and_then(|outcome| outcome.try_recv().ok());
         if let Some(result) = done {
             self.outcome = None;
             self.finish(result);
@@ -940,7 +1014,11 @@ impl Stage {
         self.follow_aero(time);
         self.follow_arrival(time);
         let moved = corners(&monitor_rects(self.hwnd).0) != corners(&self.area);
-        let renewed = if moved && self.arrival.is_none() { self.renew() } else { Ok(()) };
+        let renewed = if moved && self.arrival.is_none() {
+            self.renew()
+        } else {
+            Ok(())
+        };
         if renewed.and_then(|()| self.draw(time, dt)).is_err() {
             let _ = self.renew();
             // Les photos de l'écran sont parties avec la carte graphique.
@@ -953,7 +1031,10 @@ impl Stage {
 
     /// Accorde le film au son. Faux tant que le premier échantillon n'est pas sorti.
     fn listen(&mut self, time: f64) -> bool {
-        let heard = self.sound.as_ref().map(|s| f64::from(s.heard().unwrap_or(0.0)) * 1000.0);
+        let heard = self
+            .sound
+            .as_ref()
+            .map(|s| f64::from(s.heard().unwrap_or(0.0)) * 1000.0);
         match heard {
             Some(heard) if heard <= 0.0 && time - self.cued < 1500.0 => {
                 self.born = time;
@@ -963,7 +1044,11 @@ impl Stage {
             Some(heard) if heard > 0.0 && heard < 2600.0 && time - self.cued < 5000.0 => {
                 let ahead = time - self.born - heard;
                 // La position du son avance par paliers : suivie de trop près, elle ferait trembler le film.
-                self.born += if ahead.abs() > 50.0 { ahead } else { ahead * 0.02 };
+                self.born += if ahead.abs() > 50.0 {
+                    ahead
+                } else {
+                    ahead * 0.02
+                };
             }
             _ => {}
         }
@@ -979,12 +1064,18 @@ impl Stage {
     fn tell(&mut self, scene: &str) {
         let (images, longest) = std::mem::take(&mut self.pace);
         let every = self.tempo.every;
-        show::log(&format!("{scene} : {images} images, la plus longue {longest:.0} ms, une sur {every}"));
+        show::log(&format!(
+            "{scene} : {images} images, la plus longue {longest:.0} ms, une sur {every}"
+        ));
     }
 
     /// Secondes d'ouverture.
     fn open(&self, time: f64) -> f32 {
-        if self.film { ((time - self.born) / 1000.0) as f32 } else { OPENED }
+        if self.film {
+            ((time - self.born) / 1000.0) as f32
+        } else {
+            OPENED
+        }
     }
 
     /// Secondes depuis que la légende parle ; négatif avant.
@@ -1012,7 +1103,9 @@ impl Stage {
         } else {
             along(self.born, self.ms(APPEAR))
         };
-        let go = self.leaving.map_or(0.0, |since| along(since, self.ms(FADE)));
+        let go = self
+            .leaving
+            .map_or(0.0, |since| along(since, self.ms(FADE)));
         let _ = self.screen.pose(0.0, come * (1.0 - go));
         if go >= 1.0 {
             // SAFETY: fin de la boucle de messages ; les fenêtres partent avec le programme.
@@ -1099,7 +1192,11 @@ impl Stage {
         let mut seen = None;
         if let Some(image) = &watch.image {
             seen = image.try_recv().ok();
-        } else if let Some(desk) = self.mirror.as_mut().and_then(|m| m.look(device, 0).ok().flatten()) {
+        } else if let Some(desk) = self
+            .mirror
+            .as_mut()
+            .and_then(|m| m.look(device, 0).ok().flatten())
+        {
             seen = Some(Some(desk));
         } else if self.mirror.is_none() || time > watch.at + 150.0 {
             let ((done, outcome), device) = (channel(), device.clone());
@@ -1117,7 +1214,14 @@ impl Stage {
     /// Prépare l'arrivée d'AERO pendant que l'encre est calme, puis joue la scène d'un trait.
     fn follow_arrival(&mut self, time: f64) {
         let seen = self.seen(time);
-        let Some(Arrival { aero, pid, welcome, early, step }) = self.arrival else {
+        let Some(Arrival {
+            aero,
+            pid,
+            welcome,
+            early,
+            step,
+        }) = self.arrival
+        else {
             return;
         };
         let next = match (step, seen) {
@@ -1127,8 +1231,12 @@ impl Stage {
                 };
                 // Agrandi, il n'a pas encore sa place : tout l'écran attend.
                 if !early {
-                    let (w, h) = (self.area.right - self.area.left, self.area.bottom - self.area.top);
-                    shore.window = Rect::new(0.0, 0.0, w as f32 / self.scale, h as f32 / self.scale);
+                    let (w, h) = (
+                        self.area.right - self.area.left,
+                        self.area.bottom - self.area.top,
+                    );
+                    shore.window =
+                        Rect::new(0.0, 0.0, w as f32 / self.scale, h as f32 / self.scale);
                 }
                 self.tell("installation");
                 self.show.watch(desk);
@@ -1146,7 +1254,9 @@ impl Stage {
             {
                 Step::Seen(time)
             }
-            (Step::Seen(at), _) if time - at > if early && welcome { COMPOSED } else { PAINTED } => {
+            (Step::Seen(at), _)
+                if time - at > if early && welcome { COMPOSED } else { PAINTED } =>
+            {
                 if !self.look(time) {
                     return self.give_up(time);
                 }
@@ -1187,7 +1297,10 @@ impl Stage {
 
     /// La scène ne peut pas se jouer : l'installateur s'efface sur AERO.
     fn give_up(&mut self, time: f64) {
-        if let Some(Arrival { aero, pid, step, .. }) = self.arrival.take() {
+        if let Some(Arrival {
+            aero, pid, step, ..
+        }) = self.arrival.take()
+        {
             if matches!(step, Step::Desk | Step::Covered(_)) {
                 reveal(aero, pid);
             }
@@ -1228,7 +1341,12 @@ impl Stage {
             address_w: 80.0,
         });
         let content = plan.content;
-        let page = Rect::new(content.x, plan.bar.y, content.w, content.bottom() - plan.bar.y);
+        let page = Rect::new(
+            content.x,
+            plan.bar.y,
+            content.w,
+            content.bottom() - plan.bar.y,
+        );
         let hello = welcome.then(|| {
             let [x, y, half] = welcome::seat(content.w, content.h);
             let seat = at(Rect::new(content.x + x, content.y + y, half, half));
@@ -1274,13 +1392,24 @@ impl Stage {
         let face = &self.face;
         let wide = |text: &str, font| self.gfx.measure(text, font).min(COLUMN);
         let text = if face.figure {
-            Rect::new(INSET, 46.0, 280.0, if face.body.is_empty() { 134.0 } else { 172.0 })
+            Rect::new(
+                INSET,
+                46.0,
+                280.0,
+                if face.body.is_empty() { 134.0 } else { 172.0 },
+            )
         } else {
-            let w = wide(&face.title, TITLE).max(wide(&face.body, BODY)).max(NAME.0);
+            let w = wide(&face.title, TITLE)
+                .max(wide(&face.body, BODY))
+                .max(NAME.0);
             Rect::new(INSET, 46.0, w, 72.0)
         };
         let row = [&face.tick, &face.other, &face.main];
-        let left = row.iter().filter_map(|order| order.place).map(|r| r.x).fold(CARD.w, f32::min);
+        let left = row
+            .iter()
+            .filter_map(|order| order.place)
+            .map(|r| r.x)
+            .fold(CARD.w, f32::min);
         let row = Rect::new(left, LINE, CARD.w - INSET - left, BUTTON);
         let on = |r: Rect| Rect::new(self.card.x + r.x, self.card.y + r.y, r.w, r.h);
         [(on(text), !face.title.is_empty()), (on(row), left < CARD.w)]
@@ -1299,11 +1428,19 @@ impl Stage {
         let pads = self.pads();
         // La vague et l'envol prennent l'écran entier ; la carte seule, sinon.
         let everywhere = cue.open < OPENED || self.arrival.is_some();
-        let size = (self.area.right - self.area.left, self.area.bottom - self.area.top);
+        let size = (
+            self.area.right - self.area.left,
+            self.area.bottom - self.area.top,
+        );
         let around = card.inset(-MARGIN, -MARGIN);
         let px = |v: f32, most: i32| ((v * self.scale).round() as i32).clamp(0, most);
         let area = if everywhere {
-            windows::Win32::Foundation::RECT { left: 0, top: 0, right: size.0, bottom: size.1 }
+            windows::Win32::Foundation::RECT {
+                left: 0,
+                top: 0,
+                right: size.0,
+                bottom: size.1,
+            }
         } else {
             windows::Win32::Foundation::RECT {
                 left: px(around.x, size.0),
@@ -1336,15 +1473,14 @@ impl Stage {
         );
         // SAFETY: le dessin ne touche pas à `screen`, seul champ modifié pendant l'appel.
         // Refusée, une image est simplement remplacée par la suivante.
-        let _ = unsafe { &mut *screen }
-            .paint(&this.gfx, size, area, this.scale, |c, _| {
-                c.picture(&this.image, zone);
-                // Les textes partent les premiers.
-                let k = 1.0 - (cue.film / 0.14).clamp(0.0, 1.0);
-                if k > 0.0 {
-                    c.shifted(card.x, card.y, |c| c.faded(k, |c| this.caption(c, time, k)));
-                }
-            })?;
+        let _ = unsafe { &mut *screen }.paint(&this.gfx, size, area, this.scale, |c, _| {
+            c.picture(&this.image, zone);
+            // Les textes partent les premiers.
+            let k = 1.0 - (cue.film / 0.14).clamp(0.0, 1.0);
+            if k > 0.0 {
+                c.shifted(card.x, card.y, |c| c.faded(k, |c| this.caption(c, time, k)));
+            }
+        })?;
         Ok(())
     }
 
@@ -1360,7 +1496,11 @@ impl Stage {
                 c.mist(old, 7.0 * (1.0 - gone), k * gone);
             }
         }
-        let late = if self.speech.before.is_empty() { 0.0 } else { 0.10 };
+        let late = if self.speech.before.is_empty() {
+            0.0
+        } else {
+            0.10
+        };
         for (i, drawing) in self.speech.lines.iter().enumerate() {
             let here = part(late + i as f32 * NEXT, ARRIVE);
             if here >= 1.0 {
@@ -1370,7 +1510,9 @@ impl Stage {
             }
         }
         c.faded(part(late + NEXT, ARRIVE), |c| self.figure(c, face));
-        c.faded(part(late + 2.0 * NEXT, ARRIVE), |c| self.commands(c, face, time));
+        c.faded(part(late + 2.0 * NEXT, ARRIVE), |c| {
+            self.commands(c, face, time)
+        });
     }
 
     fn figure(&self, c: &Canvas, face: &Face) {
@@ -1382,13 +1524,24 @@ impl Stage {
         c.text(&figure, FIGURE, r, INK, Align::Left);
         // Même ligne de pied, à la moitié du corps ; le français met une espace.
         let gap = if french() { 13.0 } else { 4.0 };
-        let after = Rect::new(r.x + c.measure(&figure, FIGURE) + gap, r.y + 21.5, 80.0, r.h);
+        let after = Rect::new(
+            r.x + c.measure(&figure, FIGURE) + gap,
+            r.y + 21.5,
+            80.0,
+            r.h,
+        );
         c.text("%", PERCENT, after, INK, Align::Left);
     }
 
     fn commands(&self, c: &Canvas, face: &Face, time: f64) {
         let [tick, main, other, shut] = &self.controls;
-        let press = |control: &Control| if control.has(BST_PUSHED, BM_GETSTATE) { 0.82 } else { 1.0 };
+        let press = |control: &Control| {
+            if control.has(BST_PUSHED, BM_GETSTATE) {
+                0.82
+            } else {
+                1.0
+            }
+        };
         let glow = |control: &Control| control.glow.value(time);
         let half = BUTTON / 2.0;
         if let Some(r) = face.main.place {
@@ -1409,7 +1562,13 @@ impl Stage {
                 c.ring(mark, 5.0, 1.5, QUIET.lerp(SIGNAL, glow(tick)));
             }
             let label = Rect::new(r.x + 28.0, r.y, r.w - 28.0, r.h);
-            c.text(face.tick.label, LABEL, label, QUIET.lerp(INK, glow(tick)), Align::Left);
+            c.text(
+                face.tick.label,
+                LABEL,
+                label,
+                QUIET.lerp(INK, glow(tick)),
+                Align::Left,
+            );
         }
         if face.shuts {
             // Le rouge épouse le coin de la carte.
@@ -1453,21 +1612,39 @@ fn line(c: &Canvas, face: &Face, i: usize) {
     match i {
         0 if face.name => {
             let middle = (INSET + NAME.0 / 2.0, 46.0 + NAME.1 / 2.0);
-            let filled = IconStyle { filled: true, ..IconStyle::default() };
+            let filled = IconStyle {
+                filled: true,
+                ..IconStyle::default()
+            };
             c.icon_with(Icon::AeroName, middle, NAME.0, INK, filled);
         }
         0 if face.figure => {
             let r = Rect::new(INSET + 2.0, 46.0, COLUMN, 22.0);
             c.text(&face.title, DOING, r, INK, Align::Left);
         }
-        0 => c.text(&face.title, TITLE, Rect::new(INSET, 46.0, COLUMN, 38.0), INK, Align::Left),
-        _ => c.text(&face.body, BODY, Rect::new(INSET, body, COLUMN, 24.0), QUIET, Align::Left),
+        0 => c.text(
+            &face.title,
+            TITLE,
+            Rect::new(INSET, 46.0, COLUMN, 38.0),
+            INK,
+            Align::Left,
+        ),
+        _ => c.text(
+            &face.body,
+            BODY,
+            Rect::new(INSET, body, COLUMN, 24.0),
+            QUIET,
+            Align::Left,
+        ),
     }
 }
 
 /// Entre deux images de l'écran, en ms ; zéro si Windows ne le dit pas.
 fn refresh() -> f64 {
-    let mut info = DWM_TIMING_INFO { cbSize: size_of::<DWM_TIMING_INFO>() as u32, ..Default::default() };
+    let mut info = DWM_TIMING_INFO {
+        cbSize: size_of::<DWM_TIMING_INFO>() as u32,
+        ..Default::default()
+    };
     let mut ticks = 0;
     // SAFETY: structures de sortie valides, taille renseignée.
     let known = unsafe {
@@ -1475,11 +1652,20 @@ fn refresh() -> f64 {
         DwmGetCompositionTimingInfo(ptr::null_mut(), &mut info) >= 0
     };
     let period = info.qpcRefreshPeriod;
-    if known && ticks > 0 { period as f64 * 1000.0 / ticks as f64 } else { 0.0 }
+    if known && ticks > 0 {
+        period as f64 * 1000.0 / ticks as f64
+    } else {
+        0.0
+    }
 }
 
 fn native_rect(r: &RECT) -> windows::Win32::Foundation::RECT {
-    windows::Win32::Foundation::RECT { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+    windows::Win32::Foundation::RECT {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+    }
 }
 
 /// Ce que Windows montre à cet endroit. L'image ne quitte pas la mémoire de ce programme.
@@ -1518,7 +1704,14 @@ fn glimpse(device: &ID3D11Device, area: RECT) -> Option<View> {
         }
     }
     let size = (w as u32, h as u32);
-    tide::still(device, size, DXGI_FORMAT_B8G8R8A8_UNORM, &pixels, 4 * size.0).ok()
+    tide::still(
+        device,
+        size,
+        DXGI_FORMAT_B8G8R8A8_UNORM,
+        &pixels,
+        4 * size.0,
+    )
+    .ok()
 }
 
 fn corners(r: &RECT) -> [i32; 4] {
@@ -1527,11 +1720,21 @@ fn corners(r: &RECT) -> [i32; 4] {
 
 /// Place de la carte, en points de son écran.
 fn place(area: &RECT, scale: f32, hwnd: HWND) -> Rect {
-    let mut card = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let mut card = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
     // SAFETY: structure de sortie valide, fenêtre vivante.
     unsafe { GetWindowRect(hwnd, &mut card) };
     let dip = |v: i32| v as f32 / scale;
-    Rect::new(dip(card.left - area.left), dip(card.top - area.top), CARD.w, CARD.h)
+    Rect::new(
+        dip(card.left - area.left),
+        dip(card.top - area.top),
+        CARD.w,
+        CARD.h,
+    )
 }
 
 /// AERO paraît, et prend le premier plan que l'installateur a encore.
@@ -1641,7 +1844,12 @@ impl Stage {
             SetWindowPos(self.hwnd, ptr::null_mut(), to.left, to.top, w, h, flags);
         }
         // L'image, faite pour l'autre densité, est refaite au battement suivant.
-        self.area = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        self.area = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
         self.face = Face::default();
         self.refresh();
     }

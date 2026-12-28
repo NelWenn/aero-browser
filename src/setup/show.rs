@@ -61,10 +61,25 @@ struct Quality {
     wave: f32,
 }
 
-const FINE: Quality = Quality { cells: 384, ink: 1120, sweeps: 45, wave: 1.0 };
-const LIGHT: Quality = Quality { cells: 256, ink: 720, sweeps: 36, wave: 0.6 };
+const FINE: Quality = Quality {
+    cells: 384,
+    ink: 1120,
+    sweeps: 45,
+    wave: 1.0,
+};
+const LIGHT: Quality = Quality {
+    cells: 256,
+    ink: 720,
+    sweeps: 36,
+    wave: 0.6,
+};
 /// Sans carte graphique : une seule image, fixe.
-const BARE: Quality = Quality { cells: 192, ink: 560, sweeps: 14, wave: 0.1 };
+const BARE: Quality = Quality {
+    cells: 192,
+    ink: 560,
+    sweeps: 14,
+    wave: 0.1,
+};
 /// Chemin de l'encre en un pas, en points, au plus.
 const STRIDE: f32 = 13.0;
 /// Au-delà, en ms, le moteur plus léger prend le relais : 60 images par seconde ne tiendraient plus.
@@ -199,7 +214,11 @@ fn ease(sweeps: usize) -> Vec<[f32; 2]> {
 fn linear(hex: u32) -> [f32; 3] {
     [16, 8, 0].map(|shift| {
         let c = (hex >> shift & 255) as f32 / 255.0;
-        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
     })
 }
 
@@ -216,7 +235,11 @@ fn absorption(hex: u32) -> [f32; 3] {
 /// sans à-coup et une longue pose. `w` : sa vivacité.
 fn glide(t: f32, w: f32, from: f32) -> f32 {
     let four = |x: f32| {
-        if x <= 0.0 { 0.0 } else { 1.0 - (-x).exp() * (1.0 + x + x * x / 2.0 + x * x * x / 6.0) }
+        if x <= 0.0 {
+            0.0
+        } else {
+            1.0 - (-x).exp() * (1.0 + x + x * x / 2.0 + x * x * x / 6.0)
+        }
     };
     four(w * (t - from)) / four(w * (LANDED - from))
 }
@@ -300,7 +323,11 @@ fn mark_field() -> Vec<u8> {
 
 /// Place du logo sur la carte : centre et demi-taille.
 fn seat(card: Rect) -> [f32; 3] {
-    [card.x + card.w * 0.6, card.y + card.h * 0.46, (card.h * 0.247).min(138.0)]
+    [
+        card.x + card.w * 0.6,
+        card.y + card.h * 0.46,
+        (card.h * 0.247).min(138.0),
+    ]
 }
 
 /// Les couleurs de l'encre. Ici, la vague ne les change pas : `weave` l'ignore (abscisse au loin).
@@ -333,13 +360,21 @@ impl Show {
         let tall = |w: u32| (w, (w as f32 / ASPECT).round() as u32);
         let i = tall(quality.ink);
         // La pression range quatre cellules par point : il en faut un nombre pair.
-        let few = (quality.cells / 2, (quality.cells as f32 / ASPECT / 2.0).round() as u32);
+        let few = (
+            quality.cells / 2,
+            (quality.cells as f32 / ASPECT / 2.0).round() as u32,
+        );
         let n = (2 * few.0, 2 * few.1);
         let wave = [screen.0, screen.1].map(|v| (v * quality.wave).ceil().max(1.0) as u32);
         let wave = (wave[0], wave[1]);
         // Un point tous les 4 px, et un peu au-delà des bords : voir `breeze`.
         let air = [screen.0, screen.1].map(|v| (v / 4.0).ceil() as u32 + 3);
-        let mark = gpu.still((MARK, MARK), DXGI_FORMAT_R32G32_FLOAT, &mark_field(), MARK * 8)?;
+        let mark = gpu.still(
+            (MARK, MARK),
+            DXGI_FORMAT_R32G32_FLOAT,
+            &mark_field(),
+            MARK * 8,
+        )?;
         let show = Self {
             quality,
             screen,
@@ -375,12 +410,23 @@ impl Show {
             gpu,
         };
         let common = show.common(Rect::default());
-        show.gpu.draw(&show.relief, &passes::SWELL, &[&common], &[("u_mark", &show.mark)], None)?;
+        show.gpu.draw(
+            &show.relief,
+            &passes::SWELL,
+            &[&common],
+            &[("u_mark", &show.mark)],
+            None,
+        )?;
         Ok(show)
     }
 
     /// Le même, pour un autre écran ou une carte graphique réinitialisée.
-    pub fn again(&self, device: &ID3D11Device, screen: (f32, f32), pixels: (u32, u32)) -> Result<Self> {
+    pub fn again(
+        &self,
+        device: &ID3D11Device,
+        screen: (f32, f32),
+        pixels: (u32, u32),
+    ) -> Result<Self> {
         Self::made(device, screen, pixels, self.quality)
     }
 
@@ -389,16 +435,37 @@ impl Show {
     /// et faux si même lui est trop lent.
     pub fn rehearsed(mut self, device: &ID3D11Device, card: Rect) -> Result<(Self, f32, bool)> {
         if self.gpu.software() {
-            return Ok((Self::made(device, self.screen, self.pixels, BARE)?, 0.0, false));
+            return Ok((
+                Self::made(device, self.screen, self.pixels, BARE)?,
+                0.0,
+                false,
+            ));
         }
-        let cue = Cue { open: 0.7, ..Cue::REST };
+        let cue = Cue {
+            open: 0.7,
+            ..Cue::REST
+        };
         let measure = |show: &mut Self| -> Result<f32> {
             let act = |show: &mut Self| show.frame(&cue, card, &[], 1.0 / 60.0, None);
             act(show)?;
             show.frame(&Cue::REST, card, &[], 0.016, None)?;
             // L'envol, vers une fenêtre quelconque.
-            show.shore = Some(Shore { window: card, page: card, work: [0.0; 4], hello: None });
-            show.frame(&Cue { film: 0.6, ..Cue::REST }, card, &[], 0.016, None)?;
+            show.shore = Some(Shore {
+                window: card,
+                page: card,
+                work: [0.0; 4],
+                hello: None,
+            });
+            show.frame(
+                &Cue {
+                    film: 0.6,
+                    ..Cue::REST
+                },
+                card,
+                &[],
+                0.016,
+                None,
+            )?;
             show.shore = None;
             show.gpu.finish(&show.picture)?;
             // La meilleure de quelques suites : un programme occupé à côté ne dit rien de la carte. Un
@@ -530,7 +597,13 @@ impl Show {
         self.flow.keep(pads, 1.0 - (-dt * 7.0).exp());
         // À l'envol, l'encre cède son élan à la vague, puis se fige sous elle.
         let k = 1.0 - smooth((cue.film - 0.1) / 0.3);
-        let dt = if cue.film < 0.0 { dt } else if k > 0.01 { 0.9 * k * dt } else { 0.0 };
+        let dt = if cue.film < 0.0 {
+            dt
+        } else if k > 0.01 {
+            0.9 * k * dt
+        } else {
+            0.0
+        };
         if dt > 0.0 {
             let most = if self.quality == FINE { 3.0 } else { 2.0 };
             let steps = (self.flow.jet * dt / STRIDE).ceil().clamp(1.0, most);
@@ -557,7 +630,11 @@ impl Show {
         let (wind, jet) = (dir.map(|v| v * f.speed), dir.map(|v| v * f.jet));
         let pull = (cue.pointer.0 - f.pointer.0, cue.pointer.1 - f.pointer.1);
         let fast = pull.0.hypot(pull.1) / dt;
-        let calm = if fast > 0.0 { (900.0 / fast).min(1.0) / dt } else { 0.0 };
+        let calm = if fast > 0.0 {
+            (900.0 / fast).min(1.0) / dt
+        } else {
+            0.0
+        };
         f.pointer = cue.pointer;
         let forces = set! {
             u_wind: wind,
@@ -573,7 +650,10 @@ impl Show {
 
         // Les bords du logo ne changent que si l'écran change : il ne bouge pas sur sa carte.
         let seat = [logo[0] - dom[0], logo[1] - dom[1], logo[2], dom[2]];
-        if self.seat.is_none_or(|old| old.iter().zip(&seat).any(|(a, b)| (a - b).abs() > 0.01)) {
+        if self
+            .seat
+            .is_none_or(|old| old.iter().zip(&seat).any(|(a, b)| (a - b).abs() > 0.01))
+        {
             gpu.draw(&self.walls, &passes::WALLS, &[&base], &[mark], None)?;
             self.seat = Some(seat);
         }
@@ -581,29 +661,67 @@ impl Show {
         let old = ("u_v", &self.velocity.read.views[0]);
         gpu.draw(&self.carried, &passes::CARRY, &[&base], &[mark, old], None)?;
         let ink = ("u_ink", &self.ink.read.views[0]);
-        let [hat, path] = [("u_hat", 0), ("u_path", 1)].map(|(name, i)| (name, &self.carried.views[i]));
-        gpu.turn(&mut self.velocity, &passes::PUSH, &[&base, &forces], "u_v", &[mark, hat, path, ink])?;
+        let [hat, path] =
+            [("u_hat", 0), ("u_path", 1)].map(|(name, i)| (name, &self.carried.views[i]));
+        gpu.turn(
+            &mut self.velocity,
+            &passes::PUSH,
+            &[&base, &forces],
+            "u_v",
+            &[mark, hat, path, ink],
+        )?;
         let now = ("u_v", &self.velocity.read.views[0]);
-        gpu.draw(&self.divergence, &passes::DIVERGE, &[&base], &[mark, now, walls], None)?;
+        gpu.draw(
+            &self.divergence,
+            &passes::DIVERGE,
+            &[&base],
+            &[mark, now, walls],
+            None,
+        )?;
         let spread = ("u_d", &self.divergence.views[0]);
         for over in &self.over {
             let over = set! { u_over: *over };
-            gpu.turn(&mut self.pressure, &passes::RELAX, &[&base, &over], "u_p", &[mark, spread, walls])?;
+            gpu.turn(
+                &mut self.pressure,
+                &passes::RELAX,
+                &[&base, &over],
+                "u_p",
+                &[mark, spread, walls],
+            )?;
         }
         let pressure = ("u_p", &self.pressure.read.views[0]);
-        gpu.turn(&mut self.velocity, &passes::PROJECT, &[&base], "u_v", &[mark, pressure, walls])?;
+        gpu.turn(
+            &mut self.velocity,
+            &passes::PROJECT,
+            &[&base],
+            "u_v",
+            &[mark, pressure, walls],
+        )?;
         let now = ("u_v", &self.velocity.read.views[0]);
         gpu.draw(&self.way, &passes::PATHS, &[&base], &[mark, now], None)?;
 
         let way = ("u_way", &self.way.views[0]);
         let a = ("u_a", &self.ink.read.views[0]);
         let size = self.haze.read.size;
-        let [across, down] = [[2.2 / size.0 as f32, 0.0], [0.0, 1.1 / size.1 as f32]].map(|step| set! { u_step: step });
+        let [across, down] = [[2.2 / size.0 as f32, 0.0], [0.0, 1.1 / size.1 as f32]]
+            .map(|step| set! { u_step: step });
         gpu.flip(&mut self.haze, |to, _| {
             gpu.draw(to, &passes::HAZE, &[&base, &across], &[mark, a], None)
         })?;
-        gpu.turn(&mut self.haze, &passes::SHRINK, &[&base, &down], "u_m", &[mark])?;
-        gpu.draw(&self.drifted, &passes::DRIFT, &[&base], &[mark, way, a], None)?;
+        gpu.turn(
+            &mut self.haze,
+            &passes::SHRINK,
+            &[&base, &down],
+            "u_m",
+            &[mark],
+        )?;
+        gpu.draw(
+            &self.drifted,
+            &passes::DRIFT,
+            &[&base],
+            &[mark, way, a],
+            None,
+        )?;
         let feed = set! {
             u_src: [dom[0], logo[1] - (logo[0] - dom[0]) * f.angle.tan()],
             u_band: [f.off * logo[2], f.half, f.amount, f.path],
@@ -615,7 +733,13 @@ impl Show {
         };
         let hat = ("u_ha", &self.drifted.views[0]);
         let haze = ("u_haze", &self.haze.read.views[0]);
-        gpu.turn(&mut self.ink, &passes::SETTLE, &[&base, &feed], "u_a", &[mark, way, hat, haze])
+        gpu.turn(
+            &mut self.ink,
+            &passes::SETTLE,
+            &[&base, &feed],
+            "u_a",
+            &[mark, way, hat, haze],
+        )
     }
 
     /// L'encre en lumière : fine pour la carte, floue pour ce qu'elle teinte autour.
@@ -624,9 +748,21 @@ impl Show {
         let (base, look) = (self.base(card), look());
         let gpu = &self.gpu;
         let ink = ("u_a", &self.ink.read.views[0]);
-        gpu.draw(&self.matter, &passes::WEAVE, &[&base, &look], &[mark, ink], None)?;
+        gpu.draw(
+            &self.matter,
+            &passes::WEAVE,
+            &[&base, &look],
+            &[mark, ink],
+            None,
+        )?;
         let [m, z] = [0, 1].map(|i| &self.matter.views[i]);
-        gpu.draw(&self.lit, &passes::LIGHT, &[&base], &[mark, ("u_m", m), ("u_z", z)], None)?;
+        gpu.draw(
+            &self.lit,
+            &passes::LIGHT,
+            &[&base],
+            &[mark, ("u_m", m), ("u_z", z)],
+            None,
+        )?;
         gpu.flip(&mut self.soft, |to, _| {
             gpu.draw(to, &passes::ABSORBED, &[&base], &[mark, ("u_m", m)], None)
         })?;
@@ -634,7 +770,13 @@ impl Show {
         // Au pas de √2, un flou a la largeur de deux flous de suite au pas de 1.
         for step in [[1.41 / size.0 as f32, 0.0], [0.0, 1.41 / size.1 as f32]] {
             let step = set! { u_step: step };
-            gpu.turn(&mut self.soft, &passes::SHRINK, &[&base, &step], "u_m", &[mark])?;
+            gpu.turn(
+                &mut self.soft,
+                &passes::SHRINK,
+                &[&base, &step],
+                "u_m",
+                &[mark],
+            )?;
         }
         Ok(())
     }
@@ -663,9 +805,21 @@ impl Show {
             };
             gpu.draw(&self.air, &passes::BREEZE, &[&base, &wash], &[mark], None)?;
             let air = ("u_air", &self.air.views[0]);
-            gpu.draw(&self.wave, &passes::WASH, &[&base, &look, &wash], &[mark, air], None)?;
+            gpu.draw(
+                &self.wave,
+                &passes::WASH,
+                &[&base, &look, &wash],
+                &[mark, air],
+                None,
+            )?;
             let [m, z] = [0, 1].map(|i| &self.wave.views[i]);
-            gpu.draw(&self.sheen, &passes::GLOSS, &[&base], &[mark, ("u_m", m), ("u_z", z)], None)?;
+            gpu.draw(
+                &self.sheen,
+                &passes::GLOSS,
+                &[&base],
+                &[mark, ("u_m", m), ("u_z", z)],
+                None,
+            )?;
         }
         let images = [
             mark,
@@ -685,12 +839,28 @@ impl Show {
         };
         if let Some(shore) = self.shore.filter(|_| cue.film >= 0.0) {
             let flight = self.flight(cue.film, card, &shore);
-            return gpu.draw(&self.picture, &passes::FLIGHT, &[&base, &common, &flight], &images, area);
+            return gpu.draw(
+                &self.picture,
+                &passes::FLIGHT,
+                &[&base, &common, &flight],
+                &images,
+                area,
+            );
         }
         // Les ondes des volets s'éteignent peu après la vague : 2,04 s.
-        let last = if o < 2.2 { &passes::OPENING } else { &passes::SHOW };
+        let last = if o < 2.2 {
+            &passes::OPENING
+        } else {
+            &passes::SHOW
+        };
         let scene = self.scene(cue, card, surge);
-        gpu.draw(&self.picture, last, &[&base, &common, &scene], &images, area)
+        gpu.draw(
+            &self.picture,
+            last,
+            &[&base, &common, &scene],
+            &images,
+            area,
+        )
     }
 
     /// L'envol, à `t` secondes : la carte devient la page d'AERO.
@@ -699,26 +869,47 @@ impl Show {
         // Sans logo dans la page, le nôtre va où la carte l'aurait mené, et la vague l'emporte.
         let home = shore.hello.unwrap_or_else(|| {
             let (kx, ky) = (page.w / card.w, page.h / card.h);
-            [page.x + (from[0] - card.x) * kx, page.y + (from[1] - card.y) * ky, from[2] * kx]
+            [
+                page.x + (from[0] - card.x) * kx,
+                page.y + (from[1] - card.y) * ky,
+                from[2] * kx,
+            ]
         });
         // Un court recul, puis l'élan ; en vol, la feuille se rapproche un peu.
         let (go, lift) = (glide(t, 7.6, 0.0) - 0.032 * bump(t, 0.13), bump(t, 0.5));
         let size = mix(from[2], home[2], go);
         let near = 1.0 + 0.022 * lift;
-        let fly = [mix(from[0], home[0], go), mix(from[1], home[1], go) - 6.0 * lift, size * near];
+        let fly = [
+            mix(from[0], home[0], go),
+            mix(from[1], home[1], go) - 6.0 * lift,
+            size * near,
+        ];
         // Les bords de la feuille se comptent depuis le logo, à son échelle : l'un ne quitte pas l'autre.
         let open = glide(t, 11.0, 0.0);
         let side = |of: Rect, logo: [f32; 3]| {
-            [of.x - logo[0], of.y - logo[1], of.right() - logo[0], of.bottom() - logo[1]].map(|v| v / logo[2])
+            [
+                of.x - logo[0],
+                of.y - logo[1],
+                of.right() - logo[0],
+                of.bottom() - logo[1],
+            ]
+            .map(|v| v / logo[2])
         };
         let (before, after) = (side(card, from), side(page, home));
-        let [x, y, right, bottom] = std::array::from_fn(|i| mix(before[i], after[i], open) * fly[2]);
+        let [x, y, right, bottom] =
+            std::array::from_fn(|i| mix(before[i], after[i], open) * fly[2]);
         // La vague part d'où elle ne touche pas encore la carte, et finit quand elle a quitté la page :
         // comptée depuis elles et non depuis l'écran, elle va du même pas sur tous.
         let (way, unit) = ([CLIMB.cos(), CLIMB.sin()], page.w / SPAN);
         let reach = |of: Rect, logo: [f32; 3]| {
             let k = home[2] / logo[2] / unit;
-            [(of.x, of.y), (of.right(), of.y), (of.x, of.bottom()), (of.right(), of.bottom())].map(|(x, y)| {
+            [
+                (of.x, of.y),
+                (of.right(), of.y),
+                (of.x, of.bottom()),
+                (of.right(), of.bottom()),
+            ]
+            .map(|(x, y)| {
                 let (u, v) = ((x - logo[0]) * k, (y - logo[1]) * k);
                 let across = (v * way[0] - u * way[1]) / 620.0;
                 u * way[0] + v * way[1] + HOLLOW * across * across
@@ -780,13 +971,20 @@ impl Show {
                 let along = from + if last { 0.0 } else { share / 2.0 };
                 from += share;
                 if a > 0.0 && a < 1.2 {
-                    let (start, force, long) = if last { (30.0, 30.0, 0.42) } else { (90.0, 9.0, 0.2) };
-                    ring(i, [
-                        card.x + card.w * along,
-                        card.y + card.h * if last { 0.5 } else { 0.6 },
-                        start + 1500.0 * a,
-                        force * (-a / long).exp() * smooth(a / 0.05),
-                    ]);
+                    let (start, force, long) = if last {
+                        (30.0, 30.0, 0.42)
+                    } else {
+                        (90.0, 9.0, 0.2)
+                    };
+                    ring(
+                        i,
+                        [
+                            card.x + card.w * along,
+                            card.y + card.h * if last { 0.5 } else { 0.6 },
+                            start + 1500.0 * a,
+                            force * (-a / long).exp() * smooth(a / 0.05),
+                        ],
+                    );
                 }
             }
         }
@@ -881,7 +1079,8 @@ impl Flow {
         // L'encre qui part ne revient pas d'amont.
         let amount = amount * cue.ink;
         let speed = jet * if o < OPENED { 0.86 } else { 0.74 };
-        let toward = |now: &mut f32, to: f32, rate: f32| *now += (to - *now) * (1.0 - (-dt * rate).exp());
+        let toward =
+            |now: &mut f32, to: f32, rate: f32| *now += (to - *now) * (1.0 - (-dt * rate).exp());
         let quick = if cue.hush { 4.5 } else { 6.0 };
         toward(&mut self.jet, jet, quick);
         toward(&mut self.speed, speed, quick);
@@ -899,7 +1098,11 @@ pub fn log(line: &str) {
     if cfg!(debug_assertions) {
         use std::io::Write as _;
         let path = std::env::temp_dir().join("aero-setup-trace.txt");
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
             let _ = writeln!(file, "{line}");
         }
     }

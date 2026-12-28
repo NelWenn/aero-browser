@@ -13,14 +13,16 @@ use crate::app::controller;
 use crate::app::prefs::Prefs;
 use crate::lang;
 use crate::logging;
-use crate::settings::{AeroSettings, LOCALES};
+use crate::settings::{AeroSettings, LOCALES, private_folder};
 use crate::{log_debug, log_error, log_info};
 
 pub mod app;
 pub mod chatgpt;
 pub mod downloads;
 pub mod forms;
+pub mod guard;
 pub mod handler;
+pub mod profile;
 pub mod scheme;
 pub mod tabs;
 
@@ -44,11 +46,18 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
         return exit_code.max(0);
     }
 
-    let demo = cmd_line.has_switch(Some(&CefString::from("demo"))) == 1;
-    let aero_settings = AeroSettings::load(app::url_switch(cmd_line), demo);
+    let [demo, private] =
+        ["demo", "private"].map(|name| cmd_line.has_switch(Some(&CefString::from(name))) == 1);
+    let aero_settings = AeroSettings::load(app::url_switch(cmd_line), demo, private);
+    // Le plus tôt possible : la première page en a besoin.
+    guard::load(!private, Prefs::load(&aero_settings.shell_file).options.ads);
 
-    // Journal applicatif : ouvert uniquement dans le processus navigateur principal.
-    let log_level = logging::init(&aero_settings.app_log_file, &aero_settings.log_dir);
+    // Journal applicatif : ouvert uniquement dans le processus navigateur principal. Une fenêtre
+    // privée n'en tient pas : il nomme les sites.
+    let log_level = match private {
+        true => logging::Level::Error,
+        false => logging::init(&aero_settings.app_log_file, &aero_settings.log_dir),
+    };
     let startup_time = Instant::now();
     let debug_logging = log_level == logging::Level::Debug;
     // Une panique dans un rappel de CEF arrête le processus : sans cette trace, rien ne le dirait.
@@ -71,8 +80,8 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
         }
     );
     // Avant le premier texte. Les Paramètres la changent ensuite sans redémarrer.
-    let wanted = Prefs::load(&aero_settings.shell_file).options.language;
-    lang::choose(wanted, crate::window::util::french());
+    let wanted = Prefs::load(&aero_settings.shell_file).options;
+    lang::choose(wanted.language, crate::window::util::french());
     let locale = LOCALES[usize::from(lang::french())];
     // Les sites, eux, restent dans les langues de l'utilisateur.
     let mut languages = crate::window::util::languages();
@@ -101,7 +110,9 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
     let mut cef_app = app::AeroApp::new(Some(aero_settings.clone()));
 
     // En mode DEBUG applicatif, le journal CEF passe aussi en INFO.
-    let cef_log_severity = if debug_logging {
+    let cef_log_severity = if private {
+        LogSeverity::DISABLE
+    } else if debug_logging {
         LogSeverity::INFO
     } else {
         LogSeverity::WARNING
@@ -111,6 +122,8 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
         cef_log_level = if debug_logging { "info" } else { "warning" }
     );
 
+    // Gardé jusqu'à la fin : il dit aux autres AERO que ce dossier est pris.
+    let claim = profile::prepare(&aero_settings, wanted.history);
     let settings = Settings {
         no_sandbox: (!crate::settings::is_sandbox_enabled()) as _,
         root_cache_path: CefString::from(aero_settings.root_cache_path.to_string_lossy().as_ref()),
@@ -182,7 +195,14 @@ pub fn run_main(main_args: &MainArgs, cmd_line: &CommandLine, sandbox_info: *mut
     );
 
     controller::destroy_leftover(leftover_window);
-    crate::update::fetch::install();
+    if private {
+        profile::sweep(&aero_settings.root_cache_path);
+    }
+    drop(claim);
+    // Un installateur ne remplace pas un programme ouvert : la fenêtre privée passe d'abord.
+    if !private && profile::Claim::take(&private_folder()).is_some() {
+        crate::update::fetch::install();
+    }
     log_info!(
         "session_stop",
         code = 0,

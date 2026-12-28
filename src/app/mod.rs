@@ -3,6 +3,7 @@
 
 #[cfg(windows)]
 pub mod assistant;
+pub mod calendar;
 #[cfg(windows)]
 pub mod controller;
 pub mod dates;
@@ -15,3 +16,6 @@ pub mod prefs;
 pub mod shortcuts;
 pub mod state;
 pub mod suggest;
+pub mod weather;
+#[cfg(windows)]
+pub mod widgets;

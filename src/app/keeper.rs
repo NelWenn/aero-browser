@@ -13,7 +13,9 @@ use super::state::{Command, Event, Options, TabId};
 use crate::engine::{downloads, forms};
 use crate::lang::tr;
 use crate::ui::menu;
-use crate::vault::{Act, DRAFT, Field, Form, Overview, Put, Report, Secret, Vault, csv, host, seal};
+use crate::vault::{
+    Act, DRAFT, Field, Form, Overview, Put, Report, Secret, Vault, csv, host, seal,
+};
 use crate::vault::{strong, wipe};
 use crate::window::util::now;
 use crate::window::{clipboard, win32};
@@ -98,7 +100,11 @@ impl Keeper {
             locked: self.locked.get(),
             open: self.open.get(),
             found: self.found.borrow().as_ref().and_then(name),
-            report: self.report.borrow().as_ref().map(|(report, _)| report.clone()),
+            report: self
+                .report
+                .borrow()
+                .as_ref()
+                .map(|(report, _)| report.clone()),
         }
     }
 
@@ -146,7 +152,10 @@ pub fn look_around(app: &App) {
         move || (seal::hello_ready(), find_export(&folder)),
         |app, (ready, found)| {
             let keeper = &app.keeper;
-            let before = (keeper.open.replace(!ready), keeper.found.replace(found.clone()));
+            let before = (
+                keeper.open.replace(!ready),
+                keeper.found.replace(found.clone()),
+            );
             if before != (!ready, found) {
                 app.refresh_shown(None);
             }
@@ -171,7 +180,11 @@ fn find_export(folder: &Path) -> Option<PathBuf> {
     }
     found.sort();
     let passwords = |path: &PathBuf| read(path).is_some_and(|text| csv::recognised(text.text()));
-    found.into_iter().rev().map(|(_, path)| path).find(passwords)
+    found
+        .into_iter()
+        .rev()
+        .map(|(_, path)| path)
+        .find(passwords)
 }
 
 fn read(path: &Path) -> Option<Secret> {
@@ -257,10 +270,12 @@ fn offer_logins(app: &App, tab: TabId, field: Field) {
     let logins: Vec<(u32, String)> = (app.keeper.vault.borrow().find(&field.site).iter())
         .map(|l| (l.id, l.user.clone()))
         .collect();
-    if logins.is_empty() && !field.fresh {
+    // Un mot de passe créé dans une fenêtre privée se perdrait avec elle.
+    let fresh = field.fresh && !app.state.borrow().private;
+    if logins.is_empty() && !fresh {
         return;
     }
-    let menu = menu::login_menu(host(&field.site), &logins, field.fresh);
+    let menu = menu::login_menu(host(&field.site), &logins, fresh);
     let at = field.at;
     *app.keeper.field.borrow_mut() = Some((tab, field));
     win32::show_login(app, menu, Some(at));
@@ -284,6 +299,9 @@ fn fill(app: &App, (tab, field): &(TabId, Field), user: &str, password: &Secret,
 
 fn sent(app: &App, (tab, sure): (TabId, bool), site: String, mut user: String, password: Secret) {
     let keeper = &app.keeper;
+    if app.state.borrow().private {
+        return;
+    }
     if let Some((from, name)) = keeper.names.borrow_mut().remove(&tab) {
         if user.is_empty() && from == site {
             user = name;
@@ -349,8 +367,7 @@ pub fn show(app: &App) {
             *offer = None;
         }
         let shown = |o: &&Offer| o.ready && state.active_id() == Some(o.tab);
-        (offer.as_ref().filter(shown))
-            .map(|o| menu::save_menu(host(&o.site), &o.user, o.change))
+        (offer.as_ref().filter(shown)).map(|o| menu::save_menu(host(&o.site), &o.user, o.change))
     };
     match menu {
         Some(menu) => win32::show_login(app, menu, None),
@@ -365,7 +382,10 @@ pub fn run(app: &App, act: &Act) {
     match act {
         &Act::Show(id) => verified(app, "Show this password", false, move |app| {
             if let Some((site, user, password)) = app.keeper.reveal(id) {
-                win32::show_menu(app, menu::password_menu(id, host(&site), &user, password.text()));
+                win32::show_menu(
+                    app,
+                    menu::password_menu(id, host(&site), &user, password.text()),
+                );
             }
         }),
         &Act::Copy(id) => verified(app, "Copy this password", false, move |app| {
@@ -375,7 +395,9 @@ pub fn run(app: &App, act: &Act) {
         }),
         &Act::CopyUser(id) => {
             let user = keeper.vault.borrow().get(id).map(|l| l.user.clone());
-            let done = user.is_some_and(|user| clipboard::write(app.window.hwnd, &user));
+            let done = user.is_some_and(|user| {
+                clipboard::write(app.window.hwnd, &user, app.state.borrow().private)
+            });
             win32::toast(app, if done { "User name copied" } else { BUSY });
         }
         &Act::AskRemove(id) => {
@@ -395,7 +417,13 @@ pub fn run(app: &App, act: &Act) {
             let fill = move |app: &App| {
                 let login = app.keeper.reveal(id);
                 // Relu ici : le site du champ doit être celui du compte.
-                let own = app.keeper.vault.borrow().find(&field.1.site).iter().any(|l| l.id == id);
+                let own = app
+                    .keeper
+                    .vault
+                    .borrow()
+                    .find(&field.1.site)
+                    .iter()
+                    .any(|l| l.id == id);
                 if let Some((_, user, password)) = login.filter(|_| own) {
                     let user = if user == DRAFT { "" } else { &user };
                     fill(app, &field, user, &password, false);
@@ -430,7 +458,14 @@ pub fn run(app: &App, act: &Act) {
             let put = keeper.put(app, &offer.site, &offer.user, &offer.password);
             if let Some(put) = put {
                 let changed = put == Put::Changed;
-                win32::toast(app, if changed { "Password updated" } else { "Password saved" });
+                win32::toast(
+                    app,
+                    if changed {
+                        "Password updated"
+                    } else {
+                        "Password saved"
+                    },
+                );
             }
         }
         Act::Never => {
@@ -446,7 +481,11 @@ pub fn run(app: &App, act: &Act) {
             }
         }
         Act::Allow(site) => {
-            keeper.vault.borrow_mut().never.retain(|known| known != site);
+            keeper
+                .vault
+                .borrow_mut()
+                .never
+                .retain(|known| known != site);
             keeper.save(app);
         }
         Act::Import => {
@@ -473,7 +512,14 @@ pub fn run(app: &App, act: &Act) {
         Act::DeleteFile => {
             if let Some((report, path)) = &mut *keeper.report.borrow_mut() {
                 let gone = fs::remove_file(path).is_ok();
-                win32::toast(app, if gone { "File deleted" } else { "The file couldn’t be deleted" });
+                win32::toast(
+                    app,
+                    if gone {
+                        "File deleted"
+                    } else {
+                        "The file couldn’t be deleted"
+                    },
+                );
                 if gone {
                     report.file = None;
                 }
@@ -489,7 +535,10 @@ pub fn run(app: &App, act: &Act) {
         }),
         &Act::Hello(hello) => {
             let set = move |app: &App| {
-                let options = Options { hello, ..app.state.borrow().options };
+                let options = Options {
+                    hello,
+                    ..app.state.borrow().options
+                };
                 app.post(Event::Command(Command::SetOptions(options)));
             };
             // L'enlever demande la même preuve que ce qu'il protège.
@@ -537,7 +586,10 @@ fn import(app: &App, path: PathBuf) {
     app.work(
         move || {
             let export = read(&path).and_then(|text| csv::read(text.text()))?;
-            let mut report = Report { skipped: export.skipped, ..Report::default() };
+            let mut report = Report {
+                skipped: export.skipped,
+                ..Report::default()
+            };
             let (mut fresh, mut conflicts) = (Vec::new(), Vec::new());
             for entry in &export.entries {
                 let exact = |l: &&crate::vault::Login| l.site == entry.site && l.user == entry.user;
@@ -569,8 +621,14 @@ fn import(app: &App, path: PathBuf) {
                 return;
             }
             report.kept = conflicts.len();
-            report.file = path.file_name().map(|name| name.to_string_lossy().into_owned());
-            log_info!("passwords_imported", added = report.added, kept = report.kept);
+            report.file = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            log_info!(
+                "passwords_imported",
+                added = report.added,
+                kept = report.kept
+            );
             *keeper.conflicts.borrow_mut() = conflicts;
             *keeper.report.borrow_mut() = Some((report, path));
             app.refresh_shown(None);

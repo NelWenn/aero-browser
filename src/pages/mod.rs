@@ -7,16 +7,15 @@
 use std::fmt::Write as _;
 use std::hash::{BuildHasher, Hasher, RandomState};
 
-use crate::ai::{Desk, Finder};
+use crate::ai::{Desk, Finder, finders};
 use crate::app::state::{Bookmark, Download, Flight, Options, SidebarMode, Source};
 use crate::json::quote;
 use crate::lang::{fill_in, word};
 use crate::navigation::{
-    CRASHED, Page, display_parts, escape_html, host_of, is_web, parse_internal, query_param,
+    CRASHED, DANGER, Page, display_parts, escape_html, host_of, is_web, parse_internal, query_param,
 };
 use crate::settings::{ENGINE, is_sandbox_enabled, target_arch_label};
 use crate::ui::icons::{Icon, logo};
-use crate::ui::menu::{FIELD_ROW, PAD};
 use crate::ui::theme::{GLOW, ThemeMode, palette};
 use crate::ui::tiles::{self, tile_for};
 use crate::update;
@@ -73,6 +72,8 @@ pub struct Snapshot {
     pub folder: String,
     /// Clé des actions (voir `actions`).
     pub key: String,
+    /// Sites où le bloqueur ne retire rien.
+    pub spared: Vec<String>,
     /// Avance de l'heure locale sur l'heure universelle, en secondes.
     pub offset: i64,
 }
@@ -137,7 +138,7 @@ fn render(url: &str, data: &Snapshot) -> Option<Rendered> {
             talk::parts(page, data, query.unwrap_or_default(), &mut tiles).concat()
         }
         Page::Error => {
-            let (failure, main) = error(query.unwrap_or_default());
+            let (failure, main) = error(query.unwrap_or_default(), &data.key);
             title = failure;
             main
         }
@@ -341,7 +342,8 @@ pub fn base64(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for part in bytes.chunks(3) {
-        let word = part.iter().fold(0, |word, &b| word << 8 | u32::from(b)) << (8 * (3 - part.len()));
+        let word =
+            part.iter().fold(0, |word, &b| word << 8 | u32::from(b)) << (8 * (3 - part.len()));
         for i in 0..4 {
             let digit = DIGITS[(word >> (18 - 6 * i) & 63) as usize];
             out.push(if i > part.len() { '=' } else { digit as char });
@@ -430,9 +432,8 @@ fn links(
 }
 
 /// Lumière que porte le champ d'un nouvel onglet quand AERO répond : les mêmes cercles que dans la
-/// vraie barre, qui le dépasse un peu de chaque côté (`Layout::command`).
+/// vraie barre, qui a sa forme.
 fn field() -> String {
-    let above = PAD - (home::TALL - FIELD_ROW) / 2.0;
     let mut css = String::new();
     for (night, theme) in ["light", "dark"].into_iter().enumerate() {
         let pools = GLOW.map(|(x, y, reach, color, force)| {
@@ -443,8 +444,8 @@ fn field() -> String {
             });
             format!(
                 "radial-gradient(circle {reach}px at calc(100% - {}px) {}px,{})",
-                x - PAD,
-                y - above,
+                x,
+                y,
                 stops.join(",")
             )
         });
@@ -462,8 +463,8 @@ fn field() -> String {
 fn search(data: &Snapshot, tiles: &mut Vec<String>) -> String {
     let chosen = data.options.finder;
     let open = |finder: Finder| actions::href(&data.key, "search", finder.key());
-    let mut finders = String::new();
-    for finder in Finder::ALL {
+    let mut choices = String::new();
+    for &finder in finders() {
         let name = data.finder(finder);
         let (mark, does) = match finder {
             Finder::Aero => (tile(&Page::Ask.url(), tiles), "Ask AERO".into()),
@@ -476,14 +477,14 @@ fn search(data: &Snapshot, tiles: &mut Vec<String>) -> String {
             ""
         };
         let _ = write!(
-            finders,
+            choices,
             "<a draggable=\"false\" aria-label=\"{does}\" href=\"{}\"{current}>{mark}{name}</a>",
             open(finder)
         );
     }
     format!(
         "<div class=\"search{lit}\" role=\"search\"><a class=\"field\" draggable=\"false\" href=\"{}\">{}\
-         <span>{}</span></a><div class=\"finders\">{finders}</div></div>",
+         <span>{}</span></a><div class=\"finders\">{choices}</div></div>",
         open(chosen),
         Icon::Search.svg(20),
         chosen.hint(),
@@ -505,13 +506,22 @@ fn about(french: bool) -> String {
         ("Architecture", target_arch_label()),
         ("Engine", ENGINE),
     ]
-    .map(|(name, value)| format!("<dt>{name}</dt><dd translate=\"no\">{}</dd>", escape_html(value)))
+    .map(|(name, value)| {
+        format!(
+            "<dt>{name}</dt><dd translate=\"no\">{}</dd>",
+            escape_html(value)
+        )
+    })
     .concat();
     // En français, « Off » dit déjà « Jamais » pour les mises à jour : ici, d'autres mots.
     let (class, icon, state) = if is_sandbox_enabled() {
         ("ok", Icon::Shield, if french { "Enabled" } else { "On" })
     } else {
-        ("warn", Icon::ShieldAlert, if french { "Disabled" } else { "Off" })
+        (
+            "warn",
+            Icon::ShieldAlert,
+            if french { "Disabled" } else { "Off" },
+        )
     };
     format!(
         "<dl>{facts}<dt>Sandbox</dt><dd class=\"{class}\">{}{state}</dd></dl>",
@@ -520,7 +530,7 @@ fn about(french: bool) -> String {
 }
 
 /// Page d'erreur : titre d'après le code Chromium, puis contenu.
-fn error(query: &str) -> (&'static str, String) {
+fn error(query: &str, key: &str) -> (&'static str, String) {
     let url = query_param(query, "url").unwrap_or_default();
     let code = query_param(query, "code").and_then(|code| code.parse::<i32>().ok());
     let (icon, title, advice) = match code.unwrap_or_default() {
@@ -554,6 +564,11 @@ fn error(query: &str) -> (&'static str, String) {
             "The page stopped",
             "It ran into a problem. Try again to reload it.",
         ),
+        DANGER => (
+            Icon::ShieldAlert,
+            "Dangerous site",
+            "A public list says this site steals passwords or tricks people. AERO didn’t open it.",
+        ),
         _ => (
             Icon::CloudOff,
             Page::Error.title(),
@@ -580,6 +595,16 @@ fn error(query: &str) -> (&'static str, String) {
         let _ = write!(main, "<p class=\"address\" translate=\"no\">{shown}</p>");
     }
     main.push_str("<div class=\"actions\">");
+    if code == Some(DANGER) {
+        let _ = write!(
+            main,
+            "<a class=\"button primary\" href=\"{}\">{}Home</a><a class=\"button\" href=\"{}\">Open anyway</a></div>",
+            Page::NewTab.url(),
+            Icon::House.svg(16),
+            actions::href(key, "risk", &url),
+        );
+        return (title, main);
+    }
     if is_web(&url) || parse_internal(&url).is_some() {
         let _ = write!(
             main,
@@ -594,7 +619,11 @@ fn error(query: &str) -> (&'static str, String) {
         Icon::House.svg(16)
     );
     if let Some(code) = code.filter(|code| *code != CRASHED) {
-        let _ = write!(main, "<p class=\"code\" translate=\"no\">{} {code}</p>", error_name(code));
+        let _ = write!(
+            main,
+            "<p class=\"code\" translate=\"no\">{} {code}</p>",
+            error_name(code)
+        );
     }
     (title, main)
 }
@@ -705,7 +734,13 @@ mod tests {
 
     #[test]
     fn bytes_become_base64() {
-        for (bytes, text) in [("", ""), ("M", "TQ=="), ("Ma", "TWE="), ("Man", "TWFu"), ("Many", "TWFueQ==")] {
+        for (bytes, text) in [
+            ("", ""),
+            ("M", "TQ=="),
+            ("Ma", "TWE="),
+            ("Man", "TWFu"),
+            ("Many", "TWFueQ=="),
+        ] {
             assert_eq!(base64(bytes.as_bytes()), text);
         }
     }
@@ -807,9 +842,21 @@ mod tests {
     fn csp_is_exact_and_its_nonce_is_fresh() {
         let pages = [
             ("aero://history/", "", "img-src data:"),
-            ("aero://settings/", "script-src 'nonce-{}'; ", "img-src data:"),
-            ("aero://newtab/", "script-src 'nonce-{}'; ", "connect-src 'self'; img-src data: 'self'"),
-            ("aero://newtab/", "script-src 'nonce-{}'; ", "connect-src 'self'; img-src data: 'self'"),
+            (
+                "aero://settings/",
+                "script-src 'nonce-{}'; ",
+                "img-src data:",
+            ),
+            (
+                "aero://newtab/",
+                "script-src 'nonce-{}'; ",
+                "connect-src 'self'; img-src data: 'self'",
+            ),
+            (
+                "aero://newtab/",
+                "script-src 'nonce-{}'; ",
+                "connect-src 'self'; img-src data: 'self'",
+            ),
         ];
         let nonces = pages.map(|(url, script, images)| {
             let Response { csp, body, .. } = respond(url, &Snapshot::default());
@@ -900,7 +947,7 @@ mod tests {
         };
         assert_eq!(numbers(".search", "height"), [home::TALL]);
         // La loupe, puis le texte, là où les met la barre : le contrôle Windows a deux DIP de marge.
-        let bar = menu::field(Rect::new(0.0, 0.0, 640.0, FIELD_ROW));
+        let bar = menu::field(Rect::new(0.0, 0.0, 640.0, menu::FIELD_ROW));
         let left = numbers(".search", "padding")[3];
         assert!(page.contains("<svg width=\"20\" height=\"20\""));
         assert_eq!(
@@ -910,7 +957,7 @@ mod tests {
         let text = |name| numbers(".field span", name)[0];
         assert_eq!(text("font-size"), 16.0);
         assert_eq!(text("line-height") + text("padding-bottom"), bar.h);
-        assert_eq!(bar.y + bar.h / 2.0, FIELD_ROW / 2.0);
+        assert_eq!(bar.y + bar.h / 2.0, menu::FIELD_ROW / 2.0);
     }
 
     #[test]
@@ -969,8 +1016,8 @@ mod tests {
             let all = [finder].into_iter().chain(Finder::ALL);
             assert!(all.map(Command::SearchWith).eq(does(Page::NewTab, &data)));
             let body = body("aero://newtab/", &data);
-            // Ses données le portent aussi, avec d'autres guillemets.
-            assert_eq!(body.matches("aria-current=\"").count(), 1);
+            let (page, _) = body.split_once("<script").unwrap();
+            assert_eq!(page.matches("aria-current=\"").count(), 1);
             assert_eq!(
                 body.contains("class=\"search lit\""),
                 finder == Finder::Aero
@@ -1015,6 +1062,17 @@ mod tests {
         );
         assert!(crashed.contains("<h1>The page stopped</h1>"));
         assert!(!crashed.contains("class=\"code\""));
+        // Ouvrir quand même passe par une action, que seule une page d'AERO peut demander.
+        let data = Snapshot {
+            key: "clé".into(),
+            ..Default::default()
+        };
+        let danger = body(
+            &error_page_url(DANGER, "https://faux.example/?a=1&b"),
+            &data,
+        );
+        assert!(danger.contains("<h1>Dangerous site</h1>") && danger.contains("?do=risk&amp;v="));
+        assert!(!danger.contains("href=\"https://faux.example"));
         for url in ["aero://error/", "aero://error/?code=<b>&url="] {
             let response = respond(url, &Snapshot::default());
             assert!(
@@ -1105,7 +1163,10 @@ mod tests {
             },
             progress,
         };
-        let done = Summary { bookmarks: 214, visits: 1830 };
+        let done = Summary {
+            bookmarks: 214,
+            visits: 1830,
+        };
         let login = |id: u32, site: &str| (id, format!("https://{site}"), "someone".into());
         for (theme, dark, french) in [
             ("light", false, false),
@@ -1133,7 +1194,11 @@ mod tests {
                         source(Browser::Zen, "Default", Progress::Running),
                     ],
                     passwords: vault::Overview {
-                        logins: if dark || french { vec![login(1, "example.org"), login(2, "github.com")] } else { vec![] },
+                        logins: if dark || french {
+                            vec![login(1, "example.org"), login(2, "github.com")]
+                        } else {
+                            vec![]
+                        },
                         ..Default::default()
                     },
                     favorites: [
@@ -1144,7 +1209,11 @@ mod tests {
                         ("Amazon", "https://www.amazon.fr/"),
                         ("Google Docs", "https://docs.google.com/document/"),
                     ]
-                    .map(|(title, url)| Link { title: title.into(), url: url.into(), at: 0 })
+                    .map(|(title, url)| Link {
+                        title: title.into(),
+                        url: url.into(),
+                        at: 0,
+                    })
                     .into(),
                     home: home::Landing::of(&State::new(2)),
                     ..snapshot("Example", "https://example.org/")

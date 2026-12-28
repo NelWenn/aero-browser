@@ -35,7 +35,10 @@ impl Sound {
             // SAFETY: structure de nombres et de pointeurs, valide à zéro.
             ..unsafe { std::mem::zeroed() }
         });
-        let mut sound = Self { device: ptr::null_mut(), header };
+        let mut sound = Self {
+            device: ptr::null_mut(),
+            header,
+        };
         // SAFETY: le format et l'en-tête vivent pendant les appels ; l'en-tête ne bouge pas (Box) et
         // `Drop` le retire. Windows ne fait que lire les sons.
         unsafe {

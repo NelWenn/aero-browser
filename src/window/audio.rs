@@ -24,13 +24,16 @@ fn playing() -> Result<bool> {
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let outputs = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
         for output in 0..outputs.GetCount()? {
-            let manager: IAudioSessionManager2 = outputs.Item(output)?.Activate(CLSCTX_ALL, None)?;
+            let manager: IAudioSessionManager2 =
+                outputs.Item(output)?.Activate(CLSCTX_ALL, None)?;
             let sessions = manager.GetSessionEnumerator()?;
             for at in 0..sessions.GetCount()? {
                 let session = sessions.GetSession(at)?;
                 // Le son de toutes les pages sort d'un seul processus de Chromium.
                 if session.GetState()? == AudioSessionStateActive
-                    && program(Some(session.cast::<IAudioSessionControl2>()?.GetProcessId()?)) == own
+                    && program(Some(
+                        session.cast::<IAudioSessionControl2>()?.GetProcessId()?,
+                    )) == own
                 {
                     return Ok(true);
                 }

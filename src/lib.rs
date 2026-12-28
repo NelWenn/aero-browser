@@ -20,6 +20,7 @@ mod navigation;
 mod net;
 mod pages;
 mod settings;
+mod shield;
 mod ui;
 mod update;
 mod vault;

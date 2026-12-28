@@ -175,7 +175,10 @@ impl Screen {
             let gate = if film {
                 let swap: IDXGISwapChain2 = swap.cast()?;
                 swap.SetMaximumFrameLatency(2)?;
-                Some(Gate { handle: swap.GetFrameLatencyWaitableObject(), open: false })
+                Some(Gate {
+                    handle: swap.GetFrameLatencyWaitableObject(),
+                    open: false,
+                })
             } else {
                 None
             };
@@ -396,7 +399,11 @@ impl Screen {
                         room.1,
                         DXGI_FORMAT_UNKNOWN,
                         // Le même qu'à la création, sinon Windows refuse.
-                        if self.gate.is_some() { WAITABLE } else { DXGI_SWAP_CHAIN_FLAG(0) },
+                        if self.gate.is_some() {
+                            WAITABLE
+                        } else {
+                            DXGI_SWAP_CHAIN_FLAG(0)
+                        },
                     )?;
                 }
                 self.bind()?;

@@ -29,8 +29,12 @@ use crate::window::system;
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\AERO";
 const EXE: &str = "AERO.exe";
 /// Ce qu'AERO écrit dans son dossier de données. Le reste ne lui appartient pas.
-const DATA: [&str; 13] = [
+const DATA: [&str; 17] = [
     "profile",
+    "private",
+    "erase",
+    "exceptions.txt",
+    "shield.dat",
     "logs",
     "update",
     "shell.conf",
@@ -40,9 +44,9 @@ const DATA: [&str; 13] = [
     "home.json",
     "icons.bin",
     "passwords.dat",
-    "passwords.tmp",
     "ai.dat",
-    "ai.tmp",
+    "calendars.dat",
+    "calendars.old",
 ];
 
 /// Dossier d'installation. Le dossier de données est à côté : une mise à jour n'y touche pas.
@@ -180,10 +184,17 @@ fn declare(size: u64) {
     text("Publisher", "NelWenn");
     text("DisplayIcon", &format!("{},0", exe.display()));
     text("InstallLocation", &folder.display().to_string());
-    text("UninstallString", &format!("\"{}\" --uninstall", setup.display()));
+    text(
+        "UninstallString",
+        &format!("\"{}\" --uninstall", setup.display()),
+    );
     text("URLInfoAbout", &site);
     text("HelpLink", &format!("{site}/issues"));
-    for (name, value) in [("NoModify", 1), ("NoRepair", 1), ("EstimatedSize", (size / 1024) as u32)] {
+    for (name, value) in [
+        ("NoModify", 1),
+        ("NoRepair", 1),
+        ("EstimatedSize", (size / 1024) as u32),
+    ] {
         system::write_number(UNINSTALL, name, value);
     }
     system::register(&exe);
@@ -226,8 +237,7 @@ fn shortcut(at: &Path) -> windows::core::Result<()> {
             "A fast, calm browser for Windows",
             "Un navigateur rapide et calme pour Windows",
         )))?;
-        link.cast::<IPersistFile>()?
-            .Save(&HSTRING::from(at), true)
+        link.cast::<IPersistFile>()?.Save(&HSTRING::from(at), true)
     }
 }
 
@@ -246,8 +256,9 @@ pub fn remove(data: bool) -> io::Result<()> {
     }
     if data {
         let folder = default_local_data_dir();
-        for name in DATA {
-            let path = folder.join(name);
+        // Et l'écriture en cours de chacun, qu'un arrêt brutal a pu laisser.
+        let parts = DATA.map(|name| folder.join(name).with_extension("tmp"));
+        for path in DATA.map(|name| folder.join(name)).into_iter().chain(parts) {
             if path.is_dir() {
                 clear(&path)?;
             } else if path.exists() {

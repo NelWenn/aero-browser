@@ -130,7 +130,12 @@ fn favorite_tools(data: &Snapshot, index: usize, url: &str, title: &str) -> Stri
 }
 
 /// Bouton qui exécute une action.
-pub fn button(data: &Snapshot, class: &str, (action, value): (&str, &str), content: &str) -> String {
+pub fn button(
+    data: &Snapshot,
+    class: &str,
+    (action, value): (&str, &str),
+    content: &str,
+) -> String {
     let href = href(&data.key, action, value);
     format!("<a class=\"button {class}\" role=\"button\" href=\"{href}\">{content}</a>")
 }
@@ -195,7 +200,9 @@ fn size(bytes: u64, french: bool) -> String {
         format!("{value:.1} {unit}")
     };
     if french {
-        text.replace('.', ",").replace(' ', "\u{A0}").replace('B', "o")
+        text.replace('.', ",")
+            .replace(' ', "\u{A0}")
+            .replace('B', "o")
     } else {
         text
     }
@@ -309,7 +316,8 @@ mod tests {
 
     #[test]
     fn amounts_read_naturally() {
-        let texts = [0, 999, 1000, 12_400_000, 345_000_000, 2_100_000_000].map(|bytes| size(bytes, false));
+        let texts =
+            [0, 999, 1000, 12_400_000, 345_000_000, 2_100_000_000].map(|bytes| size(bytes, false));
         assert_eq!(
             texts,
             ["0 B", "999 B", "1.0 kB", "12.4 MB", "345 MB", "2.1 GB"]

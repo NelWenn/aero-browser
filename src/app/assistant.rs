@@ -369,6 +369,7 @@ fn search(query: &str, earlier: Option<&str>, stop: &AtomicBool) -> Vec<Source> 
             headers: web::HEADERS,
             body: Some(&service.request(query, earlier)),
             patience: QUICK,
+            ..Call::default()
         };
         let began = Instant::now();
         let reply = net::text(call, ANSWER);
@@ -484,6 +485,7 @@ fn listen(
         headers: headers.text(),
         body: Some(body),
         patience: Some(silence),
+        ..Call::default()
     };
     let (began, silence) = (Instant::now(), Duration::from_secs(silence as u64));
     let (mut stream, mut waiting, mut said) = (Stream::default(), String::new(), None);
@@ -578,7 +580,7 @@ fn copy(app: &App, tab: TabId, at: usize) {
         turn.map(Turn::plain).filter(|text| !text.is_empty())
     };
     let Some(text) = text else { return };
-    if clipboard::write(app.window.hwnd, &text.replace('\n', "\r\n")) {
+    if clipboard::write(app.window.hwnd, &text.replace('\n', "\r\n"), false) {
         win32::toast(app, "Answer copied");
     } else {
         win32::toast(app, "The clipboard is busy");
@@ -744,6 +746,7 @@ pub fn agreed(tab: Option<TabId>, from: &str, url: &str) -> bool {
                 headers: "Content-Type: application/json\r\n",
                 body: Some(body.text()),
                 patience: Some(30),
+                ..Call::default()
             };
             let reply = Secret::from(net::text(call, 1 << 16)?);
             let key = Secret::from(brain::key(reply.text())?);

@@ -104,6 +104,8 @@ pub fn is_internal_scheme(url: &str) -> bool {
 
 /// Code d'une page dont le processus s'est arrêté : ceux de Chromium sont négatifs.
 pub const CRASHED: i32 = 1;
+/// Code d'un site qu'une liste publique dit dangereux : AERO ne l'a pas ouvert.
+pub const DANGER: i32 = 2;
 
 /// URL de la page d'erreur ; l'adresse demandée reste celle affichée dans la barre.
 pub fn error_page_url(code: i32, failed_url: &str) -> String {
@@ -710,14 +712,23 @@ mod tests {
     #[test]
     fn an_icon_belongs_to_a_host_and_google_docs_are_apart() {
         let same = |a: &str, b: &str| icon_key(a) == icon_key(b);
-        assert!(same("https://www.youtube.com/", "https://youtube.com/watch?v=a"));
-        assert!(!same("https://www.youtube.com/", "https://music.youtube.com/"));
+        assert!(same(
+            "https://www.youtube.com/",
+            "https://youtube.com/watch?v=a"
+        ));
+        assert!(!same(
+            "https://www.youtube.com/",
+            "https://music.youtube.com/"
+        ));
         let docs = "https://docs.google.com/document/u/0/";
         assert_eq!(icon_key(docs), "docs.google.com/document");
         assert!(same(docs, "https://docs.google.com/document?usp=a#b"));
         assert!(!same(docs, "https://docs.google.com/spreadsheets/d/a"));
         assert!(!same(docs, "https://docs.google.com?/document/"));
-        assert_eq!(icon_key("https://docs.google.com@pirate.fr/document/"), "pirate.fr");
+        assert_eq!(
+            icon_key("https://docs.google.com@pirate.fr/document/"),
+            "pirate.fr"
+        );
         assert_eq!(icon_key("about:blank"), "");
     }
 

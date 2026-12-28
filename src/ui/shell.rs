@@ -276,7 +276,15 @@ impl Painter<'_> {
         if self.visible(pane.rect) {
             let (rect, radius, opacity) = (pane.rect, pane.radius, pane.opacity);
             self.c.clipped(pane.clip, |c| {
-                selection(c, &self.p, rect, radius, Some(pane.tint), pane.strength, opacity);
+                selection(
+                    c,
+                    &self.p,
+                    rect,
+                    radius,
+                    Some(pane.tint),
+                    pane.strength,
+                    opacity,
+                );
             });
         }
     }
@@ -395,13 +403,20 @@ impl Painter<'_> {
             h: layout.content.h,
             ..r
         };
-        c.clipped(below, |c| match self.s.state.sky().filter(|_| !high_contrast()) {
-            // La page n'a pas de coins lissés : ceux-ci, sous elle, prennent ses couleurs.
-            Some(sky) => {
-                let [left, right] = sky.feet;
-                c.sweep(c.snap(r), radius, self.across(), &[(0.0, left), (1.0, right)]);
+        c.clipped(below, |c| {
+            match self.s.state.sky().filter(|_| !high_contrast()) {
+                // La page n'a pas de coins lissés : ceux-ci, sous elle, prennent ses couleurs.
+                Some(sky) => {
+                    let [left, right] = sky.feet;
+                    c.sweep(
+                        c.snap(r),
+                        radius,
+                        self.across(),
+                        &[(0.0, left), (1.0, right)],
+                    );
+                }
+                None => c.round(r, radius, p.content),
             }
-            None => c.round(r, radius, p.content),
         });
         if self.visible(layout.bar) {
             let skies = self.s.view.skies(self.s.state.sky(), self.s.now);
@@ -593,7 +608,12 @@ impl Painter<'_> {
         let ink = self.p.secondary.lerp(self.p.text, glow);
         let ink = ink.fade(DISABLED + (1.0 - DISABLED) * on);
         let ink = ink.lerp(self.indicator(), lit);
-        self.c.icon(Icon::MessageCircle, r.center(), 16.0, ink);
+        // Une fenêtre privée n'a pas d'assistant : elle dit là ce qu'elle est.
+        let icon = match self.s.state.private {
+            true => Icon::HatGlasses,
+            false => Icon::MessageCircle,
+        };
+        self.c.icon(icon, r.center(), 16.0, ink);
     }
 
     fn gliding(&self) -> bool {

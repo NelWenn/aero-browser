@@ -1078,6 +1078,7 @@ mod tests {
                 tones: [rgb(hex); 9],
                 feet: [rgb(hex); 2],
                 light,
+                glass: None,
             })
         };
         let (night, noon) = (sky(0x0A1230, true), sky(0xBFE0FF, false));
@@ -1398,7 +1399,11 @@ mod tests {
         let ids = state.space().order();
         let shown = |at: usize| {
             let (tab, tint) = (ids[at], None);
-            Some(Shown { tab, hit: Hit::Tab(tab), tint })
+            Some(Shown {
+                tab,
+                hit: Hit::Tab(tab),
+                tint,
+            })
         };
         let usable = [(Hit::Back, false), (Hit::Forward, false), (Hit::Star, true)];
         // Le premier onglet est caché, puis à moitié caché.

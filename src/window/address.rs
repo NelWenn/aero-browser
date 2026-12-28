@@ -4,29 +4,31 @@
 //! bordure prend sa place : sélection, IME, presse-papiers et lecteurs d'écran sont ceux de
 //! Windows.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ptr;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    ANTIALIASED_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, DEFAULT_CHARSET, DeleteObject,
-    FF_DONTCARE, FW_NORMAL, HFONT, OUT_DEFAULT_PRECIS,
+    ANTIALIASED_QUALITY, BeginPaint, CLIP_DEFAULT_PRECIS, CreateFontW, DEFAULT_CHARSET,
+    DeleteObject, ETO_OPAQUE, EndPaint, ExtTextOutW, FF_DONTCARE, FW_NORMAL, HFONT, InvalidateRect,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT, SelectObject, SetBkColor, SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
-    EM_GETSEL, EM_LIMITTEXT, EM_REPLACESEL, EM_SETCUEBANNER, EM_SETMARGINS, EM_SETSEL,
+    EM_GETRECT, EM_GETSEL, EM_LIMITTEXT, EM_REPLACESEL, EM_SETCUEBANNER, EM_SETMARGINS, EM_SETSEL,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    SetFocus, VK_BACK, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_TAB, VK_UP,
+    GetFocus, SetFocus, VK_BACK, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::util::{REPEAT, char_key, mods, point, wide};
-use super::win32;
+use super::{clipboard, win32};
 use crate::app::controller;
 use crate::app::shortcuts::shortcut;
 use crate::ui::layout::Rect;
+use crate::ui::theme::Rgba;
 
 /// Longueur maximale acceptée, au-delà de toute URL réelle.
 const MAX_LENGTH: usize = 8192;
@@ -39,6 +41,9 @@ pub struct Address {
     font: Cell<HFONT>,
     /// Un texte est posé par le programme : `EN_CHANGE` n'est pas une frappe.
     quiet: Cell<bool>,
+    /// Couleur de fond qui laisse voir le verre de la page, et opacité.
+    look: Cell<(Option<u32>, u8)>,
+    hint: RefCell<Vec<u16>>,
 }
 
 impl Address {
@@ -47,7 +52,8 @@ impl Address {
         // SAFETY: classe système ; le contrôle est détruit avec sa fenêtre parente.
         let hwnd = unsafe {
             CreateWindowExW(
-                0,
+                // Il apparaît en fondu, et son fond peut laisser voir la page.
+                WS_EX_LAYERED,
                 class.as_ptr(),
                 ptr::null(),
                 WS_CHILD | WS_CLIPSIBLINGS | ES_AUTOHSCROLL as u32,
@@ -70,11 +76,37 @@ impl Address {
             ORIGINAL.store(previous, Ordering::Relaxed);
             SendMessageW(hwnd, EM_LIMITTEXT, MAX_LENGTH, 0);
         }
-        Some(Self {
+        let address = Self {
             hwnd,
             font: Cell::new(ptr::null_mut()),
             quiet: Cell::new(false),
-        })
+            look: Cell::new((None, 0)),
+            hint: RefCell::default(),
+        };
+        address.fade(1.0);
+        Some(address)
+    }
+
+    /// Rend transparente la couleur de fond du champ, ou le laisse plein.
+    pub fn glaze(&self, key: Option<u32>) {
+        self.set_look((key, self.look.get().1));
+        // SAFETY: contrôle vivant : ses couleurs ont changé.
+        unsafe { InvalidateRect(self.hwnd, ptr::null(), 1) };
+    }
+
+    pub fn fade(&self, opacity: f32) {
+        let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        self.set_look((self.look.get().0, alpha));
+    }
+
+    fn set_look(&self, look: (Option<u32>, u8)) {
+        if self.look.replace(look) == look {
+            return;
+        }
+        let (key, alpha) = look;
+        let flags = LWA_ALPHA | key.map_or(0, |_| LWA_COLORKEY);
+        // SAFETY: contrôle vivant, créé superposé.
+        unsafe { SetLayeredWindowAttributes(self.hwnd, key.unwrap_or(0), alpha, flags) };
     }
 
     pub fn set_scale(&self, scale: f32) {
@@ -166,6 +198,37 @@ impl Address {
         let text = wide(text);
         // SAFETY: chaîne terminée par zéro, copiée par le contrôle.
         unsafe { SendMessageW(self.hwnd, EM_SETCUEBANNER, 1, text.as_ptr() as LPARAM) };
+        self.hint.replace(text);
+    }
+
+    /// Peint le champ vide. Windows écrirait l'invite dans son gris, illisible sur un fond sombre.
+    fn paint_hint(&self, (_, ink, under): (Rgba, Rgba, Rgba)) {
+        let hint = self.hint.borrow();
+        // SAFETY: réponse à WM_PAINT ; structures écrites par Windows, texte sans son zéro final.
+        unsafe {
+            let (mut paint, mut area): (PAINTSTRUCT, RECT) = std::mem::zeroed();
+            let hdc = BeginPaint(self.hwnd, &mut paint);
+            SendMessageW(self.hwnd, EM_GETRECT, 0, (&raw mut area) as LPARAM);
+            let before = SelectObject(hdc, self.font.get());
+            SetTextColor(hdc, ink.colorref());
+            SetBkColor(hdc, under.colorref());
+            ExtTextOutW(
+                hdc,
+                area.left,
+                area.top,
+                ETO_OPAQUE,
+                &paint.rcPaint,
+                hint.as_ptr(),
+                hint.len().saturating_sub(1) as u32,
+                ptr::null(),
+            );
+            SelectObject(hdc, before);
+            EndPaint(self.hwnd, &paint);
+            // Vidé d'un coup, le champ laisserait le curseur au bout de l'ancien texte.
+            if GetFocus() == self.hwnd {
+                SetCaretPos(area.left, area.top);
+            }
+        }
     }
 
     pub fn is_quiet(&self) -> bool {
@@ -269,8 +332,37 @@ unsafe extern "system" fn edit_proc(
         {
             0
         }
+        // Le champ de Windows laisserait l'adresse dans l'historique du presse-papiers.
+        WM_COPY | WM_CUT if app.state.borrow().private => {
+            let (mut start, mut end) = (0u32, 0u32);
+            // SAFETY: EM_GETSEL écrit deux DWORD.
+            unsafe {
+                SendMessageW(
+                    hwnd,
+                    EM_GETSEL,
+                    &raw mut start as WPARAM,
+                    &raw mut end as LPARAM,
+                )
+            };
+            let text: Vec<u16> = text_of(hwnd).encode_utf16().collect();
+            let chosen = text
+                .get(start as usize..end as usize)
+                .filter(|chosen| !chosen.is_empty());
+            let copied = chosen.is_some_and(|c| {
+                clipboard::write(app.window.hwnd, &String::from_utf16_lossy(c), true)
+            });
+            if copied && msg == WM_CUT {
+                // SAFETY: remplace la sélection par une chaîne vide.
+                unsafe { SendMessageW(hwnd, EM_REPLACESEL, 1, [0u16].as_ptr() as LPARAM) };
+            }
+            0
+        }
         WM_CONTEXTMENU => {
             win32::field_menu(&app, hwnd, point(lparam));
+            0
+        }
+        WM_PAINT if app.window.address.is_empty() => {
+            app.window.address.paint_hint(win32::field_inks(&app));
             0
         }
         WM_KILLFOCUS => {

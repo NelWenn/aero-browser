@@ -83,7 +83,10 @@ mod tests {
         let mut state = State::new(2);
         assert!(state.restore(text));
         let known = ["a.fr", "b.fr", "c.fr", "settings", "", "ailleurs.fr"];
-        let known: Vec<_> = (1..).zip(known).map(|(id, key)| (key.to_string(), icon(id))).collect();
+        let known: Vec<_> = (1..)
+            .zip(known)
+            .map(|(id, key)| (key.to_string(), icon(id)))
+            .collect();
         state.give_icons(&known);
         let expected = [("a.fr".into(), 1), ("b.fr".into(), 2), ("c.fr".into(), 3)];
         assert_eq!(keys(&state), expected);

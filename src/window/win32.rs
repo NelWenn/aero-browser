@@ -37,7 +37,7 @@ use super::util::{
     memory_load, mods, monitor_rects, now, point, scale_of, system_dark, wide,
 };
 use crate::ai::guess::{self, Memory};
-use crate::ai::{self, Finder};
+use crate::ai::{self, Finder, finders};
 use crate::app::controller::{self, App};
 use crate::app::keeper;
 use crate::app::prefs::Placement;
@@ -46,7 +46,8 @@ use crate::app::state::{
     Command, Event, Life, Named, Place, SIDEBAR_DEFAULT, SidebarMode, State, Tab, TabId,
 };
 use crate::app::suggest::{aim, says, suggest};
-use crate::lang::{french, tr};
+use crate::engine::guard;
+use crate::lang::{fill, french, tr};
 use crate::logging::span;
 use crate::navigation::{Page, engine, without_credentials};
 use crate::net::{self, Call};
@@ -55,7 +56,7 @@ use crate::ui::menu::{self, Menu};
 use crate::ui::popup::Content;
 use crate::ui::render::{Canvas, Gfx};
 use crate::ui::shell::{self, Scene, title_is_cut};
-use crate::ui::theme::{high_contrast, set_high_contrast};
+use crate::ui::theme::{Rgba, high_contrast, on_glass, set_high_contrast};
 use crate::ui::tiles;
 use crate::ui::tips::{self, tip};
 use crate::ui::view::View;
@@ -187,7 +188,10 @@ pub struct MainWindow {
     /// Ce que le champ renomme, au lieu de chercher une adresse.
     naming: Cell<Option<Named>>,
     /// Nouvel onglet dont la barre de commande couvre le champ.
-    covered: Cell<Option<TabId>>,
+    /// Page Nouvel onglet dont le champ est devenu la barre de commande, et hauteur de celle-ci.
+    covered: Cell<Option<(TabId, u32)>>,
+    /// Verre sur lequel elle est posée : sa couleur derrière le texte, et s'il est sombre.
+    pane: Cell<Option<(Rgba, bool)>>,
     search: Search,
     /// Présent en plein écran : état à rétablir.
     windowed: Cell<Option<Windowed>>,
@@ -209,6 +213,21 @@ pub struct MainWindow {
 }
 
 impl MainWindow {
+    /// Une fenêtre privée : Windows n'en garde pas d'image dans Recall, titres et adresses compris.
+    /// Chromium le demande déjà pour ses pages.
+    pub fn hide_from_recall(&self) {
+        #[link(name = "msctf.dll", kind = "raw-dylib", modifiers = "+verbatim")]
+        unsafe extern "system" {
+            fn SetInputScope(hwnd: HWND, scope: i32) -> i32;
+        }
+        /// `IS_PRIVATE`.
+        const PRIVATE: i32 = 61;
+        // SAFETY: fenêtre de cette structure, sur son thread.
+        if unsafe { SetInputScope(self.hwnd, PRIVATE) } < 0 {
+            log_warn!("recall_not_told");
+        }
+    }
+
     /// Crée la fenêtre, masquée jusqu'au premier `show`.
     pub fn create(placement: Option<Placement>) -> Result<Self, &'static str> {
         let gfx = Gfx::new().map_err(|_| "Direct2D or DirectWrite is unavailable.")?;
@@ -245,6 +264,7 @@ impl MainWindow {
             near: Cell::new(0.0),
             naming: Cell::new(None),
             covered: Cell::new(None),
+            pane: Cell::new(None),
             search: Search::default(),
             // Dès maintenant : une fenêtre qui n'est pas encore montrée peut déjà prendre le clavier.
             veiled: Cell::new(
@@ -768,14 +788,20 @@ pub fn relayout(app: &App) {
     float::follow(app);
     if editing {
         let blank = app.state.borrow().active().is_some_and(Tab::is_blank);
-        cover_field(app, active.filter(|_| blank));
+        if !blank {
+            cover_field(app, None);
+        }
         // Après la page, qui passe devant tout ce qui l'entoure.
         let bar = command_place(app);
         w.address.place(menu::field_in(bar), scale);
         frame_field(app, true);
-        // La page a pu changer de place, de largeur ou de nature sous la barre : elle suit son champ.
+        // La page a pu changer de place, de largeur, de verre ou être remplacée sous la barre : elle suit
+        // son champ.
         let at = w.to_screen(bar.x, bar.y);
-        let moved = |popup: Rc<Popup>| popup.origin.get() != at || popup.width(&w.gfx) != bar.w;
+        let other = blank && w.covered.get().map(|(tab, _)| tab) != active;
+        let stale = other || pane(app) != w.pane.get();
+        let moved =
+            |popup: Rc<Popup>| stale || popup.origin.get() != at || popup.width(&w.gfx) != bar.w;
         if suggestions(app).is_some_and(moved) {
             follow_command_bar(app);
         }
@@ -1263,23 +1289,51 @@ fn open_bar(app: &App, finder: Finder) {
     }
 }
 
-/// Dit aux pages Nouvel onglet laquelle a son champ sous la barre de commande, quand cela change.
-fn cover_field(app: &App, tab: Option<TabId>) {
-    let before = app.window.covered.replace(tab);
-    if before == tab {
+/// Dit aux pages Nouvel onglet laquelle a son champ sous la barre de commande, et la hauteur que doit
+/// prendre son verre, quand cela change.
+fn cover_field(app: &App, next: Option<(TabId, u32)>) {
+    let before = app.window.covered.replace(next);
+    if before == next {
         return;
     }
-    for (tab, on) in [(before, false), (tab, true)] {
-        if let Some(tab) = tab {
-            app.tabs.patch(tab, &format!("window.home?.field({on})"));
-        }
+    let left = before.filter(|(tab, _)| next.is_none_or(|(now, _)| now != *tab));
+    for (tab, tall) in [left.map(|(tab, _)| (tab, 0)), next].into_iter().flatten() {
+        app.tabs.patch(tab, &format!("window.home?.field({tall})"));
     }
+}
+
+/// Texte, invite et fond du champ de la barre de commande.
+pub fn field_inks(app: &App) -> (Rgba, Rgba, Rgba) {
+    let w = &app.window;
+    let (p, under) = match w.pane.get() {
+        Some((color, dark)) => (on_glass(dark), color),
+        None => {
+            let dark = app.state.borrow().dark();
+            let p = w.view.borrow().palette(dark, w.time());
+            (p, p.raised)
+        }
+    };
+    let hint = under.lerp(
+        Rgba {
+            a: 1.0,
+            ..p.secondary
+        },
+        p.secondary.a,
+    );
+    (p.text, hint, under)
+}
+
+/// Verre de la page affichée, où poser la barre de commande.
+fn pane(app: &App) -> Option<(Rgba, bool)> {
+    let state = app.state.borrow();
+    state.active().filter(|t| t.is_blank())?;
+    state.sky()?.glass.filter(|_| !high_contrast())
 }
 
 /// Une page arrivée sous la barre déjà ouverte n'en a rien su.
 pub fn cover_arrived(app: &App, tab: TabId) {
-    if app.window.covered.get() == Some(tab) {
-        app.tabs.patch(tab, "window.home?.field(true)");
+    if let Some((_, tall)) = app.window.covered.get().filter(|c| c.0 == tab) {
+        app.tabs.patch(tab, &format!("window.home?.field({tall})"));
     }
 }
 
@@ -1302,7 +1356,7 @@ pub fn next_finder(app: &App, back: bool) {
         return leave(app, Some(Hit::Address), back);
     }
     let chosen = w.search.finder.get();
-    let all = Finder::ALL;
+    let all = finders();
     let at = all.iter().position(|&f| f == chosen).unwrap_or(0);
     let step = if back { all.len() - 1 } else { 1 };
     search_with(app, all[(at + step) % all.len()]);
@@ -1525,7 +1579,18 @@ fn show_command_bar(app: &App, keep: Keep) {
         }
         Keep::Rank => popup.same_rank(&layout),
     });
+    let pane = pane(app);
+    if w.pane.replace(pane) != pane {
+        w.address.glaze(pane.map(|(color, _)| color.colorref()));
+    }
     let content = Content::menu(menu, line.or_else(|| layout.step(None, false)));
+    let content = content.on(pane.map(|(_, dark)| dark));
+    let under = {
+        let state = app.state.borrow();
+        let tab = state.active().filter(|t| t.is_blank());
+        tab.map(|t| (t.id, layout.height.round() as u32))
+    };
+    cover_field(app, under);
     let at = w.to_screen(bar.x, bar.y);
     match popup {
         Some(popup) => popup.set_content(&w.gfx, content, at),
@@ -1945,9 +2010,12 @@ pub fn run(app: &App, command: &Command) -> bool {
                 // Dans la sidebar, le menu s'ouvre au-dessus de la page.
                 let inside = r.x < w.layout.borrow().sidebar.right();
                 let (x, y) = w.to_screen(if inside { r.x } else { r.right() }, r.bottom() + 8.0);
-                open_menu(app, Some(Hit::Menu), menu::main_menu(), |(width, _)| {
-                    (if inside { x } else { x - width }, y)
-                });
+                open_menu(
+                    app,
+                    Some(Hit::Menu),
+                    menu::main_menu(app.state.borrow().private),
+                    |(width, _)| (if inside { x } else { x - width }, y),
+                );
             }
         }
         Command::OpenSpaceMenu => {
@@ -1989,8 +2057,14 @@ pub fn run(app: &App, command: &Command) -> bool {
         }
         Command::OpenSiteMenu => {
             let certificate = app.tabs.certificate();
-            let menu = (app.state.borrow().active())
-                .map(|tab| menu::site_menu(tab, certificate, clipboard::has_text()));
+            let menu = (app.state.borrow().active()).map(|tab| {
+                menu::site_menu(
+                    tab,
+                    certificate,
+                    clipboard::has_text(),
+                    protection(app, tab),
+                )
+            });
             if let (Some(menu), Some(r)) = (menu, rect(Hit::Address)) {
                 let at = w.to_screen(r.x, r.bottom() + 6.0);
                 open_menu(app, Some(Hit::Site), menu, |_| at);
@@ -2026,6 +2100,15 @@ pub fn run(app: &App, command: &Command) -> bool {
             }
         }
         Command::Update(act) => fetch::run(app, *act),
+        Command::OpenPrivate => {
+            let program = std::env::current_exe();
+            let opened =
+                program.and_then(|exe| std::process::Command::new(exe).arg("--private").spawn());
+            if opened.is_err() {
+                toast(app, "The private window couldn’t be opened");
+            }
+        }
+        Command::AskErase => show_menu(app, menu::erase_menu()),
         Command::MakeDefault => {
             if !system::choose_default(w.hwnd) {
                 toast(app, "Windows Settings couldn’t be opened");
@@ -2080,7 +2163,7 @@ fn open_row_menu(app: &App, row: Hit, menu: Menu) {
 }
 
 fn copy(app: &App, text: &str) {
-    let done = clipboard::write(app.window.hwnd, text);
+    let done = clipboard::write(app.window.hwnd, text, app.state.borrow().private);
     toast(
         app,
         if done {
@@ -2902,22 +2985,19 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
             if (wparam >> 16) as u32 == EN_CHANGE && !w.address.is_quiet() {
                 update_suggestions(app);
                 // Un souffle par frappe ; la page ne reçoit rien de ce qui est tapé.
-                if let Some(tab) = w.covered.get() {
+                if let Some((tab, _)) = w.covered.get() {
                     app.tabs.patch(tab, "window.home?.gust()");
                 }
             }
         }
         WM_CTLCOLOREDIT => {
-            let p = {
-                let dark = app.state.borrow().dark();
-                w.view.borrow().palette(dark, w.time())
-            };
+            let (ink, _, under) = field_inks(app);
             // SAFETY: DC fourni par le contrôle ; DC_BRUSH est un objet système.
             unsafe {
                 let hdc = wparam as HDC;
-                SetTextColor(hdc, p.text.colorref());
-                SetBkColor(hdc, p.raised.colorref());
-                SetDCBrushColor(hdc, p.raised.colorref());
+                SetTextColor(hdc, ink.colorref());
+                SetBkColor(hdc, under.colorref());
+                SetDCBrushColor(hdc, under.colorref());
                 return Some(GetStockObject(DC_BRUSH) as LRESULT);
             }
         }
@@ -3033,8 +3113,24 @@ fn handle(app: &App, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
 
 /// Titre de la fenêtre, dans la barre des tâches et Alt+Tab.
 pub fn window_title(state: &State) -> String {
+    let aero = match state.private {
+        true => fill("AERO ({})", &[tr("Private browsing")]),
+        false => "AERO".to_string(),
+    };
     match state.active() {
-        Some(tab) if !tab.title.is_empty() => format!("{} — AERO", tab.name()),
-        _ => "AERO".to_string(),
+        Some(tab) if !tab.title.is_empty() => format!("{} — {aero}", tab.name()),
+        _ => aero,
     }
+}
+
+/// Le site est protégé, et ce qui a été retiré de la page si le bloqueur est allumé. Rien si tout est
+/// éteint partout.
+fn protection(app: &App, tab: &Tab) -> Option<(bool, Option<u32>)> {
+    let (rules, cookies) = (
+        app.state.borrow().rules(),
+        app.state.borrow().options.cookies,
+    );
+    let browser = app.tabs.live(tab.id);
+    let stopped = browser.map_or(0, |b| guard::count(&b));
+    (rules.ads || cookies).then(|| (!rules.spares(tab.shown_url()), rules.ads.then_some(stopped)))
 }

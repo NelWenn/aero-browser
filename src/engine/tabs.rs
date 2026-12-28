@@ -23,6 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::handler::AeroClient;
+use super::profile;
 use crate::ai::brain::ROOM;
 use crate::ai::talk::Reading;
 use crate::ai::web::cut;
@@ -324,6 +325,8 @@ pub enum Origin {
 
 pub struct Tabs {
     parent: HWND,
+    /// Où s'ouvrent toutes les pages (`profile::open`).
+    pub context: RequestContext,
     bounds: Cell<RECT>,
     /// Rayon des coins de la page, et ordonnée qui la met hors de la fenêtre, en pixels.
     shape: Cell<(i32, i32, i32)>,
@@ -502,9 +505,10 @@ fn go(browser: &Browser, step: Option<i32>) {
 }
 
 impl Tabs {
-    pub fn new(parent: HWND) -> Self {
+    pub fn new(parent: HWND, context: RequestContext) -> Self {
         Self {
             parent,
+            context,
             bounds: Cell::new(RECT::default()),
             shape: Cell::new((0, 0, 0)),
             panel: Cell::new(None),
@@ -558,6 +562,16 @@ impl Tabs {
     /// Onglet auquel un navigateur est rattaché.
     pub fn tab_of(&self, key: u32) -> Option<TabId> {
         self.with(|l| l.key == key, |l| l.tab)
+    }
+
+    /// Le même, d'après le numéro que CEF donne au navigateur.
+    pub fn tab_in(&self, browser: i32) -> Option<TabId> {
+        let it = |l: &Live| {
+            l.browser
+                .as_ref()
+                .is_some_and(|b| b.identifier() == browser)
+        };
+        self.with(it, |l| l.tab)
     }
 
     fn new_key(&self) -> u32 {
@@ -642,7 +656,7 @@ impl Tabs {
             Some(&CefString::from(url)),
             Some(&BrowserSettings::default()),
             None,
-            None,
+            Some(&mut self.context.clone()),
         );
         if created != 1 {
             log_error!("browser_create_failed", tab = tab, result = created);
@@ -679,7 +693,11 @@ impl Tabs {
             }
             Some((Some(browser), stage @ (Stage::Loaded | Stage::Painted), works)) => {
                 let snapshot = app.newtab_data();
-                let stale = *self.shown_ahead.borrow() != snapshot;
+                // L'endroit où l'on s'est arrêté lui sera dit quand elle servira : chaque voyage la referait.
+                let mut shown = self.shown_ahead.borrow_mut();
+                shown.home.catch_up(&snapshot.home, true);
+                let stale = *shown != snapshot;
+                drop(shown);
                 if stale && !works {
                     // Une page d'erreur : seul un nouveau chargement peut la remplacer.
                     *self.shown_ahead.borrow_mut() = snapshot;
@@ -738,12 +756,15 @@ impl Tabs {
                 Some(browser) if works => {
                     // Un favori ou une visite de la dernière seconde.
                     let snapshot = app.newtab_data();
-                    if *self.shown_ahead.borrow() != snapshot {
+                    let mut shown = self.shown_ahead.borrow_mut();
+                    shown.home.catch_up(&snapshot.home, true);
+                    if *shown != snapshot {
                         if let Some(script) = pages::patch(&Page::NewTab.url(), &snapshot) {
                             run_script(&browser, &script);
                         }
                     }
-                    run_script(&browser, "window.home?.wake()");
+                    let place = snapshot.home.whereabouts();
+                    run_script(&browser, &format!("window.home?.wake({place})"));
                     *app.home.borrow_mut() = (tab, snapshot);
                 }
                 Some(browser) => browser.reload(),
@@ -823,8 +844,10 @@ impl Tabs {
             },
         );
         match attached {
+            // Endormie jusqu'à son chargement : elle se sait cachée, et ménage la carte graphique
+            // qu'elle partage avec la page qu'on regarde.
             Some((SPARE, _)) => {
-                set_awake(browser, true);
+                set_awake(browser, false);
                 self.put(browser, false, SWP_NOZORDER | SWP_SHOWWINDOW);
             }
             // Refermé pendant sa création, il dort en attendant de servir.
@@ -1053,6 +1076,10 @@ impl Tabs {
             // On l'a ouvert pour écrire, et son champ vient d'arriver.
             if win32::chat_focus_allowed(app) {
                 self.focus_panel(true);
+            }
+        } else if self.tab_of(key) == Some(SPARE) {
+            if let Some(browser) = self.browser(SPARE) {
+                set_awake(&browser, true); // elle peint, prête à servir
             }
         }
     }
@@ -1370,7 +1397,10 @@ impl Tabs {
         if let Some(browser) = self.browser(tab) {
             let script = RETURN.replace("SCROLL", &spot.scroll.to_string());
             let script = script.replace("SECONDS", &spot.seconds.to_string());
-            run_script(&browser, &script.replace("PLAYER", &spot.player.to_string()));
+            run_script(
+                &browser,
+                &script.replace("PLAYER", &spot.player.to_string()),
+            );
         }
     }
 
@@ -1445,14 +1475,12 @@ impl Tabs {
     /// Thème suivi par les pages web (`prefers-color-scheme`) et par les pages internes.
     pub fn set_theme(&self, dark: bool) {
         self.dark.set(dark);
-        if let Some(context) = request_context_get_global_context() {
-            let variant = if dark {
-                ColorVariant::DARK
-            } else {
-                ColorVariant::LIGHT
-            };
-            context.set_chrome_color_scheme(variant, 0);
-        }
+        let variant = if dark {
+            ColorVariant::DARK
+        } else {
+            ColorVariant::LIGHT
+        };
+        self.context.set_chrome_color_scheme(variant, 0);
         let internal = controller::app()
             .map(|app| app.internal_tabs())
             .unwrap_or_default();
@@ -1646,6 +1674,7 @@ impl Tabs {
     /// Ferme tout sans condition ; `closed` termine l'application après le dernier.
     pub fn close_all(&self, app: &App) {
         self.quitting.set(true);
+        profile::closing();
         log_info!("close_all", alive = self.alive.get());
         if self.alive.get() == 0 {
             self.finish(app);

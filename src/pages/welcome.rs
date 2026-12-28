@@ -418,7 +418,9 @@ mod tests {
     #[test]
     fn the_script_carries_every_pass_without_its_comments() {
         let script = script();
-        for name in ["common", "carry 2", "settle", "wash 2", "mark", "page", "drop"] {
+        for name in [
+            "common", "carry 2", "settle", "wash 2", "mark", "page", "drop",
+        ] {
             assert!(script.contains(&format!("//# {name}\\u000a")), "{name}");
         }
         assert!(

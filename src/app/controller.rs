@@ -12,20 +12,24 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Mutex, PoisonError};
 
+use cef::RequestContext;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyWindow, IsWindow, PostMessageW, WM_CHAR};
 
 use super::assistant::{self, Assistant};
 use super::icons;
 use super::keeper::{self, Keeper};
-use super::prefs::{self, Prefs};
+use super::prefs::{self, Placement, Prefs};
 use super::state::{
-    Command, Effect, Event, Favicon, Favorite, Flight, Life, SidebarMode, State, Tab, TabId, warm_tabs,
+    Command, Effect, Erase, Event, Favicon, Favorite, Flight, Life, SidebarMode, State, Tab, TabId,
+    warm_tabs,
 };
-use crate::ai::Finder;
+use super::widgets;
+use crate::ai::{Finder, go_alone};
 use crate::engine::chatgpt;
 use crate::engine::downloads::{self, Downloads};
 use crate::engine::handler::revive;
+use crate::engine::profile;
 use crate::engine::scheme::Pages;
 use crate::engine::tabs::{PANEL, Tabs};
 use crate::import;
@@ -51,7 +55,15 @@ const LIBRARY_FILE: &str = "bookmarks.txt";
 const HOME_FILE: &str = "home.json";
 /// Au-delà, ce n'est pas un export de favoris.
 const MAX_LIBRARY: u64 = 50 * 1024 * 1024;
-const FILES: [&str; 4] = [SESSION_FILE, HISTORY_FILE, LIBRARY_FILE, HOME_FILE];
+/// Sites où le bloqueur ne retire rien.
+const SPARED_FILE: &str = "exceptions.txt";
+const FILES: [&str; 5] = [
+    SESSION_FILE,
+    HISTORY_FILE,
+    LIBRARY_FILE,
+    HOME_FILE,
+    SPARED_FILE,
+];
 const ICONS_FILE: &str = "icons.bin";
 
 /// Travail confié par un autre thread, exécuté sur celui de l'interface.
@@ -98,8 +110,8 @@ pub struct App {
     keep: bool,
     /// L'écriture de la session est déjà prévue.
     due: Cell<bool>,
-    /// Session, historique, favoris rangés et accueil déjà sur le disque.
-    saved: RefCell<[String; 4]>,
+    /// Contenu de `FILES` déjà sur le disque.
+    saved: RefCell<[String; 5]>,
     /// Sites et images de `icons.bin`.
     icons: RefCell<Vec<(String, u64)>>,
 }
@@ -131,11 +143,30 @@ pub fn popup_closed(popup: &Popup) {
 }
 
 /// Crée la fenêtre et ouvre le premier onglet. Appelé une fois CEF initialisé.
-pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> {
+pub fn start(
+    settings: &AeroSettings,
+    pages: Pages,
+    context: RequestContext,
+) -> Result<(), &'static str> {
     let prefs_path = settings.shell_file.clone();
-    let newcomer = !prefs_path.exists();
+    let private = settings.private;
+    let newcomer = !prefs_path.exists() && !private;
     let prefs = Prefs::load(&prefs_path);
-    let window = MainWindow::create(prefs.window)?;
+    // Une fenêtre privée ne cache pas exactement celle d'où elle vient.
+    let beside = |w: Placement| Placement {
+        x: w.x + 36,
+        y: w.y + 36,
+        ..w
+    };
+    let place = if private {
+        prefs.window.map(beside)
+    } else {
+        prefs.window
+    };
+    let window = MainWindow::create(place)?;
+    if private {
+        window.hide_from_recall();
+    }
     log_info!("window_created");
 
     let warm = (settings.warm_tabs).unwrap_or_else(|| warm_tabs(memory_gb()));
@@ -146,28 +177,38 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
     state.system_dark = system_dark();
     state.options = prefs.options;
     set_engine(prefs.options.engine);
-    set_tint(state.tint());
     state.settle(&country());
-    let mut saved: [String; 4] = Default::default();
+    let mut saved: [String; 5] = Default::default();
     let mut kept = Vec::new();
     if settings.demo {
         state.seed_demo();
     } else {
-        for (text, name) in saved.iter_mut().zip(FILES) {
-            *text = std::fs::read_to_string(prefs_path.with_file_name(name)).unwrap_or_default();
-        }
+        let read = FILES.map(|name| std::fs::read_to_string(prefs_path.with_file_name(name)).ok());
+        state.restore_exceptions(read[4].as_deref());
+        saved = read.map(Option::unwrap_or_default);
         let restored = state.restore(&saved[0]);
         kept = load_icons(&prefs_path);
         state.give_icons(&kept);
-        state.restore_visits(&saved[1]);
-        state.restore_library(&saved[2]);
-        state.restore_home(&saved[3]);
+        if private {
+            state.restore_home(&saved[3]);
+            state.go_private();
+            go_alone();
+        } else {
+            state.restore_visits(&saved[1]);
+            state.restore_library(&saved[2]);
+            state.restore_home(&saved[3]);
+            if let Some(text) = widgets::load(&prefs_path) {
+                state.restore_calendars(text.text());
+            }
+        }
         log_info!(
             "session_restored",
             found = restored,
             tabs = state.spaces.iter().map(|s| s.tabs.len()).sum::<usize>()
         );
     }
+    set_tint(state.tint());
+    profile::settle(&context, &state.options, state.rules());
     let last = state.active_id();
     let sample = state.space().tabs.get(1).map(|t| t.id);
     let dark = state.dark();
@@ -181,7 +222,7 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
         default: Cell::new(false),
         arriving: Cell::new(None),
         home: RefCell::default(),
-        tabs: Tabs::new(window.hwnd),
+        tabs: Tabs::new(window.hwnd, context),
         state: RefCell::new(state),
         window,
         downloads: Downloads::default(),
@@ -191,7 +232,7 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
         queue: RefCell::new(VecDeque::new()),
         busy: Cell::new(false),
         posted: Cell::new(false),
-        keep: !settings.demo,
+        keep: !settings.demo && !private,
         due: Cell::new(false),
         saved: RefCell::new(saved),
         icons: RefCell::new(marks(&kept)),
@@ -215,7 +256,9 @@ pub fn start(settings: &AeroSettings, pages: Pages) -> Result<(), &'static str> 
     // Avant d'afficher la fenêtre : le moteur de la page démarre pendant qu'elle se dessine.
     command(first);
     app.window.open(prefs.window.is_some_and(|w| w.maximized));
-    chatgpt::look();
+    if !private {
+        chatgpt::look();
+    }
     Ok(())
 }
 
@@ -335,7 +378,8 @@ impl App {
             dark,
             sidebar: state.sidebar,
             space: state.current,
-            hue: (self.window.view.borrow()).hue(state.tint()[usize::from(!dark)], self.window.time()),
+            hue: (self.window.view.borrow())
+                .hue(state.tint()[usize::from(!dark)], self.window.time()),
             active: state.active_id(),
             starred: state.favored(),
             blank: state.active().is_some_and(Tab::is_blank),
@@ -378,6 +422,14 @@ impl App {
         if stays {
             self.tabs.stay_open();
         }
+        // Avant tout le monde : le coffre, l'assistant et la fenêtre agissent sans le modèle.
+        if let Event::Command(command) | Event::PageAction { command, .. } = &event {
+            let refused = self.state.borrow().refused(command);
+            if let Some(reason) = refused {
+                damage.all = true;
+                return win32::notice(self, reason);
+            }
+        }
         let event = match event {
             Event::Form { tab, form } => return keeper::form(self, tab, form),
             Event::Command(Command::Vault(act))
@@ -402,6 +454,14 @@ impl App {
                 command: Command::Type(typed),
                 ..
             } => return self.type_ahead(&typed),
+            // La barre s'ouvre : rien ne change dans la page, qui l'accueille d'un geste sans saccade.
+            Event::PageAction {
+                command: command @ Command::SearchWith(_),
+                ..
+            } => {
+                win32::run(self, &command);
+                return;
+            }
             event => event,
         };
         // Ce que montrent les Paramètres et l'accueil, changé sans passer par eux.
@@ -456,7 +516,13 @@ impl App {
             }
             Event::Probed { .. } | Event::Heard(_) | Event::Draft(_) => {}
             // La coque ne montre rien de l'accueil : un voyage dans la page ne la redessine pas.
-            Event::PageAction { command: Command::SetHome(..), .. } => {}
+            Event::PageAction {
+                command: Command::SetHome(..) | Command::FindCity(_),
+                ..
+            }
+            | Event::Cities(_)
+            | Event::Weather { .. }
+            | Event::Calendar { .. } => {}
             Event::Icon { tab, .. } => {
                 damage.tabs.push(*tab);
                 damage.favorites = true;
@@ -484,7 +550,14 @@ impl App {
         for effect in effects {
             match effect {
                 Effect::Park(tab) => damage.tabs.push(tab),
-                Effect::Probe { .. } | Effect::Refresh(_) | Effect::Return { .. } => {}
+                Effect::Probe { .. }
+                | Effect::Refresh(_)
+                | Effect::Return { .. }
+                | Effect::FindCity(_)
+                | Effect::Weather(_)
+                | Effect::Calendar(_)
+                | Effect::KeepCalendars
+                | Effect::Tell(..) => {}
                 _ => damage.all = true,
             }
             match effect {
@@ -596,6 +669,23 @@ impl App {
                 win32::restyle_popups(self);
             }
             Effect::SavePrefs => self.save_prefs(),
+            Effect::Guard => {
+                let state = self.state.borrow();
+                profile::settle(&self.tabs.context, &state.options, state.rules());
+            }
+            Effect::Erase(what) => {
+                if !self.keep {
+                    return;
+                }
+                profile::erase_later(&self.prefs_path, what);
+                if what == Erase::Everything {
+                    profile::sign_out(&self.tabs.context);
+                    win32::notice(
+                        self,
+                        "Sites have forgotten you. AERO erases the rest when it next starts",
+                    );
+                }
+            }
             Effect::Import(source, profile) => {
                 let source = Some(source);
                 self.work(
@@ -604,11 +694,7 @@ impl App {
                 );
             }
             Effect::ImportFile => {
-                let what = (
-                    tr("Choose an exported bookmarks file"),
-                    "",
-                    ".html",
-                );
+                let what = (tr("Choose an exported bookmarks file"), "", ".html");
                 self.tabs.pick(what, false, |app, path| {
                     let read = move || {
                         let small = std::fs::metadata(&path).ok()?.len() <= MAX_LIBRARY;
@@ -620,6 +706,15 @@ impl App {
                     });
                 });
             }
+            Effect::FindCity(name) => widgets::find(self, name),
+            Effect::Weather(city) => widgets::forecast(self, city),
+            Effect::Calendar(address) => widgets::read(self, address),
+            Effect::KeepCalendars if !self.keep => {}
+            Effect::KeepCalendars => {
+                let calendars = self.state.borrow().saved_calendars();
+                widgets::save(self, &self.prefs_path, calendars);
+            }
+            Effect::Tell(tab, script) => self.tabs.patch(tab, &script),
             Effect::Toast(text) => win32::notice(self, text),
             Effect::CloseAll => self.tabs.close_all(self),
             Effect::Raise => win32::raise(self),
@@ -678,7 +773,12 @@ impl App {
                 view.reset_loading(loading);
             }
             view.set_loading(loading, self.window.time());
-            view.follow(&self.window.layout.borrow(), shown, usable, self.window.time());
+            view.follow(
+                &self.window.layout.borrow(),
+                shown,
+                usable,
+                self.window.time(),
+            );
         }
         self.window.set_title(&title);
         win32::relayout(self);
@@ -716,9 +816,20 @@ impl App {
     /// L'accueil affiché suit tout ce qui le change ailleurs : un favori, une visite, une icône, une
     /// couleur. Faux si l'onglet affiché n'en est pas un.
     fn follow_home(&self) -> bool {
-        let tab = self.state.borrow().active().filter(|t| t.is_blank()).map(|t| t.id);
+        let tab = self
+            .state
+            .borrow()
+            .active()
+            .filter(|t| t.is_blank())
+            .map(|t| t.id);
         let Some(tab) = tab else { return false };
-        let same = *self.home.borrow() == (tab, self.newtab_data());
+        let now = self.newtab_data();
+        let same = {
+            let mut shown = self.home.borrow_mut();
+            let mine = self.state.borrow().shaped_home(tab);
+            shown.1.home.catch_up(&now.home, mine);
+            *shown == (tab, now)
+        };
         if !same {
             self.refresh_page(tab);
         }
@@ -779,6 +890,7 @@ impl App {
             desk: self.assistant.desk(shown),
             sidebar: state.sidebar,
             folder: downloads::folder().to_string_lossy().into_owned(),
+            spared: state.spared.clone(),
             offset: utc_offset(),
             ..self.newtab_data()
         }
@@ -965,6 +1077,9 @@ impl App {
     }
 
     pub fn save_prefs(&self) {
+        if !self.keep {
+            return;
+        }
         let prefs = {
             let state = self.state.borrow();
             Prefs {
@@ -995,6 +1110,7 @@ impl App {
                 visits.unwrap_or_default(),
                 state.library(),
                 state.home.json(),
+                state.exceptions(),
             ]
         };
         let mut saved = self.saved.borrow_mut();
@@ -1025,7 +1141,11 @@ impl App {
         if saved.len() == new.len() && saved.iter().zip(&new).all(same) {
             return;
         }
-        let content = icons::write(latest.iter().map(|(key, icon)| (key.as_str(), &icon.png[..])));
+        let content = icons::write(
+            latest
+                .iter()
+                .map(|(key, icon)| (key.as_str(), &icon.png[..])),
+        );
         match prefs::write(&self.prefs_path.with_file_name(ICONS_FILE), content) {
             Ok(()) => *saved = new,
             Err(error) => log_warn!("icons_save_failed", kind = format!("{:?}", error.kind())),

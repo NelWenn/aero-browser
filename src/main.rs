@@ -25,6 +25,7 @@ pub mod net;
 pub mod pages;
 pub mod settings;
 mod setup;
+pub mod shield;
 pub mod ui;
 mod update;
 pub mod vault;

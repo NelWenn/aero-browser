@@ -65,7 +65,10 @@ fn logo_of(url: &str) -> Option<(&'static Logo, Rgba)> {
         "figma.com" => (&FIGMA, 0xFF5838),
         "open.spotify.com" => (&SPOTIFY, 0x1ED760),
         "docs.google.com/document" => (&GOOGLE_DOCS, 0x3C90FF),
-        host if host.strip_prefix("amazon.").is_some_and(|shop| SHOPS.contains(&shop)) => {
+        host if host
+            .strip_prefix("amazon.")
+            .is_some_and(|shop| SHOPS.contains(&shop)) =>
+        {
             (&AMAZON, 0xFF9900)
         }
         _ => return None,

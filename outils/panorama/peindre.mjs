@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Peint le paysage de la page d'accueil : `node peindre.mjs dossier` écrit des images brutes (RGBA
+// Peint la côte, le premier paysage de la page d'accueil (les autres : `lieux/`) : `node peindre.mjs dossier [échelle] [noms]` écrit des images brutes (RGBA
 // prémultiplié, première ligne en haut), que `encode.py` range ensuite dans assets/home.
 // Ce calcul est trop lourd pour l'ordinateur des gens : Windows ne finit pas de le compiler.
 import { spawn } from 'node:child_process';
@@ -16,11 +16,15 @@ mkdirSync(out, { recursive: true });
 // vu par une page de 2,4 fois sa hauteur au plus, avec un dixième de marge (`home.js` : PLANS, WIDE).
 const COURSE = 5.2, WIDE = 2.4, NEAR = 1050, FAR = 1260;
 const PLANS = [[6, 2.6, 14, 0, 0.6, 1.1], [13, 9.5, 25, 0.28, 0.68, 2], [25, 19, 48, 0.38, 0.76, 3.4], [43, 36, 84, 0.44, 0.8, 7], [86, 68, 160, 0.48, 0.84, 14]];
-const images = PLANS.map(([z, za, zb, ya, yb, amp], i) => {
-  const frame = [-WIDE / 2 - 0.1, ya, (COURSE * 6) / z + WIDE + 0.2, yb - ya], dens = i ? FAR : NEAR;
+const DRAFT = +(process.argv[3] ?? 1), ONLY = process.argv[4];
+let images = PLANS.map(([z, za, zb, ya, yb, amp], i) => {
+  const frame = [-WIDE / 2 - 0.1, ya, (COURSE * 6) / z + WIDE + 0.2, yb - ya], dens = (i ? FAR : NEAR) * DRAFT;
   return { name: `plan-${i}`, pass: 'plans', size: [Math.round(frame[2] * dens), Math.round(frame[3] * dens)], frame, slice: [z, za, zb, amp] };
 });
+// Les mêmes plans sous le soleil du soir et sous celui de midi, un peu moins fins : ce sont des lumières.
+images.push(...images.map((i) => ({ ...i, name: i.name.replace('plan', 'jour'), other: true, size: i.size.map((x) => Math.round(x * 0.7)) })));
 images.push({ name: 'bruit', pass: 'bruit', size: [512, 512] }, { name: 'nuages', pass: 'nuages', size: [1536, 384] });
+if (ONLY) images = images.filter((i) => ONLY.split(',').includes(i.name));
 
 const page = (glsl) => {
   const parts = Object.fromEntries(glsl.split('//# ').slice(1).map((s) => [s.slice(0, s.indexOf('\n')), s.slice(s.indexOf('\n') + 1)]));
@@ -37,11 +41,11 @@ const page = (glsl) => {
   const target = (w, h) => { const t = gl.createTexture(), f = gl.createFramebuffer(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f, w, h }; };
   const draw = (p, to, set) => { gl.bindFramebuffer(gl.FRAMEBUFFER, to.f); gl.viewport(0, 0, to.w, to.h); gl.useProgram(p); set((n) => gl.getUniformLocation(p, n)); gl.drawArrays(gl.TRIANGLES, 0, 3); };
   // Une tuile, à deux points par point et quatre regards chacun, puis moyennée : seize regards.
-  window.tile = ({ pass, frame, slice, size: [W, H] }, x, y, w, h) => {
+  window.tile = ({ pass, frame, slice, other, size: [W, H] }, x, y, w, h) => {
     const k = frame ? 2 : 1, big = target(w * k, h * k), small = target(w, h);
     draw((made[pass] ??= program(parts.commun + parts[pass])), big, (at) => {
       gl.uniform2f(at('u_res'), w * k, h * k); if (!frame) return;
-      gl.uniform1i(at('u_n'), 4); gl.uniform4fv(at('u_tranche'), slice);
+      gl.uniform1i(at('u_n'), 4); gl.uniform1i(at('u_jour'), +!!other); gl.uniform4fv(at('u_tranche'), slice);
       gl.uniform4f(at('u_cadre'), frame[0] + (frame[2] * x) / W, frame[1] + (frame[3] * y) / H, (frame[2] * w) / W, (frame[3] * h) / H);
     });
     draw((made.mean ??= program('uniform sampler2D u_big; uniform int u_k; out vec4 o; void main() { ivec2 q = ivec2(gl_FragCoord.xy) * u_k; o = vec4(0); for (int i = 0; i < u_k * u_k; i++) o += texelFetch(u_big, q + ivec2(i % u_k, i / u_k), 0); o /= float(u_k * u_k); }')), small, (at) => { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, big.t); gl.uniform1i(at('u_big'), 0); gl.uniform1i(at('u_k'), k); });

@@ -225,7 +225,9 @@ mod tests {
             ..target.clone()
         };
         let mut menus = vec![
-            menu::main_menu(),
+            menu::main_menu(false),
+            menu::main_menu(true),
+            menu::erase_menu(),
             menu::list_menu(),
             menu::space_menu(&state),
             menu::move_menu(&state, ids[1]),
@@ -263,7 +265,15 @@ mod tests {
         ] {
             tab.url = url.into();
             let certificate = Some(("§".into(), "§".into()));
-            menus.push(menu::site_menu(&tab, certificate, true));
+            for guard in [None, Some((false, None)), Some((true, None))]
+                .into_iter()
+                .chain(
+                    [(false, 0), (true, 0), (true, 1), (true, 2)]
+                        .map(|(on, n)| Some((on, Some(n)))),
+                )
+            {
+                menus.push(menu::site_menu(&tab, certificate.clone(), true, guard));
+            }
         }
         for typed in ["", "§", "linear", "a", "§.fr"] {
             for finder in Finder::ALL {
@@ -376,9 +386,19 @@ mod tests {
                     continue;
                 }
                 let code = std::fs::read_to_string(&path).expect("fichier");
-                let code = code.split("#[cfg(test)]\nmod tests").next().unwrap_or_default();
+                let code = code
+                    .split("#[cfg(test)]\nmod tests")
+                    .next()
+                    .unwrap_or_default();
                 for call in [
-                    "tr(", "fill(", "word(", "fill_in(", "Toast(", "toast(", "Notice(", "verified(",
+                    "tr(",
+                    "fill(",
+                    "word(",
+                    "fill_in(",
+                    "Toast(",
+                    "toast(",
+                    "Notice(",
+                    "verified(",
                 ] {
                     // Un nom de journal, dans la suite donnée à `verified`, n'est pas un texte.
                     for text in given(code, call).iter().filter(|text| !text.contains('_')) {
@@ -397,6 +417,11 @@ mod tests {
         for folder in ["bar", "menu"] {
             assert!(known(&format!("Bookmarks {folder}")).is_some());
         }
-        assert!(["Other bookmarks", "Mobile bookmarks"].map(known).iter().all(Option::is_some));
+        assert!(
+            ["Other bookmarks", "Mobile bookmarks"]
+                .map(known)
+                .iter()
+                .all(Option::is_some)
+        );
     }
 }

@@ -5,18 +5,21 @@
 
 use std::rc::Rc;
 
+use super::calendar::Reply;
 use super::dates::unix_now;
 use super::home::Home;
+use super::weather::City;
 use crate::ai::{self, Finder};
 use crate::import::{Haul, Profile};
 use crate::lang::{Language, fill, tr};
 use crate::navigation::{
-    CRASHED, Engine, Page, display_parts, error_page_url, host_of, icon_key, is_address, is_web,
-    normalize_user_input, parse_internal, query_param, question_in, resume_at, set_engine,
+    CRASHED, DANGER, Engine, Page, display_parts, error_page_url, host_of, icon_key, is_address,
+    is_web, normalize_user_input, parse_internal, query_param, question_in, resume_at, set_engine,
     without_credentials,
 };
 use crate::pages::Link;
 use crate::pages::welcome::Step;
+use crate::shield::{Rules, covers};
 use crate::ui::theme::{Look, Rgba, Sky, ThemeMode, WorkspaceColor};
 use crate::ui::tiles::{Tile, tile_for, tint_of};
 use crate::update;
@@ -26,6 +29,7 @@ mod home;
 mod icons;
 mod library;
 mod session;
+mod widgets;
 
 #[cfg(test)]
 pub use library::Summary;
@@ -78,6 +82,8 @@ const MAX_CLOSED: usize = 25;
 /// Longueur d'un nom de groupe ou d'espace, en caractères.
 const MAX_NAME: usize = 40;
 const MAX_HISTORY: usize = 2000;
+/// Sites sans protection. Personne n'en tient une si longue liste à la main.
+const MAX_EXCEPTIONS: usize = 500;
 const MAX_DOWNLOADS: usize = 100;
 /// Une page choisit la longueur de son adresse : au-delà, la visite n'est pas retenue.
 const MAX_HISTORY_URL: usize = 8 * 1024;
@@ -323,9 +329,10 @@ impl Tab {
     fn fail(&mut self, url: String, code: i32) {
         self.set_url(url);
         (self.failed, self.pending) = (true, None);
-        // Famille ERR_CERT_* de Chromium, puis ERR_CACHE_MISS.
+        // Famille ERR_CERT_* de Chromium, puis ERR_CACHE_MISS. Un site arrêté avant de s'ouvrir n'est
+        // pas non plus dans l'historique de l'onglet : le recharger ramènerait la page d'avant.
         self.insecure = (-299..=-200).contains(&code);
-        self.expired = code == -400;
+        self.expired = code == -400 || code == DANGER;
     }
 
     /// L'onglet perd son navigateur : l'adresse demandée devient la sienne, même si le site n'a
@@ -508,6 +515,31 @@ pub struct Options {
     /// Demander Windows Hello avant d'en remplir un.
     pub hello: bool,
     pub updates: Updates,
+    /// Retirer des pages les publicités et ce qui suit d'un site à l'autre.
+    pub ads: bool,
+    /// Refuser les cookies d'autres sites que celui de la page.
+    pub cookies: bool,
+    /// Avertir avant un site connu pour voler ou tromper.
+    pub danger: bool,
+}
+
+/// Ce que Chromium garde n'a pas de bouton pour s'effacer pendant qu'il tourne : c'est fait au
+/// prochain démarrage, avant lui (`engine::profile`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Erase {
+    /// Ce qu'il note des pages visitées.
+    History,
+    /// Tout : cookies, connexions, données des sites, cache.
+    Everything,
+}
+
+impl Erase {
+    pub fn key(self) -> &'static str {
+        match self {
+            Erase::History => "history",
+            Erase::Everything => "everything",
+        }
+    }
 }
 
 /// Que faire d'une nouvelle version d'AERO.
@@ -556,6 +588,9 @@ impl Default for Options {
             passwords: true,
             hello: true,
             updates: Updates::Auto,
+            ads: true,
+            cookies: true,
+            danger: true,
         }
     }
 }
@@ -872,6 +907,14 @@ pub enum Command {
     /// Ne propose plus ce site parmi les plus ouverts.
     HideSite(String),
     UnhideSites,
+    // Traités pour l'onglet qui les demande : la réponse y revient.
+    /// Cherche les villes qui portent ce nom.
+    FindCity(String),
+    /// Ville de la météo, ou aucune.
+    SetCity(Option<City>),
+    /// Suit l'agenda de cette adresse, telle qu'elle a été tapée.
+    AddCalendar(vault::Secret),
+    DropCalendar(u32),
     /// Reprend les favoris et l'historique d'un navigateur trouvé.
     Import(usize),
     /// Choisit un fichier de favoris à reprendre.
@@ -889,6 +932,15 @@ pub enum Command {
     MakeDefault,
     ForgetVisit(String),
     ClearHistory,
+    /// Protège ce site, ou non.
+    Protect(String, bool),
+    /// Ouvre malgré l'avertissement un site connu pour voler ou tromper.
+    Risk(String),
+    /// Demande confirmation, puis efface tout ce que les sites gardent.
+    AskErase,
+    EraseSites,
+    /// Ouvre une fenêtre privée.
+    OpenPrivate,
     ForgetDownload(u32),
     /// Vide la liste des téléchargements terminés. Les fichiers restent.
     ClearDownloads,
@@ -1030,6 +1082,17 @@ pub enum Event {
         source: Option<usize>,
         haul: Option<Haul>,
     },
+    /// Villes trouvées, en JSON ; rien sans réseau.
+    Cities(Option<String>),
+    /// Météo de cette ville, en JSON ; rien si elle n'est pas venue.
+    Weather {
+        city: City,
+        weather: Option<String>,
+    },
+    Calendar {
+        address: vault::Secret,
+        reply: Reply,
+    },
     /// Seconde instance lancée, avec ou sans URL.
     Relaunched(Option<String>),
     /// Message du moteur à montrer brièvement.
@@ -1085,9 +1148,20 @@ pub enum Effect {
     Refresh(TabId),
     ThemeChanged,
     SavePrefs,
+    /// Accorde le bloqueur et Chromium aux réglages. Avec le site qui n'est plus une exception.
+    Guard,
+    Erase(Erase),
     /// Lit ce navigateur sur un autre thread.
     Import(usize, Profile),
     ImportFile,
+    /// Demandes de l'accueil, faites par `app::widgets`.
+    FindCity(String),
+    Weather(City),
+    Calendar(vault::Secret),
+    /// Récrit le fichier scellé des agendas.
+    KeepCalendars,
+    /// Fait exécuter ce script d'AERO par la page interne d'un onglet.
+    Tell(TabId, String),
     Toast(&'static str),
     /// Ferme tous les `Browser` restants puis la fenêtre.
     CloseAll,
@@ -1112,6 +1186,8 @@ pub struct State {
     /// Tour de l'accueil : il avance quand un autre onglet que `home_by` le change.
     pub home_turn: u32,
     home_by: Option<TabId>,
+    /// Météo et agendas de l'accueil.
+    widgets: widgets::Widgets,
     /// Icônes des derniers sites ouverts et de ceux de l'accueil, par `icon_key`.
     seen: Vec<(String, Rc<Favicon>)>,
     /// Dernier ciel décrit par une page Nouvel onglet : la suivante s'ouvre au même endroit.
@@ -1121,6 +1197,12 @@ pub struct State {
     /// Le plus récent d'abord.
     pub downloads: Vec<Download>,
     pub options: Options,
+    /// Sites où le bloqueur ne retire rien.
+    pub spared: Vec<String>,
+    /// Sites signalés que l'utilisateur a voulu ouvrir, jusqu'à la fermeture d'AERO.
+    risked: Vec<String>,
+    /// Fenêtre privée : rien de ce qu'on y fait n'est gardé.
+    pub private: bool,
     pub theme: ThemeMode,
     pub system_dark: bool,
     pub sidebar: SidebarMode,
@@ -1177,11 +1259,15 @@ impl State {
             home: Home::default(),
             home_turn: 0,
             home_by: None,
+            widgets: Default::default(),
             seen: Vec::new(),
             sky: None,
             sources: Vec::new(),
             downloads: Vec::new(),
             options: Options::default(),
+            spared: Vec::new(),
+            risked: Vec::new(),
+            private: false,
             theme: ThemeMode::System,
             system_dark: false,
             sidebar: SidebarMode::Expanded,
@@ -1201,6 +1287,57 @@ impl State {
             next_id: 1,
             clock: 0,
         }
+    }
+
+    /// Change ce modèle, déjà rétabli, en celui d'une fenêtre privée : un seul espace, avec les
+    /// favoris de celui d'où l'on vient. Rien n'en sort, ni sur le disque ni vers un moteur.
+    pub fn go_private(&mut self) {
+        let mut space = Space::new(tr("Private browsing"), WorkspaceColor::Plum);
+        space.favorites = std::mem::take(&mut self.spaces[self.current].favorites);
+        space.favorites.iter_mut().for_each(|f| f.tab = None);
+        (self.spaces, self.current, self.shown) = (vec![space], 0, None);
+        (self.private, self.theme, self.chat) = (true, ThemeMode::Dark, false);
+        self.downloads.clear();
+        // Du paysage, seulement le lieu et ce que suit son ciel.
+        self.home = Home {
+            land: self.home.land,
+            themed: self.home.themed,
+            ..Home::default()
+        };
+        let options = &mut self.options;
+        (options.history, options.predict, options.passwords) = (false, false, false);
+        options.updates = Updates::Off;
+        options.look.accent = None;
+        if options.finder == Finder::Aero {
+            options.finder = Finder::Engine;
+        }
+    }
+
+    /// Réglages du bloqueur.
+    pub fn rules(&self) -> Rules {
+        Rules {
+            ads: self.options.ads,
+            danger: self.options.danger,
+            spared: self.spared.clone(),
+            risked: self.risked.clone(),
+        }
+    }
+
+    /// Sites sans protection, un par ligne, et leur lecture. Sans fichier, YouTube en est un : il
+    /// arrête la lecture chez qui bloque ses publicités.
+    pub fn exceptions(&self) -> String {
+        self.spared.iter().map(|site| format!("{site}\n")).collect()
+    }
+
+    pub fn restore_exceptions(&mut self, text: Option<&str>) {
+        let sites = text.unwrap_or("youtube.com\n").lines().map(str::trim);
+        // Un site s'écrit comme `host_of` le rend.
+        let valid = |site: &&str| !site.is_empty() && host_of(&format!("https://{site}/")) == *site;
+        self.spared = sites
+            .filter(valid)
+            .take(MAX_EXCEPTIONS)
+            .map(String::from)
+            .collect();
     }
 
     /// Favoris de départ de ce pays (« FR »), avant de reprendre une session.
@@ -1350,6 +1487,12 @@ impl State {
     }
 
     pub fn update(&mut self, event: Event) -> Vec<Effect> {
+        let mut fx = self.change(event);
+        self.freshen(unix_now(), &mut fx);
+        fx
+    }
+
+    fn change(&mut self, event: Event) -> Vec<Effect> {
         let mut fx = Vec::new();
         if self.is_stale(&event) {
             return fx;
@@ -1531,9 +1674,17 @@ impl State {
                     tab.sky = Some(sky);
                 }
             }
+            // La page n'en attend que la réponse.
+            Event::PageAction {
+                tab,
+                command: Command::FindCity(name),
+            } => self.find_city(tab, name),
             Event::PageAction { tab, command } => {
                 match command {
                     Command::SetHome(home, turn) => self.set_home(tab, home, turn),
+                    Command::SetCity(city) => self.set_city(city),
+                    Command::AddCalendar(address) => self.add_calendar(tab, &address, &mut fx),
+                    Command::DropCalendar(id) => self.drop_calendar(id, &mut fx),
                     command => self.command(command, &mut fx),
                 }
                 fx.push(Effect::Refresh(tab));
@@ -1601,6 +1752,11 @@ impl State {
                     })),
                 }
             }
+            Event::Cities(cities) => self.cities_found(cities, &mut fx),
+            Event::Weather { city, weather } => self.weather_came(&city, weather, unix_now()),
+            Event::Calendar { address, reply } => {
+                self.calendar_came(&address, reply, unix_now(), &mut fx);
+            }
             Event::Relaunched(url) => {
                 self.stay_open(&mut fx);
                 fx.push(Effect::Raise);
@@ -1612,6 +1768,39 @@ impl State {
             Event::Unclaimed(_) => {}
         }
         fx
+    }
+
+    /// Ce qu'une fenêtre privée ne fait pas, et ce qu'elle en dit.
+    pub fn refused(&self, command: &Command) -> Option<&'static str> {
+        let page = match command {
+            Command::OpenPage(page) => Some(*page),
+            Command::Navigate(url) | Command::OpenInNewTab(url) => {
+                parse_internal(url).map(|(page, _)| page)
+            }
+            _ => None,
+        };
+        match (command, page) {
+            _ if !self.private => None,
+            (_, Some(Page::NewTab | Page::Downloads | Page::About | Page::Error)) => None,
+            (_, Some(_)) => Some("This page opens in a normal window"),
+            (Command::ToggleAssistant | Command::Assistant(_), _) => {
+                Some("AERO forgets this window when you close it")
+            }
+            // Remplir un formulaire ne fait que lire le coffre.
+            (Command::Vault(vault::Act::Fill(_) | vault::Act::NotNow), _) => None,
+            (Command::Vault(_), _) => Some("Passwords are changed in a normal window"),
+            (
+                Command::ToggleFavorite
+                | Command::FavoriteTab(_)
+                | Command::AddFavorite(_)
+                | Command::RemoveFavorite(_)
+                | Command::DropFavorite(..)
+                | Command::Rename(Named::Favorite(_) | Named::Address(_), _),
+                _,
+            ) => Some("Favourites are changed in a normal window"),
+            (Command::NewSpace, _) => Some("A private window has a single space"),
+            _ => None,
+        }
     }
 
     fn command(&mut self, command: Command, fx: &mut Vec<Effect>) {
@@ -2018,8 +2207,10 @@ impl State {
             Command::NewSpace => {
                 let count = self.spaces.len();
                 let color = WorkspaceColor::ALL[count % WorkspaceColor::ALL.len()];
-                self.spaces
-                    .push(Space::new(&fill("Space {}", &[&(count + 1).to_string()]), color));
+                self.spaces.push(Space::new(
+                    &fill("Space {}", &[&(count + 1).to_string()]),
+                    color,
+                ));
                 self.command(Command::SelectSpace(count), fx);
                 fx.push(Effect::AskName(Named::Space(count)));
             }
@@ -2044,6 +2235,10 @@ impl State {
                 let before = std::mem::replace(&mut self.options, options);
                 set_engine(options.engine);
                 fx.push(Effect::SavePrefs);
+                let guards = |o: &Options| (o.ads, o.cookies, o.danger, o.history);
+                if guards(&before) != guards(&options) {
+                    fx.push(Effect::Guard);
+                }
                 if before.language != options.language {
                     fx.push(Effect::LanguageChanged);
                 }
@@ -2122,10 +2317,36 @@ impl State {
                 }
                 self.spaces[self.current].favorites.remove(at);
             }
-            Command::ForgetVisit(url) => self.history.retain(|v| v.url != url),
+            Command::ForgetVisit(url) => {
+                self.history.retain(|v| v.url != url);
+                fx.push(Effect::Erase(Erase::History));
+            }
             Command::ClearHistory => {
                 self.history.clear();
                 self.home.hidden.clear();
+                fx.push(Effect::Erase(Erase::History));
+            }
+            Command::EraseSites => fx.push(Effect::Erase(Erase::Everything)),
+            Command::Protect(site, on) => {
+                // `m.exemple.fr` est protégé de nouveau avec `exemple.fr`, qui le couvrait.
+                let page = format!("https://{site}/");
+                self.spared
+                    .retain(|s| !covers(std::slice::from_ref(s), &page));
+                if !on {
+                    // Le plus récent d'abord : c'est aussi le dernier qu'on oublierait.
+                    self.spared.insert(0, site);
+                    self.spared.truncate(MAX_EXCEPTIONS);
+                }
+                fx.push(Effect::Guard);
+                // La page affichée se recharge pour en montrer l'effet.
+                if self.active().is_some_and(|t| is_web(&t.url)) {
+                    self.command(Command::Reload { hard: false }, fx);
+                }
+            }
+            Command::Risk(url) => {
+                self.risked.push(url.clone());
+                fx.push(Effect::Guard);
+                self.command(Command::Navigate(url), fx);
             }
             Command::ForgetDownload(id) => {
                 self.downloads.retain(|d| d.id != id || d.active());
@@ -2183,7 +2404,9 @@ impl State {
                 }
             }
             Command::ToggleAssistant => self.chat ^= !self.answering(),
-            Command::Vault(_)
+            Command::OpenPrivate
+            | Command::AskErase
+            | Command::Vault(_)
             | Command::Assistant(_)
             | Command::Update(_)
             | Command::MakeDefault
@@ -2192,6 +2415,10 @@ impl State {
             | Command::Type(_)
             | Command::Sky(_)
             | Command::SetHome(..)
+            | Command::FindCity(_)
+            | Command::SetCity(_)
+            | Command::AddCalendar(_)
+            | Command::DropCalendar(_)
             | Command::CycleFocus { .. }
             | Command::OpenMainMenu
             | Command::OpenSpaceMenu
@@ -2366,7 +2593,7 @@ impl State {
         tab.set_url(url.clone());
         tab.favicon = tab.favicon.take().or(known_icon);
         (tab.failed, tab.pending, tab.insecure, tab.expired) = (false, None, false, false);
-        if is_web(&url) && url.len() <= MAX_HISTORY_URL {
+        if is_web(&url) && url.len() <= MAX_HISTORY_URL && !self.private {
             let title = known.unwrap_or_else(|| display_parts(&url).0);
             self.history.retain(|visit| visit.url != url);
             let at = unix_now();
@@ -2981,6 +3208,121 @@ mod tests {
             })
             .collect();
         (state, ids)
+    }
+
+    #[test]
+    fn a_private_window_starts_empty_and_remembers_nothing() {
+        let (mut state, _) = with_tabs(2);
+        run(&mut state, Command::AddFavorite("figma.com".into()));
+        run(&mut state, Command::NewSpace);
+        run(&mut state, Command::AddFavorite("a.fr".into()));
+        state.downloads.push(Download {
+            id: 1,
+            url: "https://a.fr/x.pdf".into(),
+            path: "C:\\x.pdf".into(),
+            received: 1,
+            total: 1,
+            speed: 0,
+            state: Fetch::Done,
+        });
+        let mut state = {
+            let mut fresh = State::new(WARM_TABS);
+            fresh.options.finder = Finder::Aero;
+            assert!(fresh.restore(&state.session()) && !fresh.downloads.is_empty());
+            fresh.go_private();
+            assert!(fresh.downloads.is_empty());
+            fresh
+        };
+        assert_eq!((state.spaces.len(), state.all_tabs().count()), (1, 0));
+        let shown = |s: &State| {
+            s.space()
+                .favorites
+                .iter()
+                .any(|f| host_of(&f.url) == "a.fr" && f.tab.is_none())
+        };
+        assert!(shown(&state) && state.dark() && state.options.finder == Finder::Engine);
+
+        run(
+            &mut state,
+            Command::OpenInNewTab("https://secret.fr/".into()),
+        );
+        let tab = state.active_id().unwrap();
+        state.update(Event::Address {
+            tab,
+            url: "https://secret.fr/page".into(),
+        });
+        state.update(Event::Title {
+            tab,
+            title: "Secret".into(),
+        });
+        assert!(state.history.is_empty() && state.often().is_empty());
+
+        for command in [
+            Command::OpenPage(Page::History),
+            Command::Navigate("aero://ask/?q=a".into()),
+            Command::Assistant(ai::Act::Say("a".into())),
+            Command::ToggleAssistant,
+            Command::Vault(vault::Act::Save),
+            Command::Vault(vault::Act::Strong),
+            Command::ToggleFavorite,
+            Command::NewSpace,
+        ] {
+            let reason = state
+                .refused(&command)
+                .unwrap_or_else(|| panic!("permis : {command:?}"));
+            assert!(crate::lang::known(reason).is_some(), "{reason}");
+            state.private = false;
+            assert_eq!(state.refused(&command), None);
+            state.private = true;
+        }
+        for command in [
+            Command::NewTab,
+            Command::Navigate("https://a.fr/".into()),
+            Command::OpenPage(Page::Downloads),
+            Command::Vault(vault::Act::Fill(1)),
+        ] {
+            assert_eq!(state.refused(&command), None);
+        }
+    }
+
+    #[test]
+    fn a_site_left_alone_is_kept_and_a_risk_is_not() {
+        let mut state = State::new(WARM_TABS);
+        state.restore_exceptions(None);
+        assert_eq!(state.exceptions(), "youtube.com\n");
+        state.restore_exceptions(Some(""));
+        assert!(state.spared.is_empty());
+
+        run(
+            &mut state,
+            Command::OpenInNewTab("https://www.a.fr/x".into()),
+        );
+        let tab = state.active_id();
+        let fx = run(&mut state, Command::Protect("a.fr".into(), false));
+        assert_eq!(
+            fx,
+            [
+                Effect::Guard,
+                Effect::Reload {
+                    tab: tab.unwrap(),
+                    hard: false
+                }
+            ]
+        );
+        assert!(
+            state.rules().spares("https://www.a.fr/x") && !state.rules().spares("https://b.fr/")
+        );
+        let fx = run(&mut state, Command::Risk("https://faux.example/".into()));
+        assert!(fx.contains(&Effect::Guard) && state.rules().risks("https://faux.example/y"));
+
+        let mut next = State::new(WARM_TABS);
+        next.restore_exceptions(Some(&(state.exceptions() + "\n https://b.fr/ \nB..fr/x\n")));
+        assert_eq!(next.exceptions(), "a.fr\n");
+        assert!(!next.rules().risks("https://faux.example/y"));
+        // Depuis une partie du site, l'interrupteur agit sur tout le site.
+        let fx = run(&mut next, Command::Protect("m.a.fr".into(), true));
+        assert_eq!(fx[0], Effect::Guard);
+        assert_eq!(next.exceptions(), "");
     }
 
     #[test]
@@ -3833,7 +4175,10 @@ mod tests {
         assert_eq!(state.tab(ids[0]).unwrap().life, Life::Parked);
 
         let (none, song) = (Spot::default(), "https://www.youtube.com/watch?v=a");
-        let ask = [Effect::Probe { tab, leaving: false }];
+        let ask = [Effect::Probe {
+            tab,
+            leaving: false,
+        }];
         pass(&mut state, tab, 4 * SILENCE);
         assert_eq!(state.update(tick(true)), [], "elle joue");
         pass(&mut state, tab, SILENCE);
@@ -3864,7 +4209,10 @@ mod tests {
         pass(&mut state, tab, 5 * 60);
         assert_eq!(state.update(tick(false)), []);
         pass(&mut state, tab, 25 * 60);
-        assert_eq!(state.update(tick(false)), [Effect::Probe { tab, leaving: true }]);
+        assert_eq!(
+            state.update(tick(false)),
+            [Effect::Probe { tab, leaving: true }]
+        );
         let fx = state.update(say(tab, Hold::Paused, true, spot));
         assert_eq!(fx, [Effect::Park(tab)]);
         let fx = run(&mut state, Command::OpenFavorite(0));
@@ -4199,13 +4547,19 @@ mod tests {
             &mut state,
             Command::RemoveFavorite("https://fav0.fr/".into()),
         );
-        assert_eq!((state.space().kept(tab), state.space().ring().len()), (None, 2));
+        assert_eq!(
+            (state.space().kept(tab), state.space().ring().len()),
+            (None, 2)
+        );
         // Un favori poussé hors de la grille rend le sien.
         with_favorites(&mut state, 13);
         run(&mut state, Command::OpenFavorite(11));
         let tab = state.active_id().unwrap();
         assert_eq!(state.space().kept(tab), Some(11));
-        run(&mut state, Command::MoveFavorite("https://fav11.fr/".into(), 12));
+        run(
+            &mut state,
+            Command::MoveFavorite("https://fav11.fr/".into(), 12),
+        );
         assert_eq!(state.space().favorites[12].tab, None);
         assert!(state.space().order().contains(&tab));
         // L'étoile ne promet pas une tuile qui ne viendra pas.
@@ -4232,7 +4586,11 @@ mod tests {
 
     #[test]
     fn a_closed_tab_comes_back_to_its_row_whatever_favourites_did() {
-        let sites = |ids: &[u32]| ids.iter().map(|i| format!("https://site{i}.fr/")).collect::<Vec<_>>();
+        let sites = |ids: &[u32]| {
+            ids.iter()
+                .map(|i| format!("https://site{i}.fr/"))
+                .collect::<Vec<_>>()
+        };
         let (mut state, ids) = with_tabs(3);
         state.update(Event::Closed(ids[1]));
         run(&mut state, Command::OpenFavorite(0));
@@ -4256,7 +4614,10 @@ mod tests {
         run(&mut state, Command::Activate(ids[1]));
         run(&mut state, Command::Activate(tab));
         // La réponse arrive après le retour, puis on suit un lien.
-        let spot = Spot { scroll: 900, ..Spot::default() };
+        let spot = Spot {
+            scroll: 900,
+            ..Spot::default()
+        };
         let report = Report {
             spot,
             leaving: true,
@@ -4308,7 +4669,12 @@ mod tests {
 
     /// Joue `minutes` de minuteries (15 s) ; chaque page interrogée répond `says`. Vrai si l'une est
     /// partie.
-    fn live_on(state: &mut State, minutes: i64, sounding: bool, says: &dyn Fn(TabId) -> Event) -> bool {
+    fn live_on(
+        state: &mut State,
+        minutes: i64,
+        sounding: bool,
+        says: &dyn Fn(TabId) -> Event,
+    ) -> bool {
         for _ in 0..minutes * 4 {
             let ids: Vec<TabId> = state.all_tabs().map(|t| t.id).collect();
             ids.into_iter().for_each(|id| pass(state, id, 15));
@@ -4349,7 +4715,10 @@ mod tests {
         run(&mut state, Command::NewTab);
         state.update(Event::Draft(tab));
         pass(&mut state, tab, 30 * 60);
-        let ask = [Effect::Probe { tab, leaving: false }];
+        let ask = [Effect::Probe {
+            tab,
+            leaving: false,
+        }];
         assert_eq!(state.update(tick(false)), ask);
     }
 

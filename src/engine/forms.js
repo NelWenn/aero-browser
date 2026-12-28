@@ -5,6 +5,13 @@
 // clic dans son propre menu.
 ((send) => {
   'use strict';
+  // Un jeu, une scène 3D, un dessin : décharger la page les perdrait, et rien ne les remettrait où
+  // ils en étaient. Chaque cadre le dit pour lui, même celui d'un autre site.
+  const drawn = (root) =>
+    [...root.querySelectorAll('*')].some((e) =>
+      e.shadowRoot ? drawn(e.shadowRoot) : e.localName === 'canvas' && e.clientWidth * e.clientHeight > 60000,
+    );
+  addEventListener('visibilitychange', () => document.hidden && drawn(document) && send('draft'), true);
   // Un document isolé par son site n'en a pas l'identité, malgré son adresse.
   if (self.origin !== location.origin) return;
   const visible = (e) => !e.disabled && e.getClientRects().length > 0;

@@ -1,7 +1,6 @@
 //! Géométrie de la coque en DIP (ADR-025) : une surface continue où flotte la carte de la page,
 //! avec sa barre. Une seule liste de zones sert au dessin, au test de clic et au parcours clavier.
 
-use super::menu;
 use crate::app::state::{Command, ListRow, Place, State, TabId, VISIBLE_FAVORITES};
 use crate::navigation::Page;
 use crate::pages::home;
@@ -419,11 +418,13 @@ fn blend(out: &mut Layout, full: Layout, rail: &Layout, fold: f32) {
     out.list = mix(full.list, rail.list);
     out.scroll = full.scroll.max(rail.scroll);
     out.scroll_max = full.scroll_max.max(rail.scroll_max);
-    out.items.extend(full.items.into_iter().map(|item| Item {
-        rect: rail
-            .rect(item.hit)
-            .map_or(item.rect, |to| mix(item.rect, to)),
-        ..item
+    out.items.extend(full.items.into_iter().map(|item| {
+        Item {
+            rect: rail
+                .rect(item.hit)
+                .map_or(item.rect, |to| mix(item.rect, to)),
+            ..item
+        }
     }));
 }
 
@@ -644,19 +645,14 @@ impl Layout {
     }
 
     /// Coin haut-gauche et largeur de la barre de commande, au-dessus de la page. Sur un nouvel onglet
-    /// (`blank`), sa ligne de saisie recouvre exactement le champ de la page.
+    /// (`blank`), c'est exactement le champ de la page.
     pub fn command(&self, blank: bool) -> Rect {
         let page = self.content;
         if blank {
             let field = home::field(page.w, page.h);
-            return Rect::new(
-                page.x + field.x - menu::PAD,
-                page.y + field.y + (field.h - menu::FIELD_ROW) / 2.0 - menu::PAD,
-                field.w + 2.0 * menu::PAD,
-                0.0,
-            );
+            return Rect::new(page.x + field.x, page.y + field.y, field.w, 0.0);
         }
-        let width = (page.w - 48.0).clamp(280.0, 700.0) + 2.0 * menu::PAD;
+        let width = (page.w - 48.0).clamp(280.0, 700.0);
         let y = (page.h * 0.16).max(24.0);
         Rect::new(page.x + (page.w - width) / 2.0, page.y + y, width, 0.0)
     }
@@ -673,7 +669,11 @@ impl Layout {
     /// quand rien n'y est caché.
     pub fn room(&self) -> Rect {
         let above = if self.scroll <= 0.0 { SPILL } else { 0.0 };
-        let below = if self.scroll >= self.scroll_max { SPILL } else { 0.0 };
+        let below = if self.scroll >= self.scroll_max {
+            SPILL
+        } else {
+            0.0
+        };
         let (x, w) = (self.sidebar.x, self.sidebar.w);
         Rect::new(x, self.list.y - above, w, self.list.h + above + below)
     }

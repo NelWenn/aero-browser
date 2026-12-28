@@ -21,7 +21,8 @@ impl State {
         };
     }
 
-    /// Accueil réglé dans la page de cet onglet, qui ne connaît que le nombre des sites masqués.
+    /// Accueil réglé dans la page de cet onglet, qui ne connaît que le nombre des sites masqués et choisit
+    /// la ville à part.
     /// `turn` : le tour dont elle est partie. Un autre a changé l'accueil depuis : son envoi l'effacerait,
     /// elle va recevoir celui d'à présent.
     pub(super) fn set_home(&mut self, tab: TabId, home: Home, turn: u32) {
@@ -32,8 +33,18 @@ impl State {
             self.home_turn += 1;
             self.home_by = Some(tab);
         }
-        let hidden = std::mem::take(&mut self.home.hidden);
-        self.home = Home { hidden, ..home }.settled(&self.home);
+        let (hidden, city) = (std::mem::take(&mut self.home.hidden), self.home.city.take());
+        self.home = Home {
+            hidden,
+            city,
+            ..home
+        }
+        .settled(&self.home);
+    }
+
+    /// La dernière page à avoir changé l'accueil : elle le connaît donc.
+    pub fn shaped_home(&self, tab: TabId) -> bool {
+        self.home_by == Some(tab)
     }
 
     /// Le thème a changé : les ciels connus sont ceux de l'autre. La page affichée garde le sien, qu'elle
@@ -214,7 +225,10 @@ mod tests {
             places: vec![Home::default().places.remove(0), folder("https://b.fr/")],
             ..Home::default()
         };
-        state.update(Event::PageAction { tab: 1, command: Command::SetHome(sent, 0) });
+        state.update(Event::PageAction {
+            tab: 1,
+            command: Command::SetHome(sent, 0),
+        });
         let ids: Vec<_> = state.home.places.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(
             (ids, state.home.hidden.len()),
@@ -250,9 +264,15 @@ mod tests {
                 places: Home::default().places.into_iter().chain(places).collect(),
                 ..Home::default()
             };
-            let fx = state.update(Event::PageAction { tab, command: Command::SetHome(home, turn) });
+            let fx = state.update(Event::PageAction {
+                tab,
+                command: Command::SetHome(home, turn),
+            });
             // Acceptée ou non, la page reçoit l'accueil d'à présent.
-            assert!(fx.iter().any(|fx| matches!(fx, Effect::Refresh(to) if *to == tab)));
+            assert!(
+                fx.iter()
+                    .any(|fx| matches!(fx, Effect::Refresh(to) if *to == tab))
+            );
             (state.home.places.len() - 2, state.home_turn)
         };
         // Une page envoie plusieurs réglages sans attendre la réponse au premier.
@@ -268,11 +288,19 @@ mod tests {
     #[test]
     fn a_new_tab_opens_under_the_last_sky() {
         let mut state = State::new(2);
-        let sky = Sky { tones: [Rgba::default(); 9], feet: [Rgba::default(); 2], light: true };
+        let sky = Sky {
+            tones: [Rgba::default(); 9],
+            feet: [Rgba::default(); 2],
+            light: true,
+            glass: None,
+        };
         run(&mut state, Command::NewTab);
         assert_eq!(state.sky(), None);
         // Dit par la page préparée d'avance, qui n'est encore l'onglet de personne.
-        state.update(Event::PageAction { tab: 0, command: Command::Sky(sky) });
+        state.update(Event::PageAction {
+            tab: 0,
+            command: Command::Sky(sky),
+        });
         run(&mut state, Command::NewTab);
         assert_eq!(state.sky(), Some(sky));
         run(&mut state, Command::OpenInNewTab("https://a.fr/".into()));
@@ -282,7 +310,10 @@ mod tests {
         let home = |t: &&Tab| t.page() == Some(Page::NewTab);
         let homes: Vec<_> = state.all_tabs().filter(home).map(|t| t.id).collect();
         for &tab in &homes {
-            state.update(Event::PageAction { tab, command: Command::Sky(sky) });
+            state.update(Event::PageAction {
+                tab,
+                command: Command::Sky(sky),
+            });
         }
         run(&mut state, Command::Activate(homes[0]));
         run(&mut state, Command::SetTheme(ThemeMode::Dark));

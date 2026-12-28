@@ -8,6 +8,8 @@ use cef::*;
 use crate::json::quote;
 use crate::vault::{Field, Form, Secret, origin};
 
+use super::guard::{HIDE, NAMES};
+
 const MESSAGE: &str = "aero.form";
 /// Longueur maximale d'un nom ou d'un mot de passe reçu d'une page.
 const MAX_TEXT: usize = 1024;
@@ -33,17 +35,52 @@ wrap_render_process_handler! {
             if context.eval(Some(&code), None, 0, Some(&mut watch), Some(&mut error)) != 1 {
                 return;
             }
-            let mut sender = Sender::new();
+            let mut sender = Sender::new(MESSAGE);
             let send = v8_value_create_function(Some(&CefString::from("send")), Some(&mut sender));
             if let Some(watch) = watch {
                 watch.execute_function(None, Some(&[send]));
             }
         }
+
+        /// Ce qu'un document doit cacher (`engine::guard`).
+        fn on_process_message_received(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            source_process: ProcessId,
+            message: Option<&mut ProcessMessage>,
+        ) -> i32 {
+            let sent = frame.zip(message).filter(|_| source_process == ProcessId::BROWSER);
+            let Some((frame, message)) = sent else { return 0 };
+            if CefString::from(&message.name()).to_string() != HIDE {
+                return 0;
+            }
+            let (Some(list), Some(context)) = (message.argument_list(), frame.v8_context()) else { return 1 };
+            let (mut hide, mut error) = (None, None);
+            let code = CefString::from(include_str!("hide.js"));
+            if context.enter() != 1 {
+                return 1;
+            }
+            context.eval(Some(&code), None, 0, Some(&mut hide), Some(&mut error));
+            let text = v8_value_create_string(Some(&CefString::from(&list.string(0))));
+            let send = (list.bool(1) != 0).then(|| {
+                v8_value_create_function(Some(&CefString::from("send")), Some(&mut Sender::new(NAMES)))
+            });
+            // CEF n'appelle rien, sans le dire, si un argument manque.
+            let given: Vec<_> = [text, send.flatten()].into_iter().filter(Option::is_some).collect();
+            if let Some(hide) = hide {
+                hide.execute_function(None, Some(&given));
+            }
+            context.exit();
+            1
+        }
     }
 }
 
 wrap_v8_handler! {
-    struct Sender;
+    struct Sender {
+        message: &'static str,
+    }
 
     impl V8Handler {
         fn execute(
@@ -55,7 +92,7 @@ wrap_v8_handler! {
             _exception: Option<&mut CefString>,
         ) -> i32 {
             let frame = v8_context_get_current_context().and_then(|context| context.frame());
-            let message = process_message_create(Some(&CefString::from(MESSAGE)));
+            let message = process_message_create(Some(&CefString::from(self.message)));
             let (Some(frame), Some(mut message)) = (frame, message) else { return 1 };
             let Some(list) = message.argument_list() else { return 1 };
             for (at, value) in arguments.unwrap_or_default().iter().flatten().enumerate().take(8) {
@@ -128,7 +165,8 @@ pub fn read(frame: &Frame, message: &ProcessMessage) -> Option<Form> {
 /// L'origine est vérifiée deux fois : ici, puis par le script, qui a pu attendre une navigation.
 pub fn fill(browser: &Browser, field: &Field, user: &str, password: &Secret, fresh: bool) -> bool {
     let frame = browser.frame_by_identifier(Some(&CefString::from(field.frame.as_str())));
-    let same = |f: &Frame| origin(&CefString::from(&f.url()).to_string()).as_ref() == Some(&field.site);
+    let same =
+        |f: &Frame| origin(&CefString::from(&f.url()).to_string()).as_ref() == Some(&field.site);
     let Some(frame) = frame.filter(same) else {
         return false;
     };

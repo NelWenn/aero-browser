@@ -24,6 +24,14 @@ default = ["sandbox"]
 # Active le sandbox Chromium officiel via bootstrap.exe + cdylib (recommandé).
 sandbox = ["cef/sandbox"]
 
+[dependencies]
+# Moteur des listes de blocage, celui de Brave (ADR-049). Sans `single-thread` : le thread réseau de CEF et celui
+# de l'interface s'en servent. Sans `css-validation` ni ses dix-sept bibliothèques : la page écarte elle-même un
+# sélecteur invalide.
+adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+# Déjà dans l'arbre d'`adblock`, qui rend ses fichiers neutres sous cette forme.
+base64 = "0.23"
+
 # Réservées à Windows : les modules purs se compilent et se testent ainsi sur le Mac.
 [target.'cfg(target_os = "windows")'.dependencies]
 # Version exacte verrouillée alignée sur les binaires CEF 158.0.7+g8900448+chromium-158.0.8127.108

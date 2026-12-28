@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::dates::DAY;
 use super::state::{Bookmark, GIVEN};
+use super::weather::City;
 use crate::json::{Json, quote};
 use crate::lang::{known, tr, word};
 use crate::navigation::{host_of, icon_key, is_web, without_credentials};
@@ -40,6 +41,30 @@ pub struct Place {
     pub sites: Vec<String>,
 }
 
+/// Ce qui se pose sur le paysage, au choix de la personne.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Widget {
+    Weather,
+    Calendar,
+}
+
+impl Widget {
+    pub const ALL: [Self; 2] = [Self::Weather, Self::Calendar];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Weather => "weather",
+            Self::Calendar => "calendar",
+        }
+    }
+}
+
+/// Ce que suit le ciel : le thème, ou l'heure.
+const SKIES: [(&str, bool); 2] = [("time", false), ("theme", true)];
+
+/// Les paysages, comme ils s'écrivent. Le premier est celui d'origine.
+pub const LANDS: [&str; 4] = ["coast", "roofs", "forest", "peaks"];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Home {
     /// Du bord de mer aux plateaux. `FAVORITES` et `OFTEN` y sont toujours, sans leurs sites.
@@ -52,6 +77,16 @@ pub struct Home {
     pub start: String,
     pub last: String,
     pub wind: u8,
+    /// Le paysage : un de `LANDS`.
+    pub land: &'static str,
+    /// Le ciel suit le thème clair ou sombre, et non l'heure.
+    pub themed: bool,
+    /// Dans l'ordre choisi.
+    pub widgets: Vec<Widget>,
+    /// Ville de la météo.
+    pub city: Option<City>,
+    /// L'agenda de l'accueil ne montre pas le titre des événements.
+    pub discreet: bool,
 }
 
 impl Default for Home {
@@ -69,6 +104,11 @@ impl Default for Home {
             start: String::new(),
             last: FAVORITES.into(),
             wind: 50,
+            land: LANDS[0],
+            themed: false,
+            widgets: Vec::new(),
+            city: None,
+            discreet: false,
         }
     }
 }
@@ -154,8 +194,38 @@ impl Home {
             start,
             last,
             wind: json.get("wind")?.number().filter(|wind| *wind <= 100)?,
+            // Ceux-ci manquent à un accueil d'avant la 0.6.
+            // Un paysage inconnu, venu d'une version plus récente, redevient la Côte : le reste ne se perd pas.
+            land: json
+                .get("land")
+                .and_then(|land| LANDS.into_iter().find(|key| land.text() == Some(key)))
+                .unwrap_or(LANDS[0]),
+            themed: match json.get("sky") {
+                Some(sky) => SKIES.iter().find(|(key, _)| sky.text() == Some(key))?.1,
+                None => false,
+            },
+            widgets: json.get("widgets").map_or(Some(Vec::new()), widgets)?,
+            city: match json.get("city") {
+                None | Some(Json::Null) => None,
+                Some(city) => Some(City::read(city)?),
+            },
+            discreet: match json.get("discreet") {
+                None => false,
+                Some(Json::Bool(discreet)) => *discreet,
+                Some(_) => return None,
+            },
             places,
         })
+    }
+
+    /// Ce que suit le ciel, comme il s'écrit.
+    pub fn sky(&self) -> &'static str {
+        SKIES[usize::from(self.themed)].0
+    }
+
+    /// La ville, en JSON.
+    pub fn city_json(&self) -> String {
+        self.city.as_ref().map_or("null".into(), City::json)
     }
 
     /// Range les dossiers. `OFTEN`, que la page ne voit pas toujours, garde la place d'avant.
@@ -170,13 +240,19 @@ impl Home {
 
     pub fn json(&self) -> String {
         format!(
-            "{{\"places\":{},\"hidden\":{},\"often\":{},\"start\":{},\"last\":{},\"wind\":{}}}",
+            "{{\"places\":{},\"hidden\":{},\"often\":{},\"start\":{},\"last\":{},\"wind\":{},\"land\":\"{}\",\
+             \"sky\":\"{}\",\"widgets\":{},\"city\":{},\"discreet\":{}}}",
             list(self.places.iter().map(|p| p.json(&p.name))),
             list(self.hidden.iter().map(|url| quote(url))),
             self.often,
             quote(&self.start),
             quote(&self.last),
-            self.wind
+            self.wind,
+            self.land,
+            self.sky(),
+            list(self.widgets.iter().map(|w| quote(w.key()))),
+            self.city_json(),
+            self.discreet
         )
     }
 
@@ -202,6 +278,28 @@ pub fn address(url: &str) -> Option<String> {
     let valid =
         is_web(&url) && url.len() <= MAX_ADDRESS && !url.contains(odd) && !host_of(&url).is_empty();
     valid.then(|| without_credentials(&url))
+}
+
+/// Rien si l'un est inconnu ou s'y trouve deux fois.
+fn widgets(json: &Json) -> Option<Vec<Widget>> {
+    let Json::List(items) = json else { return None };
+    let mut out = Vec::new();
+    for item in items {
+        let named = |w: &Widget| item.text() == Some(w.key());
+        let widget = Widget::ALL.into_iter().find(named)?;
+        if out.contains(&widget) {
+            return None;
+        }
+        out.push(widget);
+    }
+    Some(out)
+}
+
+/// Texte venu d'ailleurs, sur une ligne et d'au plus `most` caractères.
+pub fn tidy(text: &str, most: usize) -> String {
+    let flat = |c: char| if c.is_whitespace() { ' ' } else { c };
+    let kept = text.trim().chars().map(flat).filter(|c| !c.is_control());
+    kept.take(most).collect()
 }
 
 /// Adresses d'une liste, sans doublon. Rien si l'une est fausse ou s'il y en a plus de `most`.
@@ -297,6 +395,16 @@ const FINDERS: [&str; 11] = [
     "startpage.com",
 ];
 
+/// Vrai pour un nom du web : ni adresse en chiffres, ni machine du réseau de la maison ou du bureau.
+pub fn is_public(host: &str) -> bool {
+    let last = host.rsplit('.').next().unwrap_or_default();
+    host.contains('.')
+        && host.split('.').all(|name| !name.is_empty())
+        && !host.starts_with('[')
+        && !last.starts_with(|c: char| c.is_ascii_digit())
+        && !LOCAL.contains(&last)
+}
+
 /// Adresse de l'accueil du site de cette page. Rien s'il n'est pas à proposer.
 fn front(url: &str, key: &str) -> Option<String> {
     let url = without_credentials(url);
@@ -305,17 +413,12 @@ fn front(url: &str, key: &str) -> Option<String> {
     let site = path.map_or(&url[..], |at| &url[..start + at]);
     let host = host_of(site);
     let names: Vec<&str> = host.split('.').collect();
-    let last = names.last()?;
-    let local = names.len() < 2
-        || host.starts_with('[')
-        || last.bytes().all(|b| b.is_ascii_digit())
-        || LOCAL.contains(last);
     let login = names.iter().rev().skip(2).any(|name| LOGIN.contains(name));
     let finder = |site: &&str| {
         let sub = host.strip_suffix(*site);
         sub.is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))
     };
-    if local || login || names[0] == "google" || FINDERS.iter().any(finder) {
+    if !is_public(host) || login || names[0] == "google" || FINDERS.iter().any(finder) {
         return None;
     }
     // Docs, Sheets et Slides se partagent un hôte.
@@ -443,6 +546,7 @@ mod tests {
             sites: vec!["https://a.fr/\"b\"".into(), "http://b.fr/".into()],
         });
         (home.start, home.last, home.wind, home.often) = ("d1".into(), "often".into(), 0, false);
+        home.land = "peaks";
         home.hide("https://moi:secret@c.fr/");
         home.hide("https://www.c.fr/");
         assert_eq!(home.hidden, ["https://www.c.fr/"]);
@@ -517,6 +621,57 @@ mod tests {
             assert_eq!(Home::read(&good.replacen(from, to, 1)), None, "{to}");
         }
         assert_eq!(Home::read(&(good + &" ".repeat(MAX_TEXT))), None);
+    }
+
+    #[test]
+    fn widgets_and_their_city_are_kept_or_refused() {
+        // Un accueil enregistré avant eux.
+        let old = favorites_and("");
+        let home = Home::read(&old).unwrap();
+        assert_eq!(
+            (home.sky(), &home.widgets, &home.city, home.discreet),
+            ("time", &Vec::new(), &None, false)
+        );
+        assert_eq!(home.land, "coast");
+
+        let with = |more: &str| Home::read(&old.replacen('{', &format!("{{{more},"), 1));
+        let city = "\"city\":{\"name\":\"Lyon\",\"lat\":45.764,\"lon\":4.8357}";
+        let more = format!(
+            "\"sky\":\"theme\",\"widgets\":[\"calendar\",\"weather\"],\"discreet\":true,{city}"
+        );
+        let home = with(&more).unwrap();
+        assert!(home.discreet);
+        assert_eq!(
+            (home.sky(), &home.widgets[..]),
+            ("theme", &[Widget::Calendar, Widget::Weather][..])
+        );
+        assert_eq!(
+            home.city_json(),
+            "{\"name\":\"Lyon\",\"lat\":45.76,\"lon\":4.84}"
+        );
+        assert_eq!(Home::read(&home.json()), Some(home));
+        assert!(with("\"sky\":\"time\",\"widgets\":[],\"city\":null").is_some());
+        // Le paysage d'une version plus récente ne fait pas perdre les dossiers.
+        for land in ["\"moon\"", "null"] {
+            assert_eq!(with(&format!("\"land\":{land}")).unwrap().land, "coast");
+        }
+        for bad in [
+            "\"sky\":\"night\"",
+            "\"sky\":null",
+            "\"widgets\":null",
+            "\"widgets\":\"weather\"",
+            "\"widgets\":[\"mail\"]",
+            "\"widgets\":[1]",
+            "\"widgets\":[\"weather\",\"weather\"]",
+            "\"discreet\":1",
+            "\"city\":\"Lyon\"",
+            "\"city\":{}",
+            "\"city\":{\"name\":\"Lyon\",\"lat\":1e999,\"lon\":4}",
+            "\"city\":{\"name\":\"Lyon\",\"lat\":45,\"lon\":-181}",
+            "\"city\":{\"name\":\" \",\"lat\":45,\"lon\":4}",
+        ] {
+            assert_eq!(with(bad), None, "{bad}");
+        }
     }
 
     #[test]

@@ -3,6 +3,8 @@
 //! Tout ce qui se décide sans réseau est ici, et se teste sur n'importe quel ordinateur ;
 //! `app::assistant` fait le reste.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::navigation::{Page, engine, parse_internal, percent_encode, query_param, search_url};
 
 pub mod brain;
@@ -26,7 +28,20 @@ pub enum Finder {
     ChatGpt,
 }
 
+static ALONE: AtomicBool = AtomicBool::new(false);
+
+/// Retire l'IA d'AERO : une fenêtre privée ne lui confie rien.
+pub fn go_alone() {
+    ALONE.store(true, Ordering::Relaxed);
+}
+
+/// Destinations proposées ici.
+pub fn finders() -> &'static [Finder] {
+    &Finder::ALL[usize::from(ALONE.load(Ordering::Relaxed))..]
+}
+
 impl Finder {
+    /// L'IA d'AERO reste la première (`finders`).
     pub const ALL: [Finder; 4] = [
         Finder::Aero,
         Finder::Engine,

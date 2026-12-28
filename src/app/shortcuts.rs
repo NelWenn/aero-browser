@@ -51,6 +51,7 @@ pub fn shortcut(key: u16, mods: Mods) -> Option<Command> {
         },
         (true, true, false) => match (letter, key) {
             (Some('T'), _) => Command::ReopenClosed,
+            (Some('N'), _) => Command::OpenPrivate,
             (Some('S'), _) => Command::CycleSidebar,
             (Some('G'), _) => Command::ToggleFlight,
             (Some('R'), _) => Command::Reload { hard: true },

@@ -52,6 +52,9 @@ pub struct Sky {
     pub feet: [Rgba; 2],
     /// Le texte posé dessus est blanc.
     pub light: bool,
+    /// Verre du champ de recherche : sa couleur derrière le texte, et s'il est sombre. Rien si la page
+    /// n'a pas de paysage à montrer au travers.
+    pub glass: Option<(Rgba, bool)>,
 }
 
 fn byte(v: f32) -> u32 {
@@ -242,7 +245,11 @@ pub fn dominant(bgra: &[u8]) -> Option<Rgba> {
     let best = (0..BINS).max_by(|&i, &j| score(i).total_cmp(&score(j)))?;
     let sum = |v: usize| near(best).iter().map(|bin| bin[v]).sum::<f32>();
     let weight = sum(0);
-    Some(Rgba::from_oklab(sum(1) / weight, sum(2) / weight, sum(3) / weight))
+    Some(Rgba::from_oklab(
+        sum(1) / weight,
+        sum(2) / weight,
+        sum(3) / weight,
+    ))
 }
 
 pub const WHITE: Rgba = rgb(0xFFFFFF);
@@ -497,6 +504,37 @@ pub const TOOLTIP_TEXT: Rgba = rgb(0xFFFFFF);
 pub const TOOLTIP_SUB: Rgba = rgba(0xFFFFFF, 0.64);
 
 /// Palette du thème, à la teinte choisie.
+/// Ce qui se pose sur le verre de la page Nouvel onglet : mêmes encres et mêmes fonds que `home.css`.
+pub fn on_glass(dark: bool) -> Palette {
+    let ink = if dark { 0xFFFFFF } else { 0x10151F };
+    let [
+        secondary,
+        tertiary,
+        sunken,
+        hover,
+        hover_strong,
+        raised,
+        accent_subtle,
+    ] = if dark {
+        [0.80, 0.74, 0.13, 0.10, 0.16, 0.24, 0.17]
+    } else {
+        [0.76, 0.70, 0.075, 0.06, 0.10, 0.82, 0.60]
+    };
+    Palette {
+        title: rgb(ink),
+        text: rgb(ink),
+        secondary: rgba(ink, secondary),
+        tertiary: rgba(ink, tertiary),
+        sunken: rgba(ink, sunken),
+        hover: rgba(ink, hover),
+        hover_strong: rgba(ink, hover_strong),
+        raised: rgba(0xFFFFFF, raised),
+        accent_subtle: rgba(0xFFFFFF, accent_subtle),
+        accent_text: rgb(ink),
+        ..palette(dark)
+    }
+}
+
 pub fn palette(dark: bool) -> Palette {
     let mut base = if dark { DARK } else { LIGHT };
     if high_contrast() {
@@ -709,15 +747,27 @@ mod tests {
             let apart = |(a, b): (u8, u8)| a.abs_diff(b) <= 3;
             found.into_iter().zip(hex.to_le_bytes()).all(apart)
         };
-        assert!(near(tint(&[(0xFF0033, 255, 60), (0xFFFFFF, 255, 40)]), 0xFF0033));
+        assert!(near(
+            tint(&[(0xFF0033, 255, 60), (0xFFFFFF, 255, 40)]),
+            0xFF0033
+        ));
         // Un sourire orange sous une lettre noire, puis à demi transparent, puis trop petit.
-        assert!(near(tint(&[(0x111111, 255, 95), (0xFF9900, 255, 5)]), 0xFF9900));
-        assert!(near(tint(&[(0xFF9900, 160, 50), (0x0000FF, 90, 50)]), 0xFF9900));
+        assert!(near(
+            tint(&[(0x111111, 255, 95), (0xFF9900, 255, 5)]),
+            0xFF9900
+        ));
+        assert!(near(
+            tint(&[(0xFF9900, 160, 50), (0x0000FF, 90, 50)]),
+            0xFF9900
+        ));
         assert_eq!(tint(&[(0x111111, 255, 98), (0xFF9900, 255, 2)]), None);
         for grey in [0x000000, 0x24292F, 0x808080, 0xFFFFFF] {
             assert_eq!(tint(&[(grey, 255, 9)]), None, "{grey:06X}");
         }
-        assert_eq!((tint(&[(0xFF0000, 90, 9)]), dominant(&[]), dominant(&[1, 2])), (None, None, None));
+        assert_eq!(
+            (tint(&[(0xFF0000, 90, 9)]), dominant(&[]), dominant(&[1, 2])),
+            (None, None, None)
+        );
         // Le rouge et l'orange de Figma sont voisins : ils l'emportent ensemble.
         let figma = [0xFF3737, 0xFF7237, 0x874FFF, 0x00B6FF, 0x24CB71].map(|hex| (hex, 255, 20));
         assert!(near(tint(&figma), 0xFF5838));

@@ -67,6 +67,12 @@ if (-not (Test-Path $localesSrc)) {
 }
 Copy-Item -Path $localesSrc -Destination (Join-Path $packageDir "locales") -Recurse -Force
 
+# 2 bis. Copier les listes du bloqueur, avec leurs licences
+Copy-Item -Path (Join-Path $script:AeroRoot "assets\filters") -Destination (Join-Path $packageDir "filters") -Recurse -Force
+
+# 2 ter. La licence d'AERO et celles des autres. Pas en « .txt » : l'installateur les écarterait
+Copy-Item -Path (Join-Path $script:AeroRoot "LICENSE"), (Join-Path $script:AeroRoot "THIRD_PARTY.md") -Destination $packageDir -Force
+
 # 3. Copier le manifeste Win32 (Common Controls v6 + DPI PerMonitorV2)
 $manifestSrc = Join-Path $script:AeroRoot "config\aero.manifest"
 Copy-Item -Path $manifestSrc -Destination (Join-Path $packageDir "$script:AeroExeName.exe.manifest") -Force
@@ -138,7 +144,11 @@ $requiredFiles = @(
     "resources.pak",
     "v8_context_snapshot.bin",
     "locales\en-GB.pak",
-    "locales\fr.pak"
+    "locales\fr.pak",
+    "filters\easylist.list",
+    "filters\danger.list",
+    "LICENSE",
+    "THIRD_PARTY.md"
 )
 if (-not $NoSandbox) {
     $requiredFiles += "$script:AeroExeName.dll"

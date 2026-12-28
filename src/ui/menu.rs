@@ -4,17 +4,20 @@
 use super::icons::Icon;
 use super::layout::Rect;
 use super::theme::{ThemeMode, WorkspaceColor};
-use crate::ai::Finder;
+use crate::ai::{Finder, finders};
 use crate::app::state::{Command, Named, PageAct, State, Tab, TabId, Target as PageTarget, Trust};
 use crate::app::suggest::{Kind, Suggestion, says};
 use crate::lang::{fill, tr};
-use crate::navigation::{Page, display_parts, engine, is_web, keep_end, search_url};
+use crate::navigation::{Page, display_parts, engine, host_of, is_web, keep_end, search_url};
 use crate::vault::{Act, DRAFT};
 
 pub const PAD: f32 = 6.0;
 pub const RADIUS: f32 = 14.0;
-/// Hauteur de `Row::Field`.
-pub const FIELD_ROW: f32 = 48.0;
+/// La barre de commande a la forme du champ de la page Nouvel onglet, dont elle sort : hauteur de sa
+/// ligne de saisie (`Row::Field`), rayon, et marge de ce qui suit.
+pub const FIELD_ROW: f32 = 56.0;
+pub const BAR_RADIUS: f32 = FIELD_ROW / 2.0;
+const BAR_PAD: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
@@ -55,7 +58,6 @@ pub enum Row {
     /// À qui peut aller la recherche, et à qui elle ira.
     Finders(Finder),
     Suggestion(Suggestion),
-    Keys,
     Question {
         title: String,
         leave: &'static str,
@@ -109,9 +111,15 @@ impl Menu {
         words.join(", ")
     }
 
+    pub fn is_bar(&self) -> bool {
+        matches!(self.rows.first(), Some(Row::Field(_)))
+    }
+
     pub fn layout(&self) -> MenuLayout {
         let mut out = MenuLayout::default();
-        let mut y = PAD;
+        let bar = self.is_bar();
+        let pad = if bar { BAR_PAD } else { PAD };
+        let mut y = if bar { 0.0 } else { PAD };
         for row in &self.rows {
             let height = match row {
                 Row::Field(_) => FIELD_ROW,
@@ -123,12 +131,14 @@ impl Menu {
                 Row::Entry(_) => 34.0,
                 Row::Separator => 8.0,
                 Row::Appearance => 79.0,
-                Row::Finders(..) => 40.0,
-                Row::Suggestion(_) => 36.0,
-                Row::Keys => 36.0,
+                Row::Finders(..) => 44.0,
+                Row::Suggestion(_) => 40.0,
                 Row::Question { .. } => 154.0,
             };
-            let rect = Rect::new(PAD, y, self.width - 2.0 * PAD, height);
+            let rect = match row {
+                Row::Field(_) => Rect::new(0.0, y, self.width, height),
+                _ => Rect::new(pad, y, self.width - 2.0 * pad, height),
+            };
             match row {
                 Row::Entry(entry) => out.targets.push(Target {
                     name: if entry.mark == Mark::Check {
@@ -142,7 +152,7 @@ impl Menu {
                     enabled: entry.enabled,
                 }),
                 Row::Finders(chosen) => {
-                    for (index, finder) in Finder::ALL.into_iter().enumerate() {
+                    for (index, &finder) in finders().iter().enumerate() {
                         let mark = if finder == *chosen {
                             tr(", selected")
                         } else {
@@ -185,7 +195,11 @@ impl Menu {
                     let step = (rect.w - 8.0) / WorkspaceColor::ALL.len() as f32;
                     for (index, color) in WorkspaceColor::ALL.into_iter().enumerate() {
                         let cell = Rect::new(rect.x + 4.0 + index as f32 * step, y, step, height);
-                        let chosen = if color == *current { tr(", selected") } else { "" };
+                        let chosen = if color == *current {
+                            tr(", selected")
+                        } else {
+                            ""
+                        };
                         out.targets.push(Target {
                             name: fill("Colour: {}", &[tr(color.label())]) + chosen,
                             help: "",
@@ -213,7 +227,7 @@ impl Menu {
             out.rows.push(rect);
             y += height;
         }
-        out.height = y + PAD;
+        out.height = y + pad;
         out
     }
 }
@@ -231,13 +245,13 @@ fn segments(row: Rect) -> [Rect; 3] {
 
 /// Fond du sélecteur de destination.
 pub fn finder_track(row: Rect) -> Rect {
-    let wide = (Finder::ALL.len() as f32 * 106.0 + 4.0).min(row.w - 16.0);
-    Rect::new(row.x + 8.0, row.y + 4.0, wide, 32.0)
+    let wide = (finders().len() as f32 * 106.0 + 4.0).min(row.w - 16.0);
+    Rect::new(row.x + 6.0, row.y + 2.0, wide, 32.0)
 }
 
 fn finder_segment(row: Rect, index: usize) -> Rect {
     let track = finder_track(row).inset(3.0, 3.0);
-    let step = (track.w + 2.0) / Finder::ALL.len() as f32;
+    let step = (track.w + 2.0) / finders().len() as f32;
     Rect::new(track.x + index as f32 * step, track.y, step - 2.0, track.h)
 }
 
@@ -327,7 +341,26 @@ fn submenu(icon: Icon, label: &'static str, enabled: bool, command: Command) -> 
     }
 }
 
-pub fn main_menu() -> Menu {
+pub fn main_menu(private: bool) -> Menu {
+    if private {
+        return Menu {
+            width: 260.0,
+            compact: false,
+            rows: vec![
+                Row::Brand,
+                entry(Icon::Plus, "New tab", "Ctrl+T", Command::NewTab),
+                entry(
+                    Icon::Download,
+                    "Downloads",
+                    "Ctrl+J",
+                    Command::OpenPage(Page::Downloads),
+                ),
+                Row::Separator,
+                entry(Icon::Info, "About AERO", "", Command::OpenPage(Page::About)),
+                entry(Icon::Power, "Close this window", "Alt+F4", Command::Quit),
+            ],
+        };
+    }
     Menu {
         width: 260.0,
         compact: false,
@@ -335,6 +368,12 @@ pub fn main_menu() -> Menu {
             Row::Brand,
             entry(Icon::Plus, "New tab", "Ctrl+T", Command::NewTab),
             entry(Icon::Layers, "New space", "", Command::NewSpace),
+            entry(
+                Icon::HatGlasses,
+                "Private window",
+                "Ctrl+Shift+N",
+                Command::OpenPrivate,
+            ),
             Row::Separator,
             entry(
                 Icon::Star,
@@ -678,8 +717,14 @@ pub fn grouping_menu(state: &State, id: TabId) -> Menu {
 }
 
 /// Sécurité de la page affichée et actions sur son adresse. `certificate` : autorité qui l'a
-/// signé et date de fin ; `paste` : le presse-papiers contient du texte.
-pub fn site_menu(tab: &Tab, certificate: Option<(String, String)>, paste: bool) -> Menu {
+/// signé et date de fin ; `paste` : le presse-papiers contient du texte. `guard` : le site est
+/// protégé, et ce que le bloqueur, s'il est allumé, a retiré de la page.
+pub fn site_menu(
+    tab: &Tab,
+    certificate: Option<(String, String)>,
+    paste: bool,
+    guard: Option<(bool, Option<u32>)>,
+) -> Menu {
     let (icon, warn, state, detail) = match tab.trust() {
         Trust::Internal => (
             Icon::Shield,
@@ -723,30 +768,79 @@ pub fn site_menu(tab: &Tab, certificate: Option<(String, String)>, paste: bool) 
         lines.push(fill("Certificate: {}", &[&issuer]));
         lines.push(fill("Valid until {}", &[&end]));
     }
+    let mut rows = vec![
+        Row::Note {
+            icon,
+            warn,
+            title: keep_end(&display_parts(tab.shown_url()).0, 34),
+            lines,
+        },
+        Row::Separator,
+    ];
+    if let Some((on, stopped)) = guard.filter(|_| is_web(tab.shown_url())) {
+        let label = match (on, stopped) {
+            (false, None) => tr("Other sites’ cookies allowed here").into(),
+            (_, None) => tr("Other sites’ cookies blocked").into(),
+            (false, _) => tr("Ads and trackers allowed here").into(),
+            (_, Some(0)) => tr("Ads and trackers blocked").into(),
+            (_, Some(1)) => tr("1 ad or tracker blocked").into(),
+            (_, Some(n)) => fill("{} ads and trackers blocked", &[&n.to_string()]),
+        };
+        let site = host_of(tab.shown_url()).to_string();
+        let row = with_icon(
+            Icon::Shield,
+            said(label, "", true, Command::Protect(site, !on)),
+        );
+        rows.push(match row {
+            Row::Entry(entry) if on => Row::Entry(Entry {
+                mark: Mark::Check,
+                ..entry
+            }),
+            row => row,
+        });
+        rows.push(Row::Separator);
+    }
+    rows.extend([
+        entry(
+            Icon::Copy,
+            "Copy address",
+            "Ctrl+Shift+C",
+            Command::CopyAddress,
+        ),
+        plain("Paste and go", "", paste, Command::PasteAndGo),
+        entry(
+            Icon::Pencil,
+            "Edit address",
+            "Ctrl+L",
+            Command::FocusAddress,
+        ),
+    ]);
+    Menu {
+        width: 300.0,
+        compact: true,
+        rows,
+    }
+}
+
+/// Confirme l'oubli de tout ce que les sites gardent.
+pub fn erase_menu() -> Menu {
+    let lines = [
+        "Every site signs you out and forgets your choices.",
+        "Your history, favourites and passwords stay in AERO.",
+        "This can’t be undone.",
+    ];
     Menu {
         width: 300.0,
         compact: true,
         rows: vec![
             Row::Note {
-                icon,
-                warn,
-                title: keep_end(&display_parts(tab.shown_url()).0, 34),
-                lines,
+                icon: Icon::ShieldAlert,
+                warn: true,
+                title: tr("Erase site data?").into(),
+                lines: lines.map(|line| tr(line).to_string()).into(),
             },
             Row::Separator,
-            entry(
-                Icon::Copy,
-                "Copy address",
-                "Ctrl+Shift+C",
-                Command::CopyAddress,
-            ),
-            plain("Paste and go", "", paste, Command::PasteAndGo),
-            entry(
-                Icon::Pencil,
-                "Edit address",
-                "Ctrl+L",
-                Command::FocusAddress,
-            ),
+            entry(Icon::X, "Erase", "", Command::EraseSites),
         ],
     }
 }
@@ -1018,7 +1112,11 @@ pub fn question(site: &str, reload: bool) -> Menu {
     } else {
         ("Leave", "Leave {}?")
     };
-    let site = if site.is_empty() { tr("this page") } else { site };
+    let site = if site.is_empty() {
+        tr("this page")
+    } else {
+        site
+    };
     Menu {
         width: 384.0,
         compact: false,
@@ -1032,13 +1130,17 @@ pub fn question(site: &str, reload: bool) -> Menu {
 /// Champ de saisie dans sa ligne `row`. Le contrôle `EDIT` a exactement cette taille.
 pub fn field(row: Rect) -> Rect {
     // Deux DIP de marge dans le contrôle : le texte est à 50 du bord, comme dans la page.
-    Rect::new(row.x + 48.0, row.y + 12.0, row.w - 48.0 - 14.0, 24.0)
+    Rect::new(
+        row.x + 48.0,
+        row.y + (row.h - 24.0) / 2.0,
+        row.w - 48.0 - 24.0,
+        24.0,
+    )
 }
 
 /// Même champ dans une barre de commande dont `bar` donne le coin et la largeur.
 pub fn field_in(bar: Rect) -> Rect {
-    let row = Rect::new(PAD, PAD, bar.w - 2.0 * PAD, 0.0);
-    let field = field(row);
+    let field = field(Rect::new(0.0, 0.0, bar.w, FIELD_ROW));
     Rect {
         x: bar.x + field.x,
         y: bar.y + field.y,
@@ -1064,16 +1166,12 @@ pub fn naming_bar(named: Named, width: f32) -> Menu {
 /// Barre de commande : la saisie, sa destination, puis les suggestions s'il y en a.
 pub fn command_bar(list: Vec<Suggestion>, chosen: Finder, width: f32) -> Menu {
     let mut rows = vec![Row::Field(Icon::Search), Row::Finders(chosen)];
-    let keys = !list.is_empty();
     let known = list.iter().position(|s| s.kind == Kind::Known);
     for (index, suggestion) in list.into_iter().enumerate() {
         if known == Some(index) {
             rows.push(Row::Separator);
         }
         rows.push(Row::Suggestion(suggestion));
-    }
-    if keys {
-        rows.push(Row::Keys);
     }
     Menu {
         width,
@@ -1131,9 +1229,9 @@ mod tests {
             assert_eq!((bar.x + row.x, row.w), edges, "{page:?}");
             let middle = page.y + field.center().1;
             assert_eq!(bar.y + row.center().1, middle, "{page:?}");
-            assert!(bar.y <= page.y + field.y, "le champ dépasse : {page:?}");
+            assert_eq!((bar.y, row.h), (page.y + field.y, field.h), "{page:?}");
             let edit = field_in(bar);
-            assert_eq!((edit.x, edit.w), (bar.x + row.x + 48.0, row.w - 62.0));
+            assert_eq!((edit.x, edit.w), (bar.x + row.x + 48.0, row.w - 72.0));
             // Pleine, elle tient dans la page.
             let full = Rect {
                 h: layout.height,
@@ -1194,16 +1292,16 @@ mod tests {
 
     #[test]
     fn main_menu_matches_the_mockup_and_loops_with_the_keyboard() {
-        let layout = main_menu().layout();
+        let layout = main_menu(false).layout();
         assert!(
-            (layout.height - (431.0 - 3.0 * 5.0)).abs() <= 2.0,
-            "431 px sur la maquette, dont trois filets devenus des espaces, {}",
+            (layout.height - (431.0 - 3.0 * 5.0 + 34.0)).abs() <= 2.0,
+            "431 px sur la maquette, dont trois filets devenus des espaces, et la fenêtre privée, {}",
             layout.height
         );
-        assert_eq!(layout.targets.len(), 6 + 3 + 2);
+        assert_eq!(layout.targets.len(), 7 + 3 + 2);
         assert_eq!(layout.step(None, false), Some(0));
-        assert_eq!(layout.step(Some(0), true), Some(10));
-        assert_eq!(layout.step(Some(10), false), Some(0));
+        assert_eq!(layout.step(Some(0), true), Some(11));
+        assert_eq!(layout.step(Some(11), false), Some(0));
         for (i, target) in layout.targets.iter().enumerate() {
             let (x, y) = target.rect.center();
             assert_eq!(layout.hit(x, y), Some(i));

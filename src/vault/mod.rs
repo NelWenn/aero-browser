@@ -354,7 +354,11 @@ mod tests {
     #[test]
     fn an_origin_stays_itself() {
         assert_eq!(origin("https://:443:443"), None);
-        for url in ["https://a.fr:443:443", "http://a.fr:80:80/x", "https://a.fr:8443"] {
+        for url in [
+            "https://a.fr:443:443",
+            "http://a.fr:80:80/x",
+            "https://a.fr:8443",
+        ] {
             let once = origin(url).unwrap();
             assert_eq!(origin(&once).as_ref(), Some(&once), "{url}");
         }
@@ -430,7 +434,10 @@ mod tests {
     #[test]
     fn generated_passwords_have_the_expected_shape() {
         for seed in 0..=255_u8 {
-            let random = std::array::from_fn(|i| seed.wrapping_mul(31).wrapping_add((i as u8).wrapping_mul(7)));
+            let random = std::array::from_fn(|i| {
+                seed.wrapping_mul(31)
+                    .wrapping_add((i as u8).wrapping_mul(7))
+            });
             let secret = strong(&random);
             let text = secret.text();
             assert!(text.len() == 20 && text.matches('-').count() == 2, "{text}");

@@ -11,12 +11,13 @@ use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-use crate::app::controller::App as Shell;
+use crate::app::controller::{self, App as Shell};
 use crate::app::files::{free_name, safe_name};
-use crate::app::state::{Download, Event, Fetch, Handling, TabId};
+use crate::app::state::{Command, Download, Event, Fetch, Handling, TabId};
 use crate::log_info;
+use crate::navigation::file_url;
 use crate::window::util::{now, wide};
-use crate::window::win32;
+use crate::window::{system, win32};
 
 /// Une page peut en lancer en boucle : au-delà, les suivants sont refusés.
 const MAX_RUNNING: usize = 20;
@@ -175,6 +176,10 @@ impl Downloads {
             Handling::Open | Handling::Show if item.state != Fetch::Done => {}
             Handling::Open | Handling::Show if !Path::new(&item.path).exists() => {
                 win32::toast(app, "This file was moved or deleted");
+            }
+            // Windows confierait ces fichiers à l'AERO normal, qui les noterait.
+            Handling::Open if app.state.borrow().private && system::opens(&item.path) => {
+                controller::command(Command::OpenInNewTab(file_url(&item.path)));
             }
             // Windows vérifie lui-même un programme venu d'Internet (marque `Zone.Identifier`).
             Handling::Open => shell_open(app, &item.path, None),

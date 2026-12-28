@@ -5,11 +5,12 @@ use cef::*;
 use crate::app::controller;
 use crate::app::prefs::Prefs;
 use crate::app::state::{Event, Flight};
-use crate::navigation::{file_url, normalize_user_input};
+use crate::navigation::{Engine, file_url, normalize_user_input};
 use crate::settings::AeroSettings;
 use crate::{log_error, log_info};
 
 use super::forms::AeroRenderHandler;
+use super::profile;
 use super::scheme::{self, Pages};
 
 // `settings` est absent dans les sous-processus, qui n'ont besoin que du schéma.
@@ -35,37 +36,52 @@ wrap_app! {
                 let [name, value] = [name, value].map(CefString::from);
                 line.append_switch_with_value(Some(&name), Some(&value));
             };
+            // CEF a déjà rempli ces deux listes, que Chromium ne lit qu'une fois : AERO complète.
+            let add = |name: &str, ours: &str| {
+                let theirs = line.switch_value(Some(&CefString::from(name)));
+                let theirs = CefString::from(&theirs).to_string();
+                let comma = if theirs.is_empty() { "" } else { "," };
+                set(name, &format!("{theirs}{comma}{ours}"));
+            };
+            let file = self.settings.as_ref().map(|s| &s.shell_file);
+            let options = file.map(|f| Prefs::load(f).options).unwrap_or_default();
             // Barres de défilement fines posées sur la page, comme sur macOS, et de la couleur de
-            // cette page plutôt que de celle de Windows.
-            set("enable-features", "OverlayScrollbar");
+            // cette page plutôt que de celle de Windows. Puis « ne vendez pas mes données », dit aux
+            // sites (Global Privacy Control).
+            add("enable-features", "OverlayScrollbar,GlobalPrivacyControlApi,UniversalOptOutSettings");
             // La page du moteur de recherche ne garde pas un processus après sa fermeture. FedCm est la
             // bulle « Continuer en tant que… » de Google sur les sites : CEF 158 plante en l'ouvrant
             // (chromiumembedded/cef#4373). Sans elle, les sites montrent leur bouton habituel.
-            set(
+            add(
                 "disable-features",
                 "RootScrollbarFollowsBrowserTheme,KeepDefaultSearchEngineRendererAlive,FedCm",
             );
+            // Une adresse tapée sans `https://` s'ouvre quand même en `http://` si le site ne répond pas.
+            add("disable-features", "HttpsUpgradesTypedSchemelessNavigationNoTimeoutFallback");
+            // Chromium ouvre d'avance une connexion à Google, même quand on cherche ailleurs.
+            if options.engine != Engine::Google {
+                add("disable-features", "PreconnectToSearch");
+            }
+            // Chromium notait à part, hors du profil, chaque page visitée et son titre. Ce journal et le
+            // service qui le lit partent ensemble : sans lui, ce service arrête AERO sur un profil neuf.
+            add("disable-features", "SegmentationPlatform,SegmentationPlatformUkmEngine");
+            if self.settings.as_ref().is_some_and(|s| s.private) {
+                // Ni les touches de lecture de Windows, qui afficheraient le titre de la page, ni
+                // connexion automatique avec le compte Windows, ni dessins gardés sur le disque.
+                add("disable-features", "HardwareMediaKeyHandling");
+                set("auth-server-allowlist", "none.invalid");
+                set("disable-gpu-shader-disk-cache", "");
+            }
             if let Some(url) = url {
                 set("url", url);
             }
-            // Lue ici aussi : Chromium ne prend ces réglages qu'à son démarrage.
-            let file = self.settings.as_ref().map(|s| &s.shell_file);
-            let glide = file.is_some_and(|f| Prefs::load(f).options.flight == Flight::Glide);
-            // Ce qu'une vidéo garde d'avance et de passé, au lieu de 150 Mo.
-            let video = if glide { "30" } else { "50" };
-            set("mse-video-buffer-size-limit-mb", video);
-            if glide {
-                // Le mode des petites machines : moins de caches, aucun processus d'avance.
-                set("enable-low-end-device-mode", "");
-                // Ce mode peint en 16 nuances par couleur : les dégradés et les ombres s'y tachent.
-                set("disable-rgba-4444-textures", "");
-                // La page précédente se recharge au lieu d'attendre en mémoire.
+            // La page affichée a toujours tout Chromium (ADR-050) : ni mémoire graphique, ni moteur
+            // JavaScript, ni animation, ni tampon vidéo bridés. Glide n'économise que sur les pages
+            // quittées : celle d'avant se recharge au lieu d'attendre en mémoire.
+            if options.flight == Flight::Glide {
                 set("disable-back-forward-cache", "");
-                set("force-prefers-reduced-motion", "");
-                // V8 compile moins et plus compact ; ses compilateurs restent.
-                set("js-flags", "--optimize-for-size");
-                // Tuiles des pages gardées par la carte graphique.
-                set("force-gpu-mem-available-mb", "128");
+                // Un processus vide que Chromium garde d'avance pour le prochain site (17 Mo).
+                add("disable-features", "SpareRendererForSitePerProcess");
             }
         }
 
@@ -124,8 +140,11 @@ wrap_browser_process_handler! {
             debug_assert_ne!(currently_on(ThreadId::UI), 0);
             log_info!("context_initialized");
             let pages = Pages::default();
-            scheme::install(pages.clone());
-            if let Err(reason) = controller::start(&self.settings, pages) {
+            // Une fenêtre privée sans contexte à elle écrirait sur le disque : elle ne s'ouvre pas.
+            let started = profile::open(self.settings.private, pages.clone())
+                .ok_or("CEF could not create the browsing context.")
+                .and_then(|context| controller::start(&self.settings, pages, context));
+            if let Err(reason) = started {
                 log_error!("window_create_failed", error = reason);
                 controller::abort(reason);
             }

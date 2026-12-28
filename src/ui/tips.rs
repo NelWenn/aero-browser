@@ -86,6 +86,7 @@ pub fn tip(state: &State, hit: Hit) -> Option<Tip> {
         Hit::Star if !state.can_favorite() => action("This page can’t be a favourite", ""),
         Hit::Star if state.favored() => action("Remove from favourites", "Ctrl+D"),
         Hit::Star => action("Add to favourites", "Ctrl+D"),
+        Hit::Assistant if state.private => action("Private browsing", ""),
         Hit::Assistant if state.answering() => action("The conversation is on this page", ""),
         Hit::Assistant => action("Ask about this page", "Ctrl+Shift+A"),
         Hit::Menu => action("AERO menu", ""),
@@ -125,6 +126,7 @@ pub fn name(state: &State, hit: Hit, maximized: bool) -> Option<String> {
             name
         }
         // Le nom dit ce que fera le bouton : son état ne se voit qu'à sa lumière.
+        Hit::Assistant if state.private => tr("Private browsing").into(),
         Hit::Assistant if state.chatting() => tr("Close the assistant").into(),
         Hit::Assistant if !state.answering() => tr("Open the assistant").into(),
         Hit::Minimize => tr("Minimise").into(),

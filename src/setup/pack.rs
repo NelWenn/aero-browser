@@ -170,7 +170,9 @@ impl Pack {
                             // L'image passe avant : la fenêtre s'anime pendant ce temps.
                             #[cfg(windows)]
                             // SAFETY: ne change que ce fil, qui finit avec son bloc.
-                            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+                            unsafe {
+                                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL)
+                            };
                             unpacked(bytes, *raw)
                         })
                     })
@@ -230,8 +232,11 @@ fn shipped(folder: &Path) -> io::Result<Vec<PathBuf>> {
             }
             let name = entry.file_name().to_string_lossy().to_lowercase();
             let unused = name == "archive.json"
-                || [".pdb", ".lib", ".cmd", ".txt"].iter().any(|end| name.ends_with(end));
-            let foreign = at.ends_with("locales") && !matches!(&*name, "en-gb.pak" | "en-us.pak" | "fr.pak");
+                || [".pdb", ".lib", ".cmd", ".txt"]
+                    .iter()
+                    .any(|end| name.ends_with(end));
+            let foreign =
+                at.ends_with("locales") && !matches!(&*name, "en-gb.pak" | "en-us.pak" | "fr.pak");
             if !unused && !foreign {
                 found.push(path);
             }
@@ -357,11 +362,30 @@ mod tests {
         assert_eq!(index.files.len(), 3);
         assert_eq!(index.files[2].0, Path::new("locales").join("en-GB.pak"));
         assert_eq!(index.size(), 7);
-        for path in ["../x", "/x", r"C:\x", "C:x", r"a\..\x", "a/../x", r"\\server\x", "", "a:b"] {
-            assert_eq!(Index::parse(&format!("file 7 {path}\nblock 5 7\n")), None, "{path}");
+        for path in [
+            "../x",
+            "/x",
+            r"C:\x",
+            "C:x",
+            r"a\..\x",
+            "a/../x",
+            r"\\server\x",
+            "",
+            "a:b",
+        ] {
+            assert_eq!(
+                Index::parse(&format!("file 7 {path}\nblock 5 7\n")),
+                None,
+                "{path}"
+            );
         }
         // Tailles incohérentes, bloc démesuré, ligne inconnue, archive vide.
-        for text in ["file 8 a\nblock 5 7\n", "file 99999999 a\nblock 5 99999999\n", "link 7 a\n", ""] {
+        for text in [
+            "file 8 a\nblock 5 7\n",
+            "file 99999999 a\nblock 5 99999999\n",
+            "link 7 a\n",
+            "",
+        ] {
             assert_eq!(Index::parse(text), None, "{text}");
         }
     }

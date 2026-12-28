@@ -156,9 +156,7 @@ impl State {
                     space.favorites.extend(favorite);
                 }
                 // Onglet du favori qui précède : il attend, comme les autres, qu'on y revienne.
-                (["open", active, url, title], Some(space))
-                    if owned && lasting(url).is_some() =>
-                {
+                (["open", active, url, title], Some(space)) if owned && lasting(url).is_some() => {
                     if let Some(favorite) = space.favorites.last_mut() {
                         let mut tab = self.make_tab(url.to_string());
                         tab.title = title.to_string();

@@ -20,7 +20,8 @@ use crate::app::state::{Command, Event, Favicon, PageAct, TabId, Target};
 use crate::lang::tr;
 use crate::logging::sanitize_url;
 use crate::navigation::{
-    CRASHED, Page, display_parts, is_internal_scheme, is_web, keep_end, parse_internal, query_param,
+    CRASHED, DANGER, Page, display_parts, is_internal_scheme, is_web, keep_end, parse_internal,
+    query_param,
 };
 use crate::pages::actions::{command, is_action};
 use crate::ui::menu::question;
@@ -30,6 +31,7 @@ use crate::window::win32;
 use crate::{log_debug, log_info, log_warn};
 
 use super::forms;
+use super::guard;
 use super::tabs::{Origin, PANEL, steps};
 
 /// Côté minimal demandé pour un favicon : net à 200 % dans une pastille de 20 DIP.
@@ -46,6 +48,36 @@ fn attached(key: u32) -> Option<(Rc<Shell>, TabId)> {
     let app = controller::app()?;
     let tab = app.tabs.tab_of(key)?;
     Some((app, tab))
+}
+
+/// Une page d'AERO demande une action. La clé ne quitte pas ces pages : elles seules agissent.
+fn act(app: &Shell, tab: TabId, query: Option<&str>) {
+    let options = app.state.borrow().options;
+    match query.and_then(|query| command(query, &app.key, options)) {
+        Some(command) => app.post(Event::PageAction { tab, command }),
+        None => {
+            log_warn!("internal_action_blocked");
+            // La page montre déjà ce qu'elle demandait : elle revient à ce qui est vrai.
+            app.refresh_page(tab);
+        }
+    }
+}
+
+// Demande du script de l'accueil, reçue sur un autre fil (`scheme`).
+wrap_task! {
+    pub struct Asked {
+        browser: i32,
+        url: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let Some(app) = controller::app() else { return };
+            if let Some(tab) = app.tabs.tab_in(self.browser) {
+                act(&app, tab, parse_internal(&self.url).and_then(|(_, query)| query));
+            }
+        }
+    }
 }
 
 /// Modificateurs tenus pendant une touche (`cef_event_flags_t`).
@@ -167,6 +199,10 @@ wrap_client! {
             Some(AeroAudioHandler::new(self.key))
         }
 
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(AeroPermissionHandler::new())
+        }
+
         fn on_process_message_received(
             &self,
             _browser: Option<&mut Browser>,
@@ -176,7 +212,8 @@ wrap_client! {
         ) -> i32 {
             let sent = frame.zip(message).filter(|_| source_process == ProcessId::RENDERER);
             let Some((frame, message)) = sent else { return 1 };
-            if forms::is_draft(message) {
+            if guard::named(frame, message) {
+            } else if forms::is_draft(message) {
                 notify(self.key, Event::Draft);
             } else if let Some(form) = forms::read(frame, message) {
                 notify(self.key, |tab| Event::Form { tab, form });
@@ -328,7 +365,10 @@ fn decode(image: &Image, png: Option<&[u8]>) -> Option<Favicon> {
     )?;
     let (width, height) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
     let size = width as usize * height as usize * 4;
-    let bgra = bytes(&bitmap).get(..size).filter(|b| !b.is_empty())?.to_vec();
+    let bgra = bytes(&bitmap)
+        .get(..size)
+        .filter(|b| !b.is_empty())?
+        .to_vec();
     let png = png.map(<[u8]>::to_vec).or_else(|| {
         let png = image.as_png(scale, 1, None, None)?;
         Some(bytes(&png).to_vec())
@@ -351,7 +391,7 @@ wrap_life_span_handler! {
     impl LifeSpanHandler {
         fn on_before_popup(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
             _popup_id: i32,
             target_url: Option<&CefString>,
@@ -367,7 +407,10 @@ wrap_life_span_handler! {
         ) -> i32 {
             let Some(app) = controller::app() else { return 1 };
             let url = text(target_url);
-            if user_gesture == 0 || is_internal_scheme(&url) {
+            let from = browser.and_then(|b| b.main_frame()).map(|f| CefString::from(&f.url()).to_string());
+            let danger = guard::refuses(&url);
+            let ad = !danger && guard::stops_popup(&url, &from.unwrap_or_default());
+            if user_gesture == 0 || ad || is_internal_scheme(&url) {
                 log_info!("popup_blocked", user_gesture = user_gesture != 0);
                 if app.tabs.is_shown(self.key) {
                     app.post(Event::Notice("Pop-up window blocked"));
@@ -386,6 +429,11 @@ wrap_life_span_handler! {
                 return 1;
             };
             let background = target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB;
+            // Refusée sitôt créée, elle resterait vide : un onglet d'AERO sait avertir.
+            if danger {
+                app.post(Event::OpenedByPage { tab, url, background, browser: None });
+                return 1;
+            }
             let origin = if target_disposition == WindowOpenDisposition::NEW_POPUP {
                 Origin::Window
             } else {
@@ -424,7 +472,10 @@ wrap_life_span_handler! {
             }
         }
 
-        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if let Some(browser) = browser {
+                guard::forget(browser);
+            }
             if let Some(app) = controller::app() {
                 app.tabs.closed(&app, self.key);
             }
@@ -467,10 +518,13 @@ wrap_load_handler! {
 
         fn on_load_start(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             _transition_type: TransitionType,
         ) {
+            if let (Some(browser), Some(frame)) = (browser, frame.as_deref()) {
+                guard::cover(browser, frame);
+            }
             let url = frame.filter(|f| f.is_main() == 1).map(|f| CefString::from(&f.url()).to_string());
             if let (Some(url), Some(app)) = (url, controller::app()) {
                 app.tabs.ready(&app, self.key, parse_internal(&url).map(|(page, _)| page));
@@ -512,7 +566,7 @@ wrap_request_handler! {
     impl RequestHandler {
         fn on_before_browse(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             _user_gesture: i32,
@@ -551,6 +605,24 @@ wrap_request_handler! {
                     }
                 }
             }
+            if frame.is_main() == 1 {
+                if guard::refuses(&url) {
+                    log_info!("danger_blocked");
+                    match (attached(self.key), controller::app()) {
+                        (Some((app, tab)), _) => app.post(Event::LoadFailed { tab, code: DANGER, url }),
+                        // Une fenêtre indépendante laisse la place à un onglet, qui sait avertir.
+                        (None, Some(app)) => {
+                            app.post(Event::Unclaimed(self.key));
+                            app.post(Event::Command(Command::OpenInNewTab(url)));
+                        }
+                        _ => {}
+                    }
+                    return 1;
+                }
+                if let Some(browser) = browser {
+                    guard::forget(browser);
+                }
+            }
             if !is_internal_scheme(&url) {
                 // Un favori choisi sur une page d'AERO ouvre son onglet, pas une copie.
                 let listed = matches!(parse_internal(&from), Some((Page::NewTab | Page::Favorites, _)));
@@ -574,16 +646,7 @@ wrap_request_handler! {
             }
             let Some((app, tab)) = attached(self.key) else { return 1 };
             if let Some((_, Some(query))) = parse_internal(&url).filter(|(_, q)| q.is_some_and(is_action)) {
-                // La clé ne quitte pas les pages d'AERO : seul un lien suivi dans l'une d'elles agit.
-                let options = app.state.borrow().options;
-                match command(query, &app.key, options).filter(|_| !by_shell) {
-                    Some(command) => app.post(Event::PageAction { tab, command }),
-                    None => {
-                        log_warn!("internal_action_blocked");
-                        // La page montre déjà ce qu'elle demandait : elle revient à ce qui est vrai.
-                        app.refresh_page(tab);
-                    }
-                }
+                act(&app, tab, Some(query).filter(|_| !by_shell));
                 return 1;
             }
             assistant::open(&app, tab, &url);
@@ -742,6 +805,31 @@ wrap_focus_handler! {
     }
 }
 
+wrap_permission_handler! {
+    struct AeroPermissionHandler;
+
+    impl PermissionHandler {
+        /// Un cadre demande ses cookies : une connexion, des commentaires, un document partagé. Il ne
+        /// le peut qu'après un clic en lui, et si son site a déjà été ouvert pour lui-même. Tout le
+        /// reste garde la réponse de Chromium.
+        fn on_show_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            _prompt_id: u64,
+            _requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut PermissionPromptCallback>,
+        ) -> i32 {
+            let cookies = [PermissionRequestTypes::STORAGE_ACCESS, PermissionRequestTypes::TOP_LEVEL_STORAGE_ACCESS];
+            let cookies = cookies.iter().fold(0, |all, kind| all | kind.get_raw() as u32);
+            let Some(callback) = callback.filter(|_| requested_permissions & !cookies == 0) else { return 0 };
+            log_info!("embedded_cookies_allowed");
+            callback.cont(PermissionRequestResult::ACCEPT);
+            1
+        }
+    }
+}
+
 wrap_jsdialog_handler! {
     struct AeroDialogHandler {
         key: u32,
@@ -855,8 +943,9 @@ wrap_context_menu_handler! {
     }
 
     impl ContextMenuHandler {
-        /// Le panneau garde le menu de Chromium pour copier et coller, sans ce qui vise une page :
-        /// afficher la source écrirait la conversation dans un fichier.
+        /// Le panneau et les fenêtres indépendantes gardent le menu de Chromium pour copier et
+        /// coller. Afficher la source écrirait la page dans un fichier que personne n'efface ; le
+        /// panneau n'a pas non plus de page à imprimer.
         fn on_before_context_menu(
             &self,
             _browser: Option<&mut Browser>,
@@ -864,8 +953,10 @@ wrap_context_menu_handler! {
             _params: Option<&mut ContextMenuParams>,
             model: Option<&mut MenuModel>,
         ) {
-            if let Some(model) = model.filter(|_| panel(self.key).is_some()) {
-                for id in [MenuId::BACK, MenuId::FORWARD, MenuId::PRINT, MenuId::VIEW_SOURCE] {
+            let Some(model) = model else { return };
+            model.remove(MenuId::VIEW_SOURCE.get_raw());
+            if panel(self.key).is_some() {
+                for id in [MenuId::BACK, MenuId::FORWARD, MenuId::PRINT] {
                     model.remove(id.get_raw());
                 }
                 // Hors du texte, il ne resterait qu'un trait : pas de menu du tout.

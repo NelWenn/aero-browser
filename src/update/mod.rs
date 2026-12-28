@@ -61,12 +61,18 @@ fn version(text: &str) -> Option<[u32; 3]> {
 }
 
 pub fn newer(found: &str, current: &str) -> bool {
-    version(found).zip(version(current)).is_some_and(|(a, b)| a > b)
+    version(found)
+        .zip(version(current))
+        .is_some_and(|(a, b)| a > b)
 }
 
 /// Nom de l'installateur d'une architecture.
 pub fn asset(arm: bool) -> &'static str {
-    if arm { "AERO-Setup-arm64.exe" } else { "AERO-Setup-x64.exe" }
+    if arm {
+        "AERO-Setup-arm64.exe"
+    } else {
+        "AERO-Setup-x64.exe"
+    }
 }
 
 /// Lit la dernière publication. `Ok(None)` : AERO est à jour, ou rien n'est publié pour cette
@@ -88,10 +94,16 @@ pub fn latest(
     let Some(file) = files.iter().find(named) else {
         return Ok(None);
     };
-    let url = file.get("browser_download_url").and_then(Json::text).ok_or(())?;
+    let url = file
+        .get("browser_download_url")
+        .and_then(Json::text)
+        .ok_or(())?;
     let size = file.get("size").and_then(Json::number::<u64>).ok_or(())?;
     let digest = file.get("digest").and_then(Json::text).ok_or(())?;
-    let digest = digest.strip_prefix("sha256:").ok_or(())?.to_ascii_lowercase();
+    let digest = digest
+        .strip_prefix("sha256:")
+        .ok_or(())?
+        .to_ascii_lowercase();
     let own = url.starts_with(downloads);
     let hex = digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit());
     if !own || !hex || !(1..=MAX_SIZE).contains(&size) {
@@ -120,12 +132,22 @@ mod tests {
         };
         let sha = format!("sha256:{}", "aB".repeat(32));
         let read = |text: &str| latest(text, "0.2.0", asset(false), DOWNLOADS);
-        let found = read(&reply("v0.10.0", "github.com", &sha)).unwrap().unwrap();
+        let found = read(&reply("v0.10.0", "github.com", &sha))
+            .unwrap()
+            .unwrap();
         assert_eq!((found.version.as_str(), found.size), ("0.10.0", 1000));
         assert_eq!(found.digest, "ab".repeat(32));
         assert_eq!(read(&reply("v0.2.0", "github.com", &sha)), Ok(None));
         assert_eq!(read(&reply("v0.1.9", "github.com", &sha)), Ok(None));
-        assert_eq!(latest(&reply("v1.0.0", "github.com", &sha), "0.2.0", asset(true), DOWNLOADS), Ok(None));
+        assert_eq!(
+            latest(
+                &reply("v1.0.0", "github.com", &sha),
+                "0.2.0",
+                asset(true),
+                DOWNLOADS
+            ),
+            Ok(None)
+        );
         for bad in [
             reply("v0.3.0", "pirate.com", &sha),
             reply("v0.3.0", "github.com", "sha256:12"),

@@ -47,6 +47,9 @@ AERO.exe (bootstrap.exe CEF)
 | `src/engine/mod.rs` | Initialisation API CEF, sous-processus, `Settings`, boucle et `shutdown` | `cef`, `settings`, `logging` |
 | `src/engine/app.rs` | `CefApp` : schéma interne, démarrage de la coque, relance par une seconde instance | `cef`, `app::controller` |
 | `src/engine/handler.rs` | `CefClient` d'un navigateur : traduit chaque rappel en événement, filtre les navigations vers `aero://`, calcule Précédent et Suivant en sautant les pages d'erreur | `cef`, `app`, `navigation` |
+| `src/engine/guard.rs` | Bloqueur : juge chaque demande d'une page sur le thread réseau, cache les places vides (ADR-049) | `cef`, `shield` |
+| `src/engine/profile.rs` | Contexte normal ou privé, préférences de Chromium, effacement au démarrage (ADR-047, 048) | `cef`, `settings` |
+| `src/shield.rs` | Listes de blocage et moteur, sans CEF ni Windows | `adblock` |
 | `src/engine/tabs.rs` | Navigateurs vivants : création, affichage, veille, parcage, fermeture | `cef`, `windows-sys` |
 | `src/engine/chatgpt.rs` | Une session ChatGPT existe-t-elle ? Au seul nom d'un cookie (ADR-043) | `cef` |
 | `src/engine/downloads.rs` | Emplacement, suivi et commandes des téléchargements (ADR-022) | `cef`, `app` |
@@ -72,8 +75,11 @@ AERO.exe (bootstrap.exe CEF)
 | `src/window/popup.rs` | Menus, suggestions, questions, infobulles et notifications en fenêtres superposées | `windows-sys` |
 | `src/window/address.rs` | Champ `EDIT` natif de la barre d'adresse (IME, sélection, presse-papiers) | `windows-sys` |
 | `src/window/accessibility.rs` | Fournisseurs UI Automation de la coque et des menus (ADR-017) | `windows` |
-| `src/pages/` | Pages internes : HTML autonome, CSP à nonce ; `manage.rs` et `passwords.rs` celles qui agissent, `actions.rs` leurs actions, `setup.rs` les réglages d'apparence, `talk.rs`, `talk.css` et `talk.js` la page de réponse et le panneau de l'assistant, `home.rs`, `home.css`, `home.js` et `home.glsl` la page Nouvel onglet (ADR-046), `welcome.rs` l'accueil, `french.rs` le tableau français de tout AERO | pur |
+| `src/pages/` | Pages internes : HTML autonome, CSP à nonce ; `manage.rs` et `passwords.rs` celles qui agissent, `actions.rs` leurs actions, `setup.rs` les réglages d'apparence, `talk.rs`, `talk.css` et `talk.js` la page de réponse et le panneau de l'assistant, `home.rs`, `home.css`, `home.js` et `home.glsl` la page Nouvel onglet (ADR-046, 051, 053 à 056), `lands/` ses quatre paysages, `agenda.js` les répétitions d'un agenda, `welcome.rs` l'accueil, `french.rs` le tableau français de tout AERO | pur |
 | `src/app/home.rs` | Lieux de la page Nouvel onglet : lecture, limites, sites souvent ouverts, noms des sites | pur |
+| `src/app/{weather.rs,calendar.rs}` | Réponses d'Open-Meteo et format iCalendar : lecture, limites ; `zones.txt`, les noms de fuseaux de Windows | pur |
+| `src/app/state/widgets.rs` | Quand demander la météo et les agendas | pur |
+| `src/app/widgets.rs` | Les demandes, et le fichier chiffré des agendas | WinHTTP, DPAPI |
 | `src/lang.rs` | Langue du moment, `tr`, `fill` (ADR-039) | pur |
 | `src/import/` | Favoris et historique des autres navigateurs, lus sans rien y écrire (ADR-028) | pur ; `sqlite.rs` : `winsqlite3` |
 | `src/vault/` | Coffre des mots de passe : règles, fichier, CSV ; `seal.rs` chiffre par DPAPI (ADR-029) | pur ; `seal.rs` : `windows-sys` |
@@ -127,7 +133,7 @@ barre ou panneau → app/assistant.rs → ai/talk.rs (que faire ?) ┬ lire la p
 - **Architecture multi-processus préservée** : les processus `renderer`, `gpu-process` et `utility` restent séparés et isolés.
 - **Sandbox activé par défaut** (`feature = "sandbox"`). Sur Windows, `cef-rs 158` utilise l'architecture officielle `bootstrap.exe` (renommé en `AERO.exe`) + `AERO.dll` exportant `RunWinMain`.
 - **Contrainte NTFS locale** : le sandbox Chromium peut bloquer l'exécution depuis un partage réseau. Les scripts `run-arm64.ps1` et `LANCER-AERO.cmd` copient donc automatiquement le package et placent le profil Chromium sous `%LOCALAPPDATA%\AERO\`.
-- **Pages internes** : `aero://` est isolé (`DISPLAY_ISOLATED`), limité à une liste blanche et refusé à toute navigation venue d'une page web. Quatre scripts à nonce font exception : `tide.js` dessine l'accueil, `home.js` la page Nouvel onglet, `live.js` anime les glissières et le filtre des mots de passe, `talk.js` suit une réponse qui s'écrit. Leurs demandes passent par les mêmes liens à clé ; aucun pont JavaScript → Rust n'existe (ADR-013). Leurs boutons sont des liens à clé, interceptés avant la navigation (ADR-022).
+- **Pages internes** : `aero://` est isolé (`DISPLAY_ISOLATED`), limité à une liste blanche et refusé à toute navigation venue d'une page web. Cinq scripts à nonce font exception : `tide.js` dessine l'accueil, `home.js` la page Nouvel onglet, `agenda.js` y déplie les agendas, `live.js` anime les glissières et le filtre des mots de passe, `talk.js` suit une réponse qui s'écrit. Leurs demandes portent la même clé que les liens ; celles de la page Nouvel onglet passent par une requête, vérifiée de la même façon (ADR-054). Aucun pont JavaScript → Rust n'existe (ADR-013). Leurs boutons sont des liens à clé, interceptés avant la navigation (ADR-022).
 - **Adresse affichée** : une page ne peut pas faire apparaître une adresse qui n'a pas répondu, et la ligne de commande n'accepte que `--url=`, `--demo`, ou une adresse ou un fichier à ouvrir (ADR-018).
 - **Fermer un onglet** : `close_browser()` laisse la page demander confirmation (`beforeunload`). `do_close()` ne détruit que la surface de cet onglet, jamais la fenêtre principale ; `on_before_close()` retire le navigateur de la liste. La question d'une page qui retient des modifications est dessinée par AERO, qui garde le rappel CEF et y répond quand l'utilisateur a choisi (ADR-011).
 - **Fenêtres indépendantes** : `window.open` avec des dimensions (connexion à un compte, par exemple) garde une vraie fenêtre Windows, au thème et à l'icône d'AERO. Son titre commence toujours par le site, elle s'ouvre entière à l'écran, reçoit le clavier et se ferme avec `Ctrl+W` ; `Échap` y quitte le plein écran demandé par la page.

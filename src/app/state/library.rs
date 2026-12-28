@@ -65,7 +65,8 @@ impl State {
     pub fn take(&mut self, haul: Haul) -> Summary {
         let Haul { bar, filed, visits } = haul;
         // Tant que la personne n'a rien rangé elle-même, l'accueil reprend les dossiers les plus fournis.
-        let untouched = self.home.places == home::places(&self.bookmarks) && self.home.start.is_empty();
+        let untouched =
+            self.home.places == home::places(&self.bookmarks) && self.home.start.is_empty();
         let links = |s: &Space| {
             s.favorites
                 .iter()

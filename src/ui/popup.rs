@@ -3,13 +3,13 @@
 use super::icons::Icon;
 use super::layout::Rect;
 use super::menu::{
-    self, Entry, Mark, Menu, MenuLayout, RADIUS, Row, UNSAVED, finder_track, segmented,
+    self, BAR_RADIUS, Entry, Mark, Menu, MenuLayout, RADIUS, Row, UNSAVED, finder_track, segmented,
 };
 use super::render::{Align, Canvas, Font, Gfx};
 use super::shadow;
 use super::theme::{
     GLOW, Palette, Rgba, Shadow, TOOLTIP_BG, TOOLTIP_SHADOW, TOOLTIP_SUB, TOOLTIP_TEXT, ThemeMode,
-    dialog_shadow, high_contrast, palette, popover_shadow, rgba,
+    dialog_shadow, high_contrast, on_glass, palette, popover_shadow, rgba,
 };
 use super::tiles;
 use super::tips::Tip;
@@ -49,6 +49,8 @@ pub enum Content {
         hovered: Option<usize>,
         /// Le bouton de la souris est enfoncé.
         pressed: bool,
+        /// Posé sur le verre, sombre ou non, que la page Nouvel onglet étend dessous : pas de panneau.
+        glass: Option<bool>,
     },
     Tip(Tip),
     Toast(&'static str),
@@ -63,7 +65,33 @@ impl Content {
             selected,
             hovered: None,
             pressed: false,
+            glass: None,
         }
+    }
+
+    pub fn on(self, dark: Option<bool>) -> Self {
+        match self {
+            Content::Menu {
+                menu,
+                layout,
+                selected,
+                hovered,
+                pressed,
+                ..
+            } => Content::Menu {
+                menu,
+                layout,
+                selected,
+                hovered,
+                pressed,
+                glass: dark,
+            },
+            other => other,
+        }
+    }
+
+    pub fn glass(&self) -> bool {
+        matches!(self, Content::Menu { glass: Some(_), .. })
     }
 
     /// Taille du panneau en DIP, ombre exclue.
@@ -88,15 +116,17 @@ impl Content {
         matches!(self, Content::Menu { menu, .. } if menu.rows.iter().any(finder))
     }
 
-    /// Place du champ Windows, que la surface encadre.
-    pub fn field(&self) -> Option<Rect> {
+    /// Ligne de saisie, quand la surface est la barre de commande.
+    pub fn entry(&self) -> Option<Rect> {
         match self {
-            Content::Menu { menu, layout, .. } => match menu.rows.first() {
-                Some(Row::Field(_)) => layout.rows.first().map(|&row| menu::field(row)),
-                _ => None,
-            },
+            Content::Menu { menu, layout, .. } if menu.is_bar() => layout.rows.first().copied(),
             _ => None,
         }
+    }
+
+    /// Place du champ Windows, que la surface encadre.
+    pub fn field(&self) -> Option<Rect> {
+        self.entry().map(menu::field)
     }
 
     /// Titre d'une question.
@@ -111,7 +141,9 @@ impl Content {
     }
 
     pub fn shadows(&self, dark: bool) -> &'static [Shadow] {
-        if matches!(self, Content::Tip(_)) {
+        if self.glass() {
+            &[]
+        } else if matches!(self, Content::Tip(_)) {
             TOOLTIP_SHADOW
         } else if self.question().is_some() {
             dialog_shadow(dark)
@@ -122,6 +154,7 @@ impl Content {
 
     fn radius(&self) -> f32 {
         match self {
+            Content::Menu { menu, .. } if menu.is_bar() => BAR_RADIUS,
             Content::Menu { .. } => RADIUS,
             Content::Tip(_) => 8.0,
             Content::Toast(_) => 12.0,
@@ -137,6 +170,9 @@ impl Content {
         scale: f32,
         dark: bool,
     ) {
+        if self.shadows(dark).is_empty() {
+            return out.fill(0);
+        }
         shadow::fill(
             out,
             (width as usize, height as usize),
@@ -147,8 +183,8 @@ impl Content {
         );
     }
 
-    /// Dessine le panneau dont l'origine est déjà placée en (0, 0). `light` : la part de lumière du
-    /// champ, de 0 à 1.
+    /// Dessine le panneau dont l'origine est déjà placée en (0, 0). Moins haute que `Content::size`, la
+    /// barre de commande se déroule encore. `light` : la part de lumière du champ, de 0 à 1.
     pub fn paint(&self, c: &Canvas, size: (f32, f32), dark: bool, theme: ThemeMode, light: f32) {
         let p = &palette(dark);
         let panel = Rect::new(0.0, 0.0, size.0, size.1);
@@ -165,8 +201,15 @@ impl Content {
                 selected,
                 hovered,
                 pressed,
+                glass,
             } => {
-                raised();
+                let p = &glass.map_or_else(|| palette(dark), on_glass);
+                match glass {
+                    None => raised(),
+                    // Windows donnerait la souris à la page partout où rien n'est peint. Un voile qui ne se
+                    // voit pas la retient.
+                    Some(_) => c.round(panel, self.radius(), rgba(0x000000, 0.008)),
+                }
                 let rect = |line: Option<usize>| Some(layout.targets.get(line?)?.rect);
                 let marks = Marks {
                     focus: rect(*selected),
@@ -179,16 +222,20 @@ impl Content {
                         if let Some(field) = self.field() {
                             // Trou où apparaît le vrai champ, un DIP plus petit que lui : aucun jour
                             // entre les deux, même quand l'échelle arrondit leurs bords différemment.
-                            c.clipped(field.inset(1.0, 1.0), |c| c.clear());
+                            if glass.is_none() {
+                                c.clipped(field.inset(1.0, 1.0), |c| c.clear());
+                            }
                             // Par-dessus le trou : la même lumière passe sur le champ, sans couture.
                             if light > 0.0 && !high_contrast() {
                                 for (x, y, reach, color, force) in GLOW {
                                     let color = color.fade(force[usize::from(dark)] * light);
-                                    c.pool(panel, RADIUS, (panel.w - x, y), reach, color);
+                                    c.pool(panel, BAR_RADIUS, (panel.w - x, y), reach, color);
                                 }
                             }
                         }
-                        paint_menu(c, p, menu, layout, &marks, theme)
+                        c.clipped(panel, |c| {
+                            paint_menu(c, p, menu, layout, &marks, theme, panel.h)
+                        });
                     }
                 }
             }
@@ -272,85 +319,104 @@ fn paint_menu(
     layout: &MenuLayout,
     marks: &Marks,
     theme: ThemeMode,
+    tall: f32,
 ) {
     for (row, &r) in menu.rows.iter().zip(&layout.rows) {
-        match row {
-            Row::Field(icon) => {
-                // Même centre et même taille que dans la page d'un nouvel onglet.
-                c.icon(*icon, (r.x + 28.0, r.center().1), 20.0, p.secondary);
-            }
-            Row::Brand => {
-                let line = Rect::new(r.x + 12.6, r.y + 6.0, r.w - 22.6, 16.0);
-                c.text("AERO", BRAND, line, p.secondary, Align::Left);
-                c.text(
-                    env!("CARGO_PKG_VERSION"),
-                    HINT,
-                    line,
-                    p.tertiary,
-                    Align::Right,
-                );
-            }
-            Row::Section(label) => {
-                let line = Rect::new(r.x + 10.0, r.y + 8.0, r.w - 20.0, 16.0);
-                c.text(
-                    &label.to_uppercase(),
-                    SECTION,
-                    line,
-                    p.tertiary,
-                    Align::Left,
-                );
-            }
-            Row::Entry(entry) => {
-                marks.show(c, p, r, 8.0);
-                paint_entry(c, p, menu.compact, entry, r);
-            }
-            // Un espace suffit.
-            Row::Separator => c.fill(
-                Rect::new(r.x + 6.0, r.y + 3.0, r.w - 12.0, 1.0),
-                p.popover_border,
-            ),
-            Row::Appearance => paint_appearance(c, p, layout, r, marks, theme),
-            Row::Colors(_, current) => {
-                for target in &layout.targets {
-                    let Command::Recolor(_, color) = target.command else {
-                        continue;
-                    };
-                    let (center, ink) = (target.rect.center(), color.color(p.text.r > 0.5));
-                    let over = marks.tint(p, target.rect).is_some();
-                    c.dot(center, if over { 9.0 } else { 8.0 }, ink);
-                    if color == *current {
-                        c.ring(target.rect.centered(24.0), 12.0, 1.5, ink);
-                    }
-                    if marks.focus == Some(target.rect) {
-                        c.ring(target.rect, 15.0, 2.0, p.focus);
-                    }
-                }
-            }
-            Row::Note {
-                icon,
-                warn,
-                title,
-                lines,
-            } => {
-                let ink = if *warn { p.warning } else { p.secondary };
-                c.icon(*icon, (r.x + 17.0, r.y + 19.0), 16.0, ink);
-                let line = |y: f32, h: f32| Rect::new(r.x + 35.0, r.y + y, r.w - 45.0, h);
-                c.text(title, SEGMENT_TITLE, line(9.0, 20.0), p.text, Align::Left);
-                for (index, text) in lines.iter().enumerate() {
-                    let ink = match index {
-                        0 if *warn => p.warning,
-                        0 => p.text,
-                        _ => p.secondary,
-                    };
-                    let place = line(30.0 + 17.0 * index as f32, 17.0);
-                    c.text(text, SEGMENT, place, ink, Align::Left);
-                }
-            }
-            Row::Finders(chosen) => paint_finders(c, p, layout, *chosen, r, marks),
-            Row::Suggestion(s) => paint_suggestion(c, p, s, r, marks),
-            Row::Keys => paint_keys(c, p, r),
-            Row::Question { .. } => {}
+        // Une ligne se pose quand le panneau qui se déroule lui a fait sa place.
+        let k = (((tall - r.y) / r.h - 0.4) / 0.6).clamp(0.0, 1.0);
+        let paint = |c: &Canvas| paint_row(c, p, menu, layout, marks, theme, (row, r));
+        if k >= 1.0 || tall >= layout.height {
+            paint(c);
+        } else if k > 0.0 {
+            c.faded(k, |c| c.shifted(0.0, (k - 1.0) * 8.0, paint));
         }
+    }
+}
+
+fn paint_row(
+    c: &Canvas,
+    p: &Palette,
+    menu: &Menu,
+    layout: &MenuLayout,
+    marks: &Marks,
+    theme: ThemeMode,
+    (row, r): (&Row, Rect),
+) {
+    match row {
+        Row::Field(icon) => {
+            // Même centre et même taille que dans la page d'un nouvel onglet.
+            c.icon(*icon, (r.x + 28.0, r.center().1), 20.0, p.secondary);
+        }
+        Row::Brand => {
+            let line = Rect::new(r.x + 12.6, r.y + 6.0, r.w - 22.6, 16.0);
+            c.text("AERO", BRAND, line, p.secondary, Align::Left);
+            c.text(
+                env!("CARGO_PKG_VERSION"),
+                HINT,
+                line,
+                p.tertiary,
+                Align::Right,
+            );
+        }
+        Row::Section(label) => {
+            let line = Rect::new(r.x + 10.0, r.y + 8.0, r.w - 20.0, 16.0);
+            c.text(
+                &label.to_uppercase(),
+                SECTION,
+                line,
+                p.tertiary,
+                Align::Left,
+            );
+        }
+        Row::Entry(entry) => {
+            marks.show(c, p, r, 8.0);
+            paint_entry(c, p, menu.compact, entry, r);
+        }
+        // Un espace suffit.
+        Row::Separator => c.fill(
+            Rect::new(r.x + 6.0, r.y + 3.0, r.w - 12.0, 1.0),
+            p.popover_border,
+        ),
+        Row::Appearance => paint_appearance(c, p, layout, r, marks, theme),
+        Row::Colors(_, current) => {
+            for target in &layout.targets {
+                let Command::Recolor(_, color) = target.command else {
+                    continue;
+                };
+                let (center, ink) = (target.rect.center(), color.color(p.text.r > 0.5));
+                let over = marks.tint(p, target.rect).is_some();
+                c.dot(center, if over { 9.0 } else { 8.0 }, ink);
+                if color == *current {
+                    c.ring(target.rect.centered(24.0), 12.0, 1.5, ink);
+                }
+                if marks.focus == Some(target.rect) {
+                    c.ring(target.rect, 15.0, 2.0, p.focus);
+                }
+            }
+        }
+        Row::Note {
+            icon,
+            warn,
+            title,
+            lines,
+        } => {
+            let ink = if *warn { p.warning } else { p.secondary };
+            c.icon(*icon, (r.x + 17.0, r.y + 19.0), 16.0, ink);
+            let line = |y: f32, h: f32| Rect::new(r.x + 35.0, r.y + y, r.w - 45.0, h);
+            c.text(title, SEGMENT_TITLE, line(9.0, 20.0), p.text, Align::Left);
+            for (index, text) in lines.iter().enumerate() {
+                let ink = match index {
+                    0 if *warn => p.warning,
+                    0 => p.text,
+                    _ => p.secondary,
+                };
+                let place = line(30.0 + 17.0 * index as f32, 17.0);
+                c.text(text, SEGMENT, place, ink, Align::Left);
+            }
+        }
+        Row::Finders(chosen) => paint_finders(c, p, layout, *chosen, r, marks),
+        Row::Suggestion(s) => paint_suggestion(c, p, s, r, marks),
+        Row::Question { .. } => {}
     }
 }
 
@@ -526,7 +592,7 @@ fn paint_finders(
     let width = c.measure(key, TAG) + 10.0 + 5.0 + c.measure(text, TIP_SUB) + 1.0;
     let x = r.right() - 14.0 - width;
     if x > track.right() + 12.0 {
-        paint_key(c, p, (x, r.center().1), key, text);
+        paint_key(c, p, (x, track.center().1), key, text);
     }
 }
 
@@ -535,10 +601,10 @@ fn paint_suggestion(c: &Canvas, p: &Palette, s: &Suggestion, r: Rect, marks: &Ma
     let chosen = marks.focus == Some(r);
     let fill = chosen.then_some(p.accent_subtle).or(marks.tint(p, r));
     if let Some(fill) = fill {
-        c.round(r, 9.0, fill);
+        c.round(r, r.h / 2.0, fill);
     }
     // Icônes et textes tombent sous ceux du champ.
-    let glyph = Rect::new(r.x + 19.0, r.y + 9.0, 18.0, 18.0);
+    let glyph = Rect::new(r.x + 11.0, r.center().1 - 9.0, 18.0, 18.0);
     match &s.glyph {
         Glyph::Icon(icon) => {
             let ink = if chosen { p.accent_text } else { p.tertiary };
@@ -546,7 +612,7 @@ fn paint_suggestion(c: &Canvas, p: &Palette, s: &Suggestion, r: Rect, marks: &Ma
         }
         Glyph::Site { tile, favicon } => c.site(tile, favicon.as_deref(), glyph, 5.0, 9.0),
     }
-    let (x, mut right) = (r.x + 50.0, r.right() - 14.0);
+    let (x, mut right) = (r.x + 42.0, r.right() - 16.0);
     let line = |x: f32, right: f32| Rect::new(x, r.y, right - x, r.h);
     // Entrée dit ce qu'elle fera ; une prédiction ne le dit qu'une fois désignée.
     if !s.tag.is_empty() && (chosen || !matches!(s.kind, Kind::Guess(_))) {
@@ -592,18 +658,6 @@ fn paint_deed(c: &Canvas, p: &Palette, chip: Rect, text: &str) -> f32 {
     );
     c.text(text, TIP_SUB, line, p.tertiary, Align::Left);
     line.right()
-}
-
-fn paint_keys(c: &Canvas, p: &Palette, r: Rect) {
-    let y = r.center().1;
-    let arrows = Rect::new(r.x + 18.0, y - 9.5, 44.0, 19.0);
-    c.round(arrows, 5.0, p.sunken);
-    for (icon, x) in [(Icon::ChevronUp, 13.0), (Icon::ChevronDown, 31.0)] {
-        c.icon(icon, (arrows.x + x, y), 16.0, p.secondary);
-    }
-    let x = paint_deed(c, p, arrows, tr("navigate")) + 14.0;
-    let x = paint_key(c, p, (x, y), tr("Enter"), tr("open")) + 14.0;
-    paint_key(c, p, (x, y), tr("Esc"), tr("close"));
 }
 
 /// Marge autour du panneau, multiple d'un pixel réel pour garder des bords nets.

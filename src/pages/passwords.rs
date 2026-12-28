@@ -62,7 +62,10 @@ fn report(data: &Snapshot, report: &Report) -> String {
     if report.skipped > 0 {
         let _ = write!(text, " {} without a website left out.", report.skipped);
     }
-    let mut out = format!("<div class=\"notice\">{}<div><strong>{text}</strong>", Icon::Check.svg(20));
+    let mut out = format!(
+        "<div class=\"notice\">{}<div><strong>{text}</strong>",
+        Icon::Check.svg(20)
+    );
     if report.kept > 0 {
         let _ = write!(
             out,
@@ -189,7 +192,10 @@ pub fn page(data: &Snapshot, tiles: &mut Vec<String>) -> String {
             switch(data.options.hello),
         ),
     ];
-    out += &section("Options", &format!("<div class=\"options\">{}</div>", settings.concat()));
+    out += &section(
+        "Options",
+        &format!("<div class=\"options\">{}</div>", settings.concat()),
+    );
     if !all.never.is_empty() {
         let mut list = String::from("<ul class=\"logins\">");
         for site in &all.never {
