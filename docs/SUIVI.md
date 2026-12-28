@@ -1,8 +1,8 @@
 # Suivi d'AERO
 
-Mis à jour : 27 décembre 2026
+Mis à jour : 28 décembre 2026
 
-AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et historique reviennent au redémarrage. Les onglets se déplacent à la souris, les téléchargements fonctionnent, la page Paramètres agit et le clic droit a les couleurs d'AERO. La fenêtre a les boutons de Windows 11, AERO a son logo et parle français ou anglais, selon Windows. La navigation et l'adresse sont maintenant en haut de la page, et la barre latérale a trois modes : dépliée, compacte et immersive. Les favoris du haut se gèrent entièrement : clic droit, glisser, ou page Favoris. Le chargement d'une page ne fait plus saccader l'interface, et AERO a deux allures : Cruise, animée et instantanée, et Glide, qui libère la mémoire pour jouer. AERO a maintenant son installateur, un accueil en sept étapes, l'import depuis les autres navigateurs, ses propres mots de passe chiffrés et des mises à jour automatiques. La 0.2.0 bêta est publiée sur GitHub avec ses installateurs. Depuis, les favoris du haut sont devenus de vrais onglets, à la couleur de leur logo, qui gardent la musique mais rendent leur mémoire ; la barre latérale a un nouveau verre et de vraies transitions ; le moteur de recherche se choisit parmi neuf. La 0.3.0 bêta les a apportés. Nouveau dans la 0.4.0 bêta : la barre prédit ce que tu cherches et te laisse choisir entre l'IA d'AERO, ton moteur et ChatGPT ; l'IA répond avec de vraies sources, et une bulle en haut à droite ouvre un assistant qui lit la page. Depuis, le nouvel onglet est devenu un paysage vivant, Panorama : chaque dossier de sites y a son endroit, et rien de l'historique ne s'y voit. Il est essayé sous Windows et publié dans la 0.5.0 bêta. Prochain travail : les essais sur plusieurs écrans et sur un vrai PC x64.
+AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et historique reviennent au redémarrage. Les onglets se déplacent à la souris, les téléchargements fonctionnent, la page Paramètres agit et le clic droit a les couleurs d'AERO. La fenêtre a les boutons de Windows 11, AERO a son logo et parle français ou anglais, selon Windows. La navigation et l'adresse sont maintenant en haut de la page, et la barre latérale a trois modes : dépliée, compacte et immersive. Les favoris du haut se gèrent entièrement : clic droit, glisser, ou page Favoris. Le chargement d'une page ne fait plus saccader l'interface, et AERO a deux allures : Cruise, animée et instantanée, et Glide, qui libère la mémoire pour jouer. AERO a maintenant son installateur, un accueil en sept étapes, l'import depuis les autres navigateurs, ses propres mots de passe chiffrés et des mises à jour automatiques. La 0.2.0 bêta est publiée sur GitHub avec ses installateurs. Depuis, les favoris du haut sont devenus de vrais onglets, à la couleur de leur logo, qui gardent la musique mais rendent leur mémoire ; la barre latérale a un nouveau verre et de vraies transitions ; le moteur de recherche se choisit parmi neuf. La 0.3.0 bêta les a apportés. Nouveau dans la 0.4.0 bêta : la barre prédit ce que tu cherches et te laisse choisir entre l'IA d'AERO, ton moteur et ChatGPT ; l'IA répond avec de vraies sources, et une bulle en haut à droite ouvre un assistant qui lit la page. Depuis, le nouvel onglet est devenu un paysage vivant, Panorama : chaque dossier de sites y a son endroit, et rien de l'historique ne s'y voit. Il est essayé sous Windows et publié dans la 0.5.0 bêta. Nouveau dans la 0.6.0 bêta : AERO bloque de lui-même les publicités, les traqueurs et les cookies des autres sites, avertit avant un site dangereux, et ouvre des fenêtres privées qui oublient historique, cookies et connexions à la fermeture. Aucune de ses économies ne touche plus la page affichée. L'accueil suit l'heure et la météo, montre un agenda si tu le veux, et bouge maintenant au rythme de l'écran. Il a quatre paysages au choix : la Côte, les Toits de Paris, la Forêt de Fontainebleau et les Sommets. Prochain travail : les essais sur plusieurs écrans et sur un vrai PC x64.
 
 <!-- Lu par « AERO Suivi.exe ». [x] fait et vérifié, [~] en cours, [ ] à faire. -->
 
@@ -64,6 +64,17 @@ AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et hist
 - [x] Nouvelle page d'accueil « Panorama » : un paysage où chaque dossier de sites a son endroit, avec l'heure, la recherche et les sites souvent ouverts
 - [x] Personnaliser sur place : ranger, renommer, créer, supprimer et rétablir un dossier ; couleur, apparence, vent
 - [x] Rien de l'historique à l'écran : ni titre, ni image, ni recherche. Un site proposé se masque d'un clic
+- [x] Le ciel de l'accueil suit l'heure, le lever et le coucher du soleil, et la saison
+- [x] Accueil au rythme de l'écran : 120 images par seconde au repos, 119 en passant d'une catégorie à l'autre (76 avant)
+- [x] La météo ne saute plus quand on glisse d'une catégorie à l'autre : ciel, pluie, neige et brume restent vivants en route
+- [x] Recherche de l'accueil : le champ se déroule en barre de verre, et se replie avec Échap
+- [x] Météo dans le paysage : pluie, neige qui se pose sur le verre, brouillard, orage, nuages et vent de la ville
+- [x] Trois nouveaux paysages au choix, à côté de la Côte : Toits de Paris, Forêt de Fontainebleau et Sommets
+- [x] Changer de paysage sans figer l'écran : 113 images par seconde (68 avant)
+- [ ] Accueil : supprimer l'arrêt bref (0,2 s) qui peut suivre l'ouverture d'un onglet
+- [x] Widget Météo (Open-Meteo), éteint au départ
+- [x] Widget Agenda : adresse Google ou iCloud, chiffrée par Windows, essayé avec les jours fériés de chacun
+- [ ] Agenda : un vrai agenda privé Google, iCloud et Outlook
 - [ ] Panorama : lecteur d'écran, contraste élevé dans Windows et vrai PC x64
 - [x] Favoris enregistrés
 - [x] Favoris du haut : de vrais onglets qui ne se ferment pas, à la couleur de leur logo
@@ -96,7 +107,21 @@ AERO se souvient maintenant de tout : onglets, groupes, espaces, favoris et hist
 - [x] Mots de passe : import CSV (Apple, autres gestionnaires), remplissage, enregistrement, mot de passe solide
 - [ ] Windows Hello essayé sur un PC où il est configuré
 - [x] Apparence : couleur, transparence, grain, densité, thème
-- [~] Mises à jour depuis GitHub : automatiques, signalées ou désactivées. Essayées avec un serveur local ; reste à voir une vraie mise à jour, vers la 0.4.0
+- [~] Mises à jour depuis GitHub : automatiques, signalées ou désactivées. Essayées avec un serveur local ; reste à voir une vraie mise à jour, vers la 0.6.0
 - [x] Désinstallation, avec ou sans les données
 - [ ] Installateur signé, sans avertissement de Windows
 - [ ] Synchronisation directe avec Mots de passe d'Apple : impossible aujourd'hui, Apple n'ouvre rien
+
+## Étape 7 : protection et navigation privée
+- [x] Publicités et traqueurs bloqués par défaut, avec les listes d'EasyList, Liste FR et uBlock
+- [x] Cookies des autres sites bloqués, et signal « ne vendez pas mes données » envoyé
+- [x] Avertissement avant un site dangereux, avec « Ouvrir quand même »
+- [x] Un clic sur l'icône devant l'adresse : nombre de demandes bloquées, et interrupteur pour ce site
+- [x] Fenêtre privée (Ctrl+Maj+N) : un AERO à part, en mémoire. Aucune trace retrouvée sur le disque, ouverte ou fermée
+- [x] « Données des sites : Effacer » dans les Paramètres
+- [x] Les sites restés en http s'ouvrent de nouveau
+- [x] WebGL et sites animés : même rendu et même fluidité avec ou sans le bloqueur, en Cruise comme en Glide
+- [x] Mémoire de Glide mesurée de nouveau, sans plus brider la page affichée : 805 Mo avec quinze sites et YouTube affiché, contre 1 626 en Cruise
+- [x] Licences de tout ce qu'AERO contient, livrées avec le programme
+- [ ] Connexion à un vrai compte et paiement avec le bloqueur, sur des sites courants
+- [ ] Pub sur YouTube : laissée telle quelle, YouTube ralentit les bloqueurs
